@@ -1,3 +1,13 @@
+import { estimate } from "./estimate";
+import { useSession } from "../store";
+import type { Custom } from "./runner";
+const title = (id: number, i: number) =>
+  sorts[id]?.name ?? "自作 " + (i ? "B" : "A");
+const drafts: Custom[] = [0, 1].map((i) => ({
+  source: sorts[i].source,
+  input: "arr",
+  output: "",
+}));
 import { useRef, useEffect, useState } from "react";
 import {
   Play,
@@ -138,7 +148,7 @@ function GrowthChart({
                 fill={palette[i]}
               >
                 <title>
-                  {sorts[indices[i]].name +
+                  {title(indices[i], i) +
                     "　n=" +
                     r.n +
                     "　" +
@@ -161,7 +171,7 @@ function GrowthChart({
         <tbody>
           {indices.map((id, i) => (
             <tr key={i} style={{ color: palette[i] }}>
-              <th>{sorts[id].name}</th>
+              <th>{title(id, i)}</th>
               {rows.map((r) => (
                 <td key={r.n}>{r.values[i][metric]}</td>
               ))}
@@ -179,6 +189,12 @@ export function Compare({ close }: { close: () => void }) {
     0,
     sorts.findIndex((s) => s.file === "quick_sort.rs"),
   ]);
+  const [custom, update] = useState(() => drafts.slice());
+  function change(i: number, part: Partial<Custom>) {
+    dirty();
+    drafts[i] = { ...custom[i], ...part };
+    update(drafts.slice());
+  }
   const [input, edit] = useState("5, 3, 8, 1, 2, 7, 4, 6");
   const [runs, save] = useState<Pair>();
   const [rows, plot] = useState<Growth>([]);
@@ -205,7 +221,9 @@ export function Compare({ close }: { close: () => void }) {
     play(false);
     try {
       const data = parseData(input);
-      const pair = growth ? runs : await evaluatePair(indices, data, alive);
+      const pair = growth
+        ? runs
+        : await evaluatePair(indices, data, alive, custom);
       if (!pair || !alive()) return;
       if (!growth) {
         save(pair);
@@ -218,7 +236,7 @@ export function Compare({ close }: { close: () => void }) {
         const subset =
           n === data.length
             ? pair
-            : await evaluatePair(indices, data.slice(0, n), alive);
+            : await evaluatePair(indices, data.slice(0, n), alive, custom);
         if (!subset || !alive()) return;
         results.push({ n, values: subset.map((r) => r.points.at(-1)!) });
       }
@@ -273,7 +291,7 @@ export function Compare({ close }: { close: () => void }) {
     >
       <div className="compare-title">
         <b>アルゴリズム比較</b>
-        <span>共通の入力でソートを比較</span>
+        <span>整数配列を共通入力にして比較</span>
         <span className="spacer" />
         <button onClick={leave} title="エディタに戻る">
           <X size={18} />
@@ -331,7 +349,7 @@ export function Compare({ close }: { close: () => void }) {
               <div className="compare-name">
                 <b>{i === 0 ? "A" : "B"}</b>
                 <select
-                  aria-label={i ? "右のソート" : "左のソート"}
+                  aria-label={i ? "右のコード" : "左のコード"}
                   value={id}
                   disabled={busy}
                   onChange={(e) => {
@@ -339,8 +357,10 @@ export function Compare({ close }: { close: () => void }) {
                     const next = indices.slice();
                     next[i] = Number(e.target.value);
                     select(next);
+                    if (next.includes(-1)) choose("step");
                   }}
                 >
+                  <option value={-1}>自作コード</option>
                   {sorts.map((s, k) => (
                     <option key={k} value={k}>
                       {s.name}
@@ -355,16 +375,65 @@ export function Compare({ close }: { close: () => void }) {
                   </span>
                 )}
               </div>
+              {id === -1 && (
+                <details className="custom-code" open={!runs}>
+                  <summary>コード編集 ・ {i ? "B" : "A"}</summary>
+                  <fieldset disabled={busy}>
+                    <button
+                      onClick={() =>
+                        change(i, { source: useSession.getState().source })
+                      }
+                    >
+                      エディタからコピー
+                    </button>
+                    <label>
+                      入力{" "}
+                      <input
+                        aria-label={(i ? "B" : "A") + " 入力変数"}
+                        value={custom[i].input}
+                        onChange={(e) => change(i, { input: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      結果{" "}
+                      <input
+                        aria-label={(i ? "B" : "A") + " 結果変数"}
+                        placeholder="入力と同じ"
+                        value={custom[i].output}
+                        onChange={(e) => change(i, { output: e.target.value })}
+                      />
+                    </label>
+                    <textarea
+                      aria-label={(i ? "B" : "A") + " コード"}
+                      spellCheck={false}
+                      value={custom[i].source}
+                      onChange={(e) => change(i, { source: e.target.value })}
+                    />
+                    <small>
+                      main
+                      直下の配列宣言に共通入力を代入します。結果は配列・数値・真偽値を指定できます。
+                    </small>
+                  </fieldset>
+                </details>
+              )}
               {r && f ? (
                 <>
                   <Bars
                     data={f.data}
                     active={f.active}
-                    limit={Math.max(1, ...r.initial.map(Math.abs))}
-                    signed={r.initial.some((n) => n < 0)}
+                    limit={Math.max(
+                      1,
+                      ...r.initial.map(Math.abs),
+                      ...f.data.map(Math.abs),
+                    )}
+                    signed={[...r.initial, ...f.data].some((n) => n < 0)}
                   />
-                  <code title={desc}>
-                    {f.done ? "完了　[" + r.output.join(", ") + "]" : desc}
+                  <code title={f.done && r.custom ? r.result : desc}>
+                    {f.done
+                      ? r.custom
+                        ? "結果　" + r.result
+                        : "完了　[" + r.output.join(", ") + "]"
+                      : desc}
                   </code>
                   <div className="compare-stats" title={metricHelp}>
                     {(Object.keys(labels) as Metric[]).map((k) => (
@@ -453,7 +522,11 @@ export function Compare({ close }: { close: () => void }) {
       <p>
         {labels[metric]}
         の推移　横軸は配列比較・交換・配列更新・呼び出し・復帰・終了を各 1
-        回とした操作数です。先に完了した側は停止します。
+        回とした操作数です。
+        {indices.includes(-1)
+          ? "自作コード比較では配列の読み取りと変数の更新も含みます。"
+          : ""}
+        先に完了した側は停止します。
       </p>
       <div className="growth-head">
         <b>入力サイズと{labels[displayed]}</b>
@@ -464,7 +537,23 @@ export function Compare({ close }: { close: () => void }) {
         </button>
       </div>
       {rows.length > 0 ? (
-        <GrowthChart indices={indices} rows={rows} metric={displayed} />
+        <>
+          <div className="estimates">
+            {[0, 1].map((i) => (
+              <b key={i} style={{ color: palette[i] }}>
+                {i ? "B　" : "A　"}
+                {estimate(
+                  rows.map((r) => r.n),
+                  rows.map((r) => r.values[i][displayed]),
+                )}
+              </b>
+            ))}
+          </div>
+          <GrowthChart indices={indices} rows={rows} metric={displayed} />
+          <p>
+            選択した操作の実測値を候補曲線に当てはめた推定です。入力の順序や長さで変化し、最悪計算量を保証しません。
+          </p>
+        </>
       ) : (
         <p>
           指標を選んで「サイズ別に計測」を押すと、同じ入力の長さを変えて比較します。

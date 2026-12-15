@@ -20,13 +20,14 @@ impl Machine<'_> {
                         Expr::Path(_) => self.variable(&ident(&init.expr)?, s)?.fixed,
                         _ => false,
                     };
-                    let value = self.eval(&init.expr)?;
+                    let (value, shape) = self.initializer(&init.expr)?;
                     self.declare(
                         name,
                         Variable {
                             value,
                             mutable,
                             fixed,
+                            shape,
                         },
                         s,
                     )?
@@ -57,6 +58,7 @@ impl Machine<'_> {
                     value: Value::Int(i),
                     mutable,
                     fixed: false,
+                    shape: Shape::Plain,
                 },
                 p.span(),
             )?;
@@ -91,6 +93,34 @@ impl Machine<'_> {
                 for i in first..end {
                     self.emit(s, Action::LoopIteration)?;
                     self.scoped(&f.body, Some((&f.pat, i)), false)?;
+                    if self.returning.is_some() {
+                        break;
+                    }
+                }
+            }
+            Expr::While(w) if matches!(&*w.cond, Expr::Let(_)) => {
+                let (pat, call) = super::containers::queue_loop(w).ok_or_else(|| {
+                    err(
+                        s,
+                        "while let は Some(x) = queue.pop_front() / pop_back() に対応しています",
+                    )
+                })?;
+                let name = ident(&call.receiver)?;
+                if self.writable(&name, s)?.shape != Shape::Deque {
+                    return Err(err(s, "VecDeque が必要です"));
+                }
+                self.emit(s, Action::LoopStarted)?;
+                loop {
+                    let result = !self.array(&name, s)?.is_empty();
+                    self.emit(w.cond.span(), Action::ConditionEvaluated { result })?;
+                    if !result {
+                        break;
+                    }
+                    let Some(Value::Int(value)) = self.container_method(call, true)? else {
+                        return Err(err(s, "キューの値を取り出せません"));
+                    };
+                    self.emit(s, Action::LoopIteration)?;
+                    self.scoped(&w.body, Some((pat, value)), false)?;
                     if self.returning.is_some() {
                         break;
                     }
@@ -147,8 +177,15 @@ impl Machine<'_> {
     fn assign(&mut self, left: &Expr, right: &Expr, op: Option<&BinOp>) -> Result<()> {
         let s = left.span();
         let mut value = self.eval(right)?;
-        if let Expr::Index(i) = left {
-            let (name, index) = self.cell(i)?;
+        if matches!(left, Expr::Index(_) | Expr::Field(_)) {
+            let (name, index) = match left {
+                Expr::Index(i) => self.cell(i)?,
+                Expr::Field(f) => self.field(f)?,
+                _ => unreachable!(),
+            };
+            if self.variable(&name, s)?.shape == Shape::Map {
+                return Err(err(s, "HashMap の更新は insert を使用してください"));
+            }
             let (Value::Array(a) | Value::Matrix { data: a, .. }) =
                 &mut self.writable(&name, s)?.value
             else {
@@ -169,7 +206,24 @@ impl Machine<'_> {
                 },
             )
         } else {
-            let name = ident(left)?;
+            let name = if let Expr::Unary(u) = left {
+                let n = ident(&u.expr)?;
+                if !matches!(u.op, syn::UnOp::Deref(_))
+                    || self.variable(&n, s)?.shape != Shape::Reference
+                {
+                    return Err(err(s, "参照引数が必要です"));
+                }
+                n
+            } else {
+                let n = ident(left)?;
+                if self.variable(&n, s)?.shape != Shape::Plain {
+                    return Err(err(
+                        s,
+                        "参照は * で変更し、コンテナは専用メソッドで更新してください",
+                    ));
+                }
+                n
+            };
             let var = self.writable(&name, s)?;
             if let Some(op) = op {
                 value = Value::Int(math(op, int(var.value.clone(), s)?, int(value, s)?, s)?)
@@ -192,6 +246,13 @@ impl Machine<'_> {
     fn method(&mut self, m: &syn::ExprMethodCall) -> Result<()> {
         let s = m.span();
         let name = ident(&m.receiver)?;
+        if !matches!(
+            self.variable(&name, s)?.shape,
+            Shape::Plain | Shape::Reference
+        ) {
+            self.container_method(m, false)?;
+            return Ok(());
+        }
         if m.method == "remove" {
             self.remove(m)?;
             return Ok(());

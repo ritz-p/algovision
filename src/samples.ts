@@ -1,3 +1,12 @@
+import kruskal from "../examples/kruskal.rs?raw";
+import floyd from "../examples/floyd.rs?raw";
+import kmp from "../examples/kmp.rs?raw";
+import lcs from "../examples/lcs.rs?raw";
+import segment from "../examples/segment.rs?raw";
+import trie from "../examples/trie.rs?raw";
+import red_black from "../examples/red_black.rs?raw";
+import chain from "../examples/chain.rs?raw";
+import collections from "../examples/collections.rs?raw";
 import neighbors from "../examples/neighbors.rs?raw";
 import heap from "../examples/heap.rs?raw";
 import unionFind from "../examples/union_find.rs?raw";
@@ -54,6 +63,19 @@ export const samples = [
   { name: "最小全域木（プリム法）", file: "prim.rs", source: prim },
   { name: "トポロジカルソート", file: "topological.rs", source: topo },
   { name: "幅優先探索（隣接リスト）", file: "neighbors.rs", source: neighbors },
+  { name: "クラスカル法", file: "kruskal.rs", source: kruskal },
+  { name: "ワーシャルフロイド法", file: "floyd.rs", source: floyd },
+  { name: "KMP 法", file: "kmp.rs", source: kmp },
+  { name: "最長共通部分列（LCS）", file: "lcs.rs", source: lcs },
+  { name: "セグメント木", file: "segment.rs", source: segment },
+  { name: "Trie（トライ木）", file: "trie.rs", source: trie },
+  { name: "赤黒木", file: "red_black.rs", source: red_black },
+  { name: "連結リスト", file: "chain.rs", source: chain },
+  {
+    name: "参照・構造体とコレクション",
+    file: "collections.rs",
+    source: collections,
+  },
   { name: "自由入力", file: "main.rs", source: "fn main() {\n    \n}\n" },
 ];
 export const scratch = samples.length - 1;

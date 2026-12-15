@@ -37,6 +37,17 @@ impl Facts<'_> {
             let mut view = hint("linked", "キーを比較し、左右の子の添字をたどって接続を更新");
             view.fields.insert("left", links[0].clone());
             view.fields.insert("right", links[1].clone());
+            if let Some((colors, _, _)) = self.stores.iter().find(|(a, index, val)| {
+                index == &root
+                    && integer(val, 0)
+                    && self
+                        .stores
+                        .iter()
+                        .any(|(other, _, val)| a == other && integer(val, 1))
+            }) {
+                view.fields.insert("red", colors.clone());
+                view.reason = "左右の接続と根の色を更新する二分探索木";
+            }
             view.fields.insert("root", root);
             view.fields.insert("current", cur.clone());
             view.fields.insert("target", target.clone());

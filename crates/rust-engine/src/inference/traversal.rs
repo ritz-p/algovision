@@ -66,7 +66,9 @@ impl Facts<'_> {
                 continue;
             };
             if !self.calls.iter().any(|(a, m)| {
-                a == &q && m.method == "push" && m.args.first().and_then(name).as_ref() == Some(v)
+                a == &q
+                    && (m.method == "push" || m.method == "push_back")
+                    && m.args.first().and_then(name).as_ref() == Some(v)
             }) {
                 continue;
             }
@@ -133,7 +135,7 @@ impl Facts<'_> {
             let frontier = self.source_of(&u).filter(|f| {
                 self.calls.iter().any(|(a, m)| {
                     a == f
-                        && m.method == "push"
+                        && (m.method == "push" || m.method == "push_back")
                         && m.args.first().and_then(name).as_ref() == Some(v)
                 })
             });

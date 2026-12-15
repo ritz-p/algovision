@@ -1,3 +1,5 @@
+import { RecordView, Trie, Chain } from "./ExtraViews";
+import { Companions } from "./Companions";
 import { swapPosition, useMotion } from "./motion";
 import { Structures } from "./LinkView";
 import { knownDistance } from "./model";
@@ -229,6 +231,12 @@ function Plot({ v, event, info, mode }: ViewProps) {
 
 function Drawing(props: ViewProps) {
   switch (props.mode) {
+    case "record":
+      return <RecordView {...props} />;
+    case "trie":
+      return <Trie {...props} />;
+    case "chain":
+      return <Chain {...props} />;
     case "bars":
     case "cells":
       return <Plot {...props} />;
@@ -252,6 +260,15 @@ function summary({ v, event, info, mode }: ViewProps) {
   const notes: string[] = [];
   if (info.target !== undefined && mode !== "linked")
     notes.push("探索値 " + info.target);
+  if (info.matched !== undefined)
+    notes.push("一致済み " + info.matched + " 記号");
+  if (info.chosen.length)
+    notes.push(
+      "採用 " +
+        info.chosen.length +
+        " 辺　重み " +
+        info.chosen.reduce((sum, i) => sum + (v.value[i] ?? 0), 0),
+    );
   if (info.lo !== undefined && info.hi !== undefined)
     notes.push("範囲 [" + info.lo + ", " + info.hi + ")");
   if (
@@ -307,7 +324,7 @@ function summary({ v, event, info, mode }: ViewProps) {
   if (event?.kind === "ArraySwap" && v.name === event.name)
     notes.push(v.value[event.right] + " ↔ " + v.value[event.left]);
   if (mode === "grid" && event?.kind === "ArrayWrite" && event.name === v.name)
-    notes.push("破線は直前の参照");
+    notes.push("破線は更新前の参照");
   if (mode === "grid" || mode === "heat")
     notes.push(
       v.cols
@@ -335,6 +352,7 @@ export function ArrayView({
     hasCalls && (manualTree ?? (tree.automatic && spec?.origin !== "comment"));
   const [choice, select] = useState("");
   const [override, setMode] = useState<Mode | "">("");
+  const [multi, setMulti] = useState<"auto" | "all" | "off">("auto");
   const [expanded, expand] = useState(false);
   useEffect(() => {
     showTree(undefined);
@@ -416,6 +434,23 @@ export function ArrayView({
           </label>
         )}
         <span className="spacer" />
+        {!showCalls && arrays.length > 1 && (
+          <button
+            className="aux-toggle"
+            title="補助配列の表示を切り替え（自動・すべて・非表示）"
+            onClick={() =>
+              setMulti(
+                multi === "auto" ? "all" : multi === "all" ? "off" : "auto",
+              )
+            }
+          >
+            {multi === "auto"
+              ? "同時表示"
+              : multi === "all"
+                ? "全配列"
+                : "単独"}
+          </button>
+        )}
         {showCalls ? (
           <span
             className="inference"
@@ -449,7 +484,13 @@ export function ArrayView({
         )}
         {!showCalls && (
           <label className="choose layout">
-            <span>{modes[mode]}</span>
+            <span>
+              {info.segment && !override
+                ? "セグメント木"
+                : info.red.length && !override
+                  ? "赤黒木"
+                  : modes[mode]}
+            </span>
             <ChevronDown size={14} />
             <select
               aria-label="表示方法"
@@ -494,6 +535,20 @@ export function ArrayView({
           {v &&
             (mode === "graph" || mode === "maze") &&
             info.distance.length > 0 && <CostStrip info={info} event={event} />}
+          {v && multi !== "off" && arrays.length > 1 && (
+            <Companions
+              arrays={arrays}
+              main={v}
+              vars={vars}
+              event={event}
+              binding={bound}
+              all={multi === "all"}
+              select={(name) => {
+                select(name);
+                setMode("");
+              }}
+            />
+          )}
           <div className="legend">
             <div className="instruction" style={{ color }}>
               {event ? (

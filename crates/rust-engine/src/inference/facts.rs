@@ -71,12 +71,21 @@ pub(super) struct Facts<'a> {
     pub calls: Vec<(String, &'a syn::ExprMethodCall)>,
     pub orderings: Vec<(String, String, String)>,
     pub equalities: Vec<(String, String, String)>,
+    pub paired: Vec<(String, String, String, String)>,
     pub limits: Vec<(String, String)>,
     pub increments: Vec<String>,
     pub sums: Vec<(String, String)>,
     pub declarations: std::collections::HashMap<String, usize>,
 }
 impl<'a> Visit<'a> for Facts<'a> {
+    fn visit_expr_while(&mut self, w: &'a syn::ExprWhile) {
+        if let (Some((pat, _)), Expr::Let(cond)) = (crate::containers::queue_loop(w), &*w.cond) {
+            if let Ok((n, _)) = crate::binding(pat) {
+                self.defs.push((n, &cond.expr));
+            }
+        }
+        visit::visit_expr_while(self, w)
+    }
     fn visit_local(&mut self, l: &'a Local) {
         if let (Ok((n, _)), Some(init)) = (crate::binding(&l.pat), &l.init) {
             *self.declarations.entry(n.clone()).or_default() += 1;
@@ -108,6 +117,11 @@ impl<'a> Visit<'a> for Facts<'a> {
         visit::visit_expr_method_call(self, e)
     }
     fn visit_expr_binary(&mut self, e: &'a syn::ExprBinary) {
+        if matches!(e.op, BinOp::Eq(_) | BinOp::Ne(_)) {
+            if let (Some((a, i)), Some((b, j))) = (access(&e.left), access(&e.right)) {
+                self.paired.push((a, i, b, j))
+            }
+        }
         if matches!(e.op, BinOp::Lt(_)) {
             if let (Some(i), Some(q)) = (name(&e.left), receiver(&e.right, "len")) {
                 self.limits.push((i, q));
@@ -171,7 +185,14 @@ impl Facts<'_> {
             if n != current {
                 return None;
             }
-            if let Some(queue) = receiver(rhs, "remove") {
+            if let Expr::MethodCall(call) = rhs {
+                if call.method == "unwrap" {
+                    if let Some(q) = receiver(&call.receiver, "pop_front") {
+                        return Some(q);
+                    }
+                }
+            }
+            if let Some(queue) = receiver(rhs, "remove").or_else(|| receiver(rhs, "pop_front")) {
                 return Some(queue);
             }
             if let Expr::Index(i) = rhs {

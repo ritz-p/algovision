@@ -56,6 +56,15 @@ describe("可視化と履歴", () => {
       maze: "maze",
       astar_maze: "maze",
       knapsack: "grid",
+      lcs: "grid",
+      floyd: "grid",
+      trie: "trie",
+      segment: "heap",
+      chain: "chain",
+      red_black: "linked",
+      kruskal: "graph",
+      kmp: "cells",
+      collections: "record",
       avl: "linked",
       bst: "linked",
       heap: "heap",
@@ -171,7 +180,9 @@ describe("可視化と履歴", () => {
     expect(last.cols).toBe(9);
     expect(last.value[44]).toBe(12);
     expect(last.previous[44]).toBe(0);
-    const write = events.findLast((e) => e.kind === "ArrayWrite");
+    const write = events.findLast(
+      (e) => e.kind === "ArrayWrite" && e.name === "dp",
+    );
     expect([...recentReads(events, write, "dp")].sort()).toEqual([30, 35]);
   });
 });

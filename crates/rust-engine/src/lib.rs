@@ -1,5 +1,7 @@
 //! Bounded evaluator. Only main is an entry point; no code generation.
 mod calls;
+mod containers;
+use containers::Shape;
 mod collection;
 mod eval;
 mod inference;
@@ -49,6 +51,7 @@ fn binding(p: &Pat) -> Result<(String, bool)> {
 }
 
 struct Variable {
+    shape: Shape,
     value: Value,
     mutable: bool,
     fixed: bool,
@@ -59,6 +62,7 @@ struct Frame {
     vars: HashMap<String, Variable>,
 }
 struct Machine<'a> {
+    records: HashMap<String, Vec<String>>,
     functions: HashMap<String, &'a syn::ItemFn>,
     calls: Vec<usize>,
     base: usize,
@@ -142,7 +146,7 @@ impl Machine<'_> {
                 name: n.clone(),
                 value: v.value.clone(),
                 fixed: v.fixed,
-                hint: None,
+                hint: v.shape.hint(&self.records),
             },
             _ => Action::VariableDeclared {
                 name: n.clone(),
@@ -194,11 +198,13 @@ fn run(src: &str) -> Result<Vec<Event>> {
         check_depth(stream, 0)?;
     }
     let file = syn::parse_file(src).map_err(syntax)?;
+    let records = containers::definitions(&file)?;
     let functions = calls::definitions(&file)?;
     let main = *functions
         .get("main")
         .ok_or_else(|| err(file.span(), "fn main() が必要です"))?;
     let mut vm = Machine {
+        records,
         functions,
         calls: vec![],
         base: 0,

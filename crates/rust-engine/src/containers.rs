@@ -1,0 +1,330 @@
+use super::*;
+use algovision_trace::ViewHint;
+#[derive(Clone, Default, PartialEq)]
+pub(super) enum Shape {
+    #[default]
+    Plain,
+    Reference,
+    Map,
+    Deque,
+    Record(String),
+}
+impl Shape {
+    pub fn hint(&self, defs: &HashMap<String, Vec<String>>) -> Option<ViewHint> {
+        let (mode, reason, kind, labels) = match self {
+            Self::Map => ("record", "HashMap のキーと値", "HashMap", "".into()),
+            Self::Deque => ("queue", "VecDeque の先頭と末尾", "VecDeque", "".into()),
+            Self::Record(n) => (
+                "record",
+                "構造体のフィールド",
+                n.as_str(),
+                defs.get(n)?.join(","),
+            ),
+            _ => return None,
+        };
+        Some(ViewHint {
+            mode,
+            reason,
+            fields: [("kind", kind.into()), ("labels", labels)].into(),
+        })
+    }
+}
+pub fn definitions(file: &syn::File) -> Result<HashMap<String, Vec<String>>> {
+    let mut defs = HashMap::new();
+    for item in &file.items {
+        match item {
+            syn::Item::Use(u) => {
+                let mut path = &u.tree;
+                for part in ["std", "collections"] {
+                    if let syn::UseTree::Path(p) = path {
+                        if p.ident == part {
+                            path = &p.tree;
+                            continue;
+                        }
+                    }
+                    return Err(err(
+                        u.span(),
+                        "std::collections の HashMap と VecDeque のみ使用できます",
+                    ));
+                }
+                let allowed = |t: &syn::UseTree| matches!(t,syn::UseTree::Name(a) if a.ident=="HashMap"||a.ident=="VecDeque");
+                if !allowed(path)
+                    && !matches!(path,syn::UseTree::Group(g) if g.items.iter().all(allowed))
+                {
+                    return Err(err(u.span(), "未対応の use 宣言です"));
+                }
+            }
+            syn::Item::Struct(d) => {
+                let mut fields = Vec::new();
+                if !d.generics.params.is_empty()
+                    || d.fields.is_empty()
+                    || d.fields.len() > 64
+                    || d.ident.to_string().len() > 80
+                {
+                    return Err(err(
+                        d.span(),
+                        "構造体は 1～64 個の整数フィールドに対応します",
+                    ));
+                }
+                for f in &d.fields {
+                    let n = f
+                        .ident
+                        .as_ref()
+                        .ok_or_else(|| err(f.span(), "名前付きフィールドが必要です"))?
+                        .to_string();
+                    if !super::calls::integer_type(&f.ty) || n.len() > 80 || fields.contains(&n) {
+                        return Err(err(f.span(), "重複のない整数フィールドを指定してください"));
+                    }
+                    fields.push(n);
+                }
+                if defs.insert(d.ident.to_string(), fields).is_some() {
+                    return Err(err(d.span(), "構造体の名前が重複しています"));
+                }
+            }
+            _ => (),
+        }
+    }
+    Ok(defs)
+}
+impl Machine<'_> {
+    pub fn initializer(&mut self, e: &Expr) -> Result<(Value, Shape)> {
+        let s = e.span();
+        if let Expr::Struct(st) = e {
+            let n = st
+                .path
+                .get_ident()
+                .ok_or_else(|| err(s, "構造体名が必要です"))?
+                .to_string();
+            let fields = self
+                .records
+                .get(&n)
+                .ok_or_else(|| err(s, "未定義の構造体です"))?
+                .clone();
+            if st.rest.is_some() || st.fields.len() != fields.len() {
+                return Err(err(s, "全フィールドを一度ずつ指定してください"));
+            }
+            let mut values = vec![0; fields.len()];
+            let mut used = vec![false; fields.len()];
+            for f in &st.fields {
+                let syn::Member::Named(id) = &f.member else {
+                    return Err(err(s, "名前が必要です"));
+                };
+                let i = fields
+                    .iter()
+                    .position(|a| id == a)
+                    .ok_or_else(|| err(s, "不明なフィールドです"))?;
+                if used[i] {
+                    return Err(err(s, "フィールドが重複しています"));
+                }
+                used[i] = true;
+                values[i] = self.integer(&f.expr)?;
+            }
+            return Ok((Value::Array(values), Shape::Record(n)));
+        }
+        if let Expr::Call(c) = e {
+            if let Expr::Path(p) = &*c.func {
+                let path = p
+                    .path
+                    .segments
+                    .iter()
+                    .map(|k| k.ident.to_string())
+                    .collect::<Vec<_>>()
+                    .join("::");
+                if c.args.is_empty() {
+                    match path.strip_prefix("std::collections::").unwrap_or(&path) {
+                        "HashMap::new" => return Ok((Value::Array(vec![]), Shape::Map)),
+                        "VecDeque::new" => return Ok((Value::Array(vec![]), Shape::Deque)),
+                        _ => (),
+                    }
+                }
+            }
+        }
+        let shape = if let Expr::Path(_) = e {
+            match self.variable(&ident(e)?, s)?.shape.clone() {
+                Shape::Reference => Shape::Plain,
+                k => k,
+            }
+        } else {
+            Shape::Plain
+        };
+        Ok((self.eval(e)?, shape))
+    }
+    pub fn field(&self, f: &syn::ExprField) -> Result<(String, usize)> {
+        let n = ident(&f.base)?;
+        let s = f.span();
+        if let (Shape::Record(t), syn::Member::Named(id)) =
+            (&self.variable(&n, s)?.shape, &f.member)
+        {
+            if let Some(i) = self.records[t].iter().position(|a| id == a) {
+                return Ok((n, i));
+            }
+        }
+        Err(err(s, "構造体のフィールドが見つかりません"))
+    }
+    pub fn map_key(&mut self, e: &Expr) -> Result<i64> {
+        if let Expr::Reference(r) = e {
+            return self.integer(&r.expr);
+        }
+        Err(err(e.span(), "キーを &key の形で指定してください"))
+    }
+    pub fn map_index(&self, name: &str, k: i64, s: Span) -> Result<Option<usize>> {
+        Ok(self
+            .array(name, s)?
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .position(|pair| pair[0] == k)
+            .map(|i| 2 * i + 1))
+    }
+    pub fn container_method(
+        &mut self,
+        m: &syn::ExprMethodCall,
+        unwrap: bool,
+    ) -> Result<Option<Value>> {
+        let s = m.span();
+        let name = ident(&m.receiver)?;
+        let shape = self.variable(&name, s)?.shape.clone();
+        let args = &m.args;
+        let op = m.method.to_string();
+        let bad = || err(s, "未対応のメソッドまたは引数です");
+        if op == "is_empty" && args.is_empty() && !unwrap && !matches!(shape, Shape::Record(_)) {
+            return Ok(Some(Value::Bool(self.array(&name, s)?.is_empty())));
+        }
+        if shape == Shape::Map {
+            if op == "len" && args.is_empty() {
+                return Ok(Some(Value::Int((self.array(&name, s)?.len() / 2) as i64)));
+            }
+            if op == "insert" && args.len() == 2 && !unwrap {
+                let k = self.integer(&args[0])?;
+                let v = self.integer(&args[1])?;
+                let index = self.map_index(&name, k, s)?;
+                let Value::Array(a) = &mut self.writable(&name, s)?.value else {
+                    return Err(bad());
+                };
+                if let Some(i) = index {
+                    a[i] = v
+                } else {
+                    if a.len() + 2 > MAX_ARRAY {
+                        return Err(err(s, "HashMap は 512 件までです"));
+                    }
+                    a.extend([k, v]);
+                }
+                let value = Value::Array(a.clone());
+                self.emit(s, Action::VariableChanged { name, value })?;
+                return Ok(None);
+            }
+            if args.len() != 1 {
+                return Err(bad());
+            }
+            let key = self.map_key(&args[0])?;
+            let i = self.map_index(&name, key, s)?;
+            if op == "contains_key" && !unwrap {
+                return Ok(Some(Value::Bool(i.is_some())));
+            }
+            if op == "remove" {
+                let Value::Array(a) = &mut self.writable(&name, s)?.value else {
+                    return Err(bad());
+                };
+                if let Some(i) = i {
+                    let removed = a[i];
+                    a.drain(i - 1..=i);
+                    let value = Value::Array(a.clone());
+                    self.emit(s, Action::VariableChanged { name, value })?;
+                    return Ok(unwrap.then_some(Value::Int(removed)));
+                }
+                if !unwrap {
+                    return Ok(None);
+                }
+            }
+            if op == "get" && unwrap {
+                if let Some(index) = i {
+                    let value = self.array(&name, s)?[index];
+                    self.emit(s, Action::ArrayRead { name, index, value })?;
+                    return Ok(Some(Value::Int(value)));
+                }
+            }
+            return Err(err(
+                s,
+                "キーが存在しないか、get の結果に unwrap() が必要です",
+            ));
+        }
+        if shape == Shape::Deque {
+            if (op == "push_back" || op == "push_front") && args.len() == 1 && !unwrap {
+                let num = self.integer(&args[0])?;
+                let Value::Array(a) = &mut self.writable(&name, s)?.value else {
+                    return Err(bad());
+                };
+                if a.len() >= MAX_ARRAY {
+                    return Err(err(s, "キューは 1,024 要素までです"));
+                }
+                let action = if op == "push_back" {
+                    a.push(num);
+                    Action::ArrayWrite {
+                        name,
+                        index: a.len() - 1,
+                        value: Some(num),
+                    }
+                } else {
+                    a.insert(0, num);
+                    Action::VariableChanged {
+                        name,
+                        value: Value::Array(a.clone()),
+                    }
+                };
+                self.emit(s, action)?;
+                return Ok(None);
+            }
+            if args.is_empty() && matches!(op.as_str(), "pop_front" | "pop_back" | "front" | "back")
+            {
+                let pop = op.starts_with("pop");
+                if pop {
+                    self.writable(&name, s)?;
+                }
+                let a = self.array(&name, s)?;
+                if a.is_empty() {
+                    return if unwrap {
+                        Err(err(s, "空の VecDeque を取り出せません"))
+                    } else {
+                        Ok(None)
+                    };
+                }
+                let index = if op.ends_with("front") {
+                    0
+                } else {
+                    a.len() - 1
+                };
+                let value = a[index];
+                if pop {
+                    let Value::Array(a) = &mut self.writable(&name, s)?.value else {
+                        return Err(bad());
+                    };
+                    a.remove(index);
+                    self.emit(s, Action::ArrayRemove { name, index, value })?;
+                } else {
+                    self.emit(s, Action::ArrayRead { name, index, value })?;
+                }
+                return Ok(unwrap.then_some(Value::Int(value)));
+            }
+        }
+        Err(bad())
+    }
+}
+pub(super) fn queue_loop(w: &syn::ExprWhile) -> Option<(&syn::Pat, &syn::ExprMethodCall)> {
+    let Expr::Let(cond) = &*w.cond else {
+        return None;
+    };
+    let syn::Pat::TupleStruct(pat) = &*cond.pat else {
+        return None;
+    };
+    let Expr::MethodCall(call) = &*cond.expr else {
+        return None;
+    };
+    if pat.path.is_ident("Some")
+        && pat.elems.len() == 1
+        && call.args.is_empty()
+        && (call.method == "pop_front" || call.method == "pop_back")
+    {
+        return Some((&pat.elems[0], call));
+    }
+    None
+}

@@ -102,7 +102,7 @@ function Header({ compare }: { compare: (graph: boolean) => void }) {
         onClick={() => compare(false)}
       >
         <Columns2 size={16} />
-        ソート比較
+        コード比較
       </button>
       <button
         className="compare-start"
@@ -185,6 +185,8 @@ function Header({ compare }: { compare: (graph: boolean) => void }) {
               <br />
               Shift + ← →　行移動
               <br />
+              F9　停止位置を切り替え
+              <br />
               Shift + F5　停止
               <br />
               Ctrl + F / H　検索 / 置換
@@ -196,7 +198,18 @@ function Header({ compare }: { compare: (graph: boolean) => void }) {
   );
 }
 function App() {
-  const { sample, source, history, step, playing, busy, error } = useSession();
+  const {
+    sample,
+    source,
+    history,
+    step,
+    playing,
+    busy,
+    error,
+    breaks,
+    stoppedAt,
+    clearBreaks,
+  } = useSession();
   const state = useMemo(() => history.at(step), [history, step]);
   const event = history.events[step - 1];
   const [graph, setGraph] = useState(example),
@@ -205,7 +218,7 @@ function App() {
   const [cursor, position] = useState("行 1  列 1");
   const [left, width] = useState(0.49),
     [upper, height] = useState(0.8),
-    [chart, chartHeight] = useState(0.61);
+    [chart, chartHeight] = useState(0.735);
   useEffect(() => {
     void useSession.getState().run(true);
     function handle(e: KeyboardEvent) {
@@ -297,6 +310,15 @@ function App() {
                 {source !== samples[sample].source ? " •" : ""}
               </div>
               <span className="spacer" />
+              <button
+                title="行番号または F9 で停止位置を指定。クリックですべて解除"
+                onClick={clearBreaks}
+                style={{
+                  color: breaks[sample].length ? "var(--red)" : undefined,
+                }}
+              >
+                ● {breaks[sample].length || "F9"}
+              </button>
               <button title="検索 (Ctrl + F)" onClick={find}>
                 <Search size={16} />
               </button>
@@ -335,7 +357,7 @@ function App() {
       <div className="status">
         <span className={error ? "error" : "success"}>
           <Activity size={14} />
-          {status}
+          {stoppedAt ? "ブレークポイントで停止" : status}
         </span>
         {event && <span>実行位置　{event.line} 行目</span>}
         <span className="spacer" />

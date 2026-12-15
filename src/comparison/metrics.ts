@@ -7,9 +7,10 @@ export const labels = {
   calls: "呼び出し",
   depth: "深さ",
   peak: "最大深度",
+  step: "全履歴",
 };
 export type Metric = keyof typeof labels;
-export type Measurement = Record<Metric, number> & { step: number };
+export type Measurement = Record<Metric, number>;
 export const zero: Measurement = {
   step: 0,
   comparisons: 0,
@@ -19,7 +20,7 @@ export const zero: Measurement = {
   depth: 0,
   peak: 0,
 };
-export function measurements(events: Event[]) {
+export function measurements(events: Event[], detailed = false) {
   const result = [zero];
   const m = { ...zero };
   for (const e of events) {
@@ -39,8 +40,14 @@ export function measurements(events: Event[]) {
       case "ArraySwap":
         m.swaps++;
         break;
+      case "ArrayRead":
+        if (detailed) break;
+        continue;
       case "VariableChanged":
-        if (!Array.isArray(e.value)) continue;
+        if (!Array.isArray(e.value)) {
+          if (detailed) break;
+          continue;
+        }
         m.writes++;
         break;
       case "ArrayRemove":
@@ -67,4 +74,4 @@ export function atStep(series: Measurement[], step: number) {
   return lo;
 }
 export const metricHelp =
-  "配列比較は配列要素を直接含む比較。配列の更新は書き込み・追加・削除・全体代入。交換は swap の回数。深さと呼び出しは main を除きます。";
+  "配列比較は配列要素を直接含む比較。配列の更新は書き込み・追加・削除・全体代入。交換は swap の回数。深さと呼び出しは main を除きます。全履歴は行の実行や条件の評価を含むイベント数です。";

@@ -120,11 +120,14 @@ export function Network({ v, mode, event, info }: ViewProps) {
             (directed
               ? info.path.some((id, i) => id === b && info.path[i + 1] === a)
               : inPath(info.path, a, b)) ||
-            treeEdge(a, b, info.seen, info.spanning);
+            treeEdge(a, b, info.seen, info.spanning) ||
+            info.chosen.includes(a * n + b) ||
+            (!directed && info.chosen.includes(b * n + a));
           const current =
             !tree &&
             (active.includes(a * n + b) ||
-              (!directed && active.includes(b * n + a)));
+              (!directed && active.includes(b * n + a)) ||
+              (info.current === a && info.other === b));
           const relaxing =
             changed !== undefined &&
             ((info.current === a && changed === b) ||
@@ -211,6 +214,7 @@ export function Network({ v, mode, event, info }: ViewProps) {
         {points.map(({ x, y }, i) => {
           const current =
             (info.current === i && !info.spanning.length) ||
+            info.other === i ||
             (tree && active.includes(i)) ||
             (event?.kind === "ArrayWrite" &&
               event.name === info.degreeName &&

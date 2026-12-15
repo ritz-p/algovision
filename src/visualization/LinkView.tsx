@@ -75,12 +75,14 @@ function Links(props: ViewProps) {
       ? parentChange(v.value, v.previous, changed.index)
       : "";
   const op = info.row !== undefined ? info.operations[info.row * 2] : undefined;
-  const header = binary
-    ? op !== undefined
-      ? (op === 1 ? "挿入 " : "削除 ") +
-        (info.target ?? info.operations[info.row! * 2 + 1])
-      : "二分探索木"
-    : update || "親の添字をたどる";
+  const header = info.red.length
+    ? "赤黒木　" + (info.target === undefined ? "" : "挿入 " + info.target)
+    : binary
+      ? op !== undefined
+        ? (op === 1 ? "挿入 " : "削除 ") +
+          (info.target ?? info.operations[info.row! * 2 + 1])
+        : "二分探索木"
+      : update || "親の添字をたどる";
   const active = highlights(event, v.name);
   const paint = [
     "#6ba8ff",
@@ -173,11 +175,15 @@ function Links(props: ViewProps) {
                   [info.leftName, info.rightName].includes(changed?.name));
               const tone = selected
                 ? "var(--yellow)"
-                : binary
-                  ? b.parent === undefined
-                    ? "var(--mint)"
-                    : "var(--blue)"
-                  : paint[b.group % paint.length];
+                : info.red.length
+                  ? info.red[b.id]
+                    ? "var(--red)"
+                    : "#adbed9"
+                  : binary
+                    ? b.parent === undefined
+                      ? "var(--mint)"
+                      : "var(--blue)"
+                    : paint[b.group % paint.length];
               const text = binary ? v.value[b.id] : b.id;
               return (
                 <g
@@ -191,14 +197,20 @@ function Links(props: ViewProps) {
                   </title>
                   <circle
                     r="19"
-                    fill="#121b2d"
+                    fill={
+                      info.red.length
+                        ? info.red[b.id]
+                          ? "#af2947"
+                          : "#060812"
+                        : "#121b2d"
+                    }
                     stroke={tone}
                     strokeWidth={selected ? 3 : 1.8}
                   />
                   <circle
                     r="18"
                     fill={tone}
-                    fillOpacity={selected ? 0.32 : 0.13}
+                    fillOpacity={info.red.length ? 0 : selected ? 0.32 : 0.13}
                   />
                   {b.parent === undefined && (
                     <circle

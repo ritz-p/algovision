@@ -42,7 +42,10 @@ export function CodeEditor({
   onCursor: (s: string) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const { source, edit, font, error } = useSession();
+  const markers = useRef<monaco.editor.IEditorDecorationsCollection | null>(
+    null,
+  );
+  const { source, edit, font, error, breaks, sample } = useSession();
   const decorations = useRef<monaco.editor.IEditorDecorationsCollection | null>(
     null,
   );
@@ -74,8 +77,34 @@ export function CodeEditor({
       unicodeHighlight: { nonBasicASCII: false },
     });
     live = editor;
+    markers.current = editor.createDecorationsCollection();
+    editor.onMouseDown((e) => {
+      const { type, position } = e.target;
+      if (
+        position &&
+        (type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN ||
+          type === monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS)
+      )
+        useSession.getState().toggleBreak(position.lineNumber);
+    });
+    editor.addCommand(monaco.KeyCode.F9, () =>
+      useSession.getState().toggleBreak(editor.getPosition()?.lineNumber ?? 1),
+    );
     decorations.current = editor.createDecorationsCollection();
-    editor.onDidChangeModelContent(() => edit(editor.getValue()));
+    editor.onDidChangeModelContent((e) => {
+      const moved = e.isFlush
+        ? undefined
+        : markers.current?.getRanges().map((r) => r.startLineNumber);
+      edit(editor.getValue());
+      if (moved?.length) {
+        const { sample, breaks } = useSession.getState();
+        useSession.setState({
+          breaks: breaks.map((b, i) =>
+            i === sample ? [...new Set(moved)] : b,
+          ),
+        });
+      }
+    });
     editor.onDidChangeCursorPosition(({ position: p }) =>
       onCursor("行 " + p.lineNumber + "  列 " + p.column),
     );
@@ -95,6 +124,21 @@ export function CodeEditor({
   useEffect(() => {
     if (live && live.getValue() !== source) live.setValue(source);
   }, [source]);
+  useEffect(() => {
+    markers.current?.set(
+      breaks[sample].map((line) => ({
+        range: new monaco.Range(line, 1, line, 1),
+        options: {
+          isWholeLine: true,
+          stickiness:
+            monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+          glyphMarginClassName: "break-dot",
+          glyphMarginHoverMessage: { value: "ブレークポイントを解除（F9）" },
+          className: "break-line",
+        },
+      })),
+    );
+  }, [breaks, sample, source]);
   useEffect(() => {
     live?.updateOptions({
       fontSize: font,
@@ -117,7 +161,12 @@ export function CodeEditor({
           ]
         : [],
     );
-    if (line && (!live?.hasTextFocus() || useSession.getState().playing))
+    if (
+      line &&
+      (!live?.hasTextFocus() ||
+        useSession.getState().playing ||
+        useSession.getState().stoppedAt)
+    )
       live?.revealLineInCenterIfOutsideViewport(line);
   }, [line]);
   useEffect(() => {

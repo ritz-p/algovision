@@ -104,3 +104,53 @@ fn errors() {
         assert!(d.message.contains(part), "{d:?}");
     }
 }
+#[test]
+fn explorer_samples() {
+    for (src, algo, expected) in [
+        (
+            include_str!("../../../examples/scc.rs"),
+            "scc",
+            "成分数 = 3　所属 = [1, 1, 1, 2, 2, 3, 3]",
+        ),
+        (
+            include_str!("../../../examples/ford.rs"),
+            "ford",
+            "最大流 = 12",
+        ),
+        (
+            include_str!("../../../examples/dinic.rs"),
+            "dinic",
+            "最大流 = 12",
+        ),
+        (
+            include_str!("../../../examples/fenwick.rs"),
+            "fenwick",
+            "先頭 6 個の合計 = 29",
+        ),
+        (
+            include_str!("../../../examples/lazy.rs"),
+            "lazy",
+            "区間和 = 33",
+        ),
+        (
+            include_str!("../../../examples/z_algorithm.rs"),
+            "z",
+            "Z = [11, 0, 3, 0, 1, 0, 5, 0, 3, 0, 1]",
+        ),
+        (
+            include_str!("../../../examples/rolling.rs"),
+            "rolling",
+            "一致位置 = [0, 2, 6, 8]",
+        ),
+    ] {
+        let events = execute(src).unwrap();
+        assert!(events.iter().any(|e|matches!(&e.action,Action::ArrayCreated{hint:Some(h),..} if h.fields.get("algorithm").is_some_and(|x|x==algo))),"{algo}");
+        assert_eq!(
+            events.iter().rev().find_map(|e| match &e.action {
+                Action::Output { text } => Some(text.as_str()),
+                _ => None,
+            }),
+            Some(expected)
+        );
+    }
+}

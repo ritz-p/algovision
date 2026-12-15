@@ -5,6 +5,18 @@ import { samples } from "../samples";
 // Match the operation sequence, independent of spelling, layout and input literals.
 // Resolve each variable to its actual runtime binding. Fall back on any mismatch.
 const diagrams: Record<string, [string, Mode]> = {
+  johnson: ["dist", "grid"],
+  bidir: ["edge", "graph"],
+  hopcroft: ["edge", "grid"],
+  persistent: ["sum", "cells"],
+  sparse: ["table", "grid"],
+  skiplist: ["next", "grid"],
+  boyer: ["text", "cells"],
+  automaton: ["go", "grid"],
+  edit_distance: ["dp", "grid"],
+  matrix_power: ["base", "cells"],
+  crt: ["mods", "cells"],
+  gauss: ["a", "grid"],
   cuts: ["edge", "graph"],
   euler: ["edge", "graph"],
   zero_one: ["edge", "graph"],

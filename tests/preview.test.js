@@ -61,3 +61,13 @@ it("編集前の解析が遅れて完了しても反映しない", async () => {
   expect(session().error).toBeUndefined();
   expect(session().source).toBe("new");
 });
+it("比較中に通常の評価を割り込ませず、閉じた後に保留した編集を評価する", async () => {
+  session().edit("new");
+  session().setComparing(true);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(execute).not.toHaveBeenCalled();
+  session().setComparing(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(execute).toHaveBeenCalledWith("new");
+  expect(execute).toHaveBeenCalledTimes(1);
+});

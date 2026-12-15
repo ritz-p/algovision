@@ -1,6 +1,7 @@
 //! Derive renderer hints from the AST and the operations that actually ran.
 //! Uncertain or ambiguous cases are left to the standard array/matrix renderer.
 mod facts;
+mod structures;
 mod traversal;
 use algovision_trace::{Action, Event, Value, ViewHint};
 use facts::*;
@@ -187,6 +188,16 @@ impl Facts<'_> {
                 }
             }
             return Some(hint("grid", "行・列を持つ二次元配列"));
+        }
+        if o.read && o.write {
+            if let Some(h) = self.dynamic_tree(n).or_else(|| self.forest(n)) {
+                return Some(h);
+            }
+        }
+        if o.swap || o.pushed && o.pop {
+            if let Some(h) = self.heap(n) {
+                return Some(h);
+            }
         }
         if o.swap {
             return Some(hint("bars", "要素同士の swap を実行"));

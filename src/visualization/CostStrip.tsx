@@ -1,5 +1,5 @@
 import type { Event } from "../playback/types";
-import type { Overlay } from "./model";
+import { knownDistance, type Overlay } from "./model";
 
 export function CostStrip({ info, event }: { info: Overlay; event?: Event }) {
   const write =
@@ -13,7 +13,7 @@ export function CostStrip({ info, event }: { info: Overlay; event?: Event }) {
     : info.current !== undefined
       ? "探索中"
       : "ゴール";
-  const show = isFinite(g) && g >= 0;
+  const show = knownDistance(info, index) || (write && info.reached.length > 0);
   return (
     <div className="cost-strip">
       <span className={write ? "updated" : ""}>

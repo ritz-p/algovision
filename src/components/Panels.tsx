@@ -1,3 +1,4 @@
+import { Metrics } from "../comparison/Charts";
 import { useEffect, useRef, useState } from "react";
 import {
   Braces,
@@ -122,7 +123,7 @@ export function Variables({
 }
 export function Console({ state }: { state: State }) {
   const { history, step, error, seek, busy } = useSession();
-  const [log, show] = useState(false);
+  const [log, show] = useState<"console" | "events" | "metrics">("console");
   const area = useRef<HTMLDivElement>(null);
   const events = history.events;
   const current = events[step - 1];
@@ -130,24 +131,30 @@ export function Console({ state }: { state: State }) {
     if (area.current) area.current.scrollTop = area.current.scrollHeight;
   }, [step, log, state.outputs.length]);
   useEffect(() => {
-    if (error) show(false);
+    if (error) show("console");
   }, [error]);
   return (
     <section className="console">
       <div className="tabs">
         <button
-          className={!log ? "tab active" : "tab"}
-          onClick={() => show(false)}
+          className={log === "console" ? "tab active" : "tab"}
+          onClick={() => show("console")}
         >
           <Terminal size={16} />
           コンソール
         </button>
         <button
-          className={log ? "tab active" : "tab"}
-          onClick={() => show(true)}
+          className={log === "events" ? "tab active" : "tab"}
+          onClick={() => show("events")}
         >
           <ScrollText size={15} />
           実行ログ
+        </button>
+        <button
+          className={log === "metrics" ? "tab active" : "tab"}
+          onClick={() => show("metrics")}
+        >
+          計測グラフ
         </button>
         <span className="spacer" />
         <span title="配列要素を含む比較">
@@ -159,44 +166,48 @@ export function Console({ state }: { state: State }) {
           交換 <b>{state.swaps}</b>
         </span>
       </div>
-      <div className="log" ref={area}>
-        {error ? (
-          <div className="error">
-            <AlertCircle size={16} />行 {error.line} 列 {error.column}　
-            {error.message}
-          </div>
-        ) : log ? (
-          events.slice(Math.max(0, step - 150), step).map((e) => (
-            <button key={e.step} onClick={() => seek(e.step)}>
-              <code>
-                #{e.step}　L{e.line}
-              </code>
-              {labels[e.kind]}　{detail(e)}
-            </button>
-          ))
-        ) : (
-          <>
-            <div className="message">
-              <CircleDot size={13} />
-              {busy
-                ? "コードを解析中…"
-                : events.length
-                  ? "実行履歴を記録しました　" + events.length + " ステップ"
-                  : "F5 でコードを実行"}
+      {log === "metrics" ? (
+        <Metrics />
+      ) : (
+        <div className="log" ref={area}>
+          {error ? (
+            <div className="error">
+              <AlertCircle size={16} />行 {error.line} 列 {error.column}　
+              {error.message}
             </div>
-            {state.outputs.map((i) => {
-              const e = events[i];
-              return e.kind === "Output" ? <pre key={i}>{e.text}</pre> : null;
-            })}
-            {current?.kind === "ExecutionFinished" && (
-              <div className="success">
-                <Check size={14} />
-                正常に終了しました
+          ) : log === "events" ? (
+            events.slice(Math.max(0, step - 150), step).map((e) => (
+              <button key={e.step} onClick={() => seek(e.step)}>
+                <code>
+                  #{e.step}　L{e.line}
+                </code>
+                {labels[e.kind]}　{detail(e)}
+              </button>
+            ))
+          ) : (
+            <>
+              <div className="message">
+                <CircleDot size={13} />
+                {busy
+                  ? "コードを解析中…"
+                  : events.length
+                    ? "実行履歴を記録しました　" + events.length + " ステップ"
+                    : "F5 でコードを実行"}
               </div>
-            )}
-          </>
-        )}
-      </div>
+              {state.outputs.map((i) => {
+                const e = events[i];
+                return e.kind === "Output" ? <pre key={i}>{e.text}</pre> : null;
+              })}
+              {current?.kind === "ExecutionFinished" && (
+                <div className="success">
+                  <Check size={14} />
+                  正常に終了しました
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
     </section>
   );
 }

@@ -11,6 +11,8 @@ type Session = {
   sample: number;
   views: ReturnType<typeof infer>;
   auto: boolean;
+  comparing: boolean;
+  setComparing: (value: boolean) => void;
   setAuto: (auto: boolean) => void;
   source: string;
   drafts: string[];
@@ -46,6 +48,18 @@ const clean = {
 };
 export const useSession = create<Session>((set, get) => ({
   ...clean,
+  comparing: false,
+  setComparing(value) {
+    if (value && get().busy) return;
+    const pending =
+      get().auto &&
+      !get().history.events.length &&
+      !get().error &&
+      get().source.trim();
+    generation++;
+    set({ comparing: value, playing: false });
+    if (!value && pending) void get().run(true);
+  },
   auto: localStorage.autoPreview !== "off",
   setAuto(auto) {
     localStorage.autoPreview = auto ? "on" : "off";
@@ -75,7 +89,12 @@ export const useSession = create<Session>((set, get) => ({
     if (get().auto) {
       const id = generation;
       setTimeout(() => {
-        if (id === generation && get().auto && source.trim())
+        if (
+          id === generation &&
+          get().auto &&
+          source.trim() &&
+          !get().comparing
+        )
           void get().run(true);
       }, 750);
     }

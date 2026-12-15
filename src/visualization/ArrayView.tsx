@@ -126,8 +126,8 @@ const Bar = memo(function Bar({
   );
 });
 function Plot({ v, event: currentEvent, info, mode }: ViewProps) {
-  const { reverse, undoStep, history } = useSession();
-  const backwards = reverse && useSession.getState().playing;
+  const { reverse, undoStep, history, speed, animate, playing } = useSession();
+  const backwards = reverse && playing;
   const event =
     backwards && undoStep ? history.events[undoStep - 1] : currentEvent;
   const cells = mode === "cells";
@@ -135,7 +135,6 @@ function Plot({ v, event: currentEvent, info, mode }: ViewProps) {
   const [size, set] = useState({ w: 480, h: 180 });
   const [scroll, moveWindow] = useState(0),
     full = useFullPlot((s) => s.full);
-  const { speed, animate, playing } = useSession();
   useEffect(() => {
     if (!host.current) return;
     const obs = new ResizeObserver(([entry]) =>

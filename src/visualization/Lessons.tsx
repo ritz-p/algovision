@@ -269,7 +269,7 @@ export function Lessons({
     });
   } else if (id === "beats") {
     const n = read("peak").length / 2;
-    width = Math.max(640, n * 94);
+    width = Math.max(640, n * 89);
     height = Math.log2(n) * 68 + 124;
     text(
       width / 2,

@@ -50,8 +50,8 @@ export function traversal(events: Event[]): Binding | undefined {
         invalid: false,
       });
     if (e.kind === "VariableDeclared" || e.kind === "VariableChanged") {
-      const inputs = e.flow?.inputs;
-      if (inputs?.length === 1) {
+      const inputs = e.flow?.inputs.filter((o) => origin.has(o.step));
+      if (!e.flow?.operator && inputs?.length === 1) {
         const ref = origin.get(inputs[0].step);
         if (ref && ref.row === e.value)
           origin.set(e.step, { ...ref, name: e.name });

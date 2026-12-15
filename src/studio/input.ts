@@ -16,10 +16,10 @@ export function inputs(source: string) {
     const name = match[1],
       matrix = !!match[2];
     if (seen.has(name)) continue;
-    seen.add(name);
     try {
       const { raw, start, end } = literal(source, name, matrix);
       const values = JSON.parse(raw.replace(/,\s*\]/g, "]"));
+      seen.add(name);
       fields.push({
         name,
         matrix,

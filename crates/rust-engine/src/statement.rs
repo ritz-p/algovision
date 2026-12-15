@@ -22,6 +22,9 @@ impl Machine<'_> {
                         else {
                             return Err(err(s, "タプルが必要です"));
                         };
+                        if let Some(path) = flow::binding_source(&init.expr) {
+                            self.capture_row(&ident(path)?);
+                        }
                         self.unpack(pattern, &values)?;
                         continue;
                     }

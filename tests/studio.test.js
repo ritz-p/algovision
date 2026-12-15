@@ -235,3 +235,27 @@ it("最大ヒープと集合で重複を除き、途中の根が最大値にな�
     if (a.length) expect(a[0]).toBe(Math.max(...a));
   }
 });
+it("タプル分解はフィールドごとに直前の生成元を参照する", () => {
+  const { events } = run(
+    "fn main(){let mut pair=(10,20);pair.1=30;let (x,y)=pair;}",
+  );
+  const at = (n) =>
+    events.find((e) => e.kind === "VariableDeclared" && e.name === n).flow
+      .inputs;
+  expect(at("x")).toEqual([
+    { step: events.find((e) => e.kind === "ArrayCreated").step, index: 0 },
+  ]);
+  expect(at("y")).toEqual([
+    { step: events.find((e) => e.kind === "ArrayWrite").step, index: 1 },
+  ]);
+});
+it("コメントと補助関数の同名行列が main の配列入力を隠さない", () => {
+  for (const before of [
+    "fn helper(){let data=[[1]];}",
+    "// let data=[[1]];\n",
+  ]) {
+    expect(inputs(before + "fn main(){let data=[2,3];}")).toMatchObject([
+      { name: "data", matrix: false, data: [[2, 3]] },
+    ]);
+  }
+});

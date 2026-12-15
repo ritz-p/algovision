@@ -8,7 +8,13 @@ mod extra;
 mod flow;
 mod inference;
 use algovision_trace::{Flow, Inputs, Origin};
+mod branches;
 mod statement;
+#[derive(PartialEq)]
+enum Control {
+    Break,
+    Continue,
+}
 use algovision_trace::{Action, Diagnostic, Event, Location, Value};
 use proc_macro2::Span;
 use std::{collections::HashMap, time::Instant};
@@ -72,6 +78,7 @@ struct Machine<'a> {
     functions: HashMap<String, &'a syn::ItemFn>,
     calls: Vec<usize>,
     base: usize,
+    control: Option<Control>,
     returning: Option<(Span, Option<Value>)>,
     events: Vec<Event>,
     frames: Vec<Frame>,
@@ -228,6 +235,7 @@ fn run(src: &str) -> Result<Vec<Event>> {
         calls: vec![],
         base: 0,
         returning: None,
+        control: None,
         events: vec![],
         frames: vec![Frame::default()],
         sequence: 0,
@@ -235,6 +243,7 @@ fn run(src: &str) -> Result<Vec<Event>> {
         start: Instant::now(),
     };
     vm.block(&main.block, false)?;
+    vm.check_control(main.span())?;
     if let Some((at, Some(_))) = vm.returning {
         return Err(err(at, "main から値を返すことはできません"));
     }

@@ -5,10 +5,23 @@ use serde::Serialize;
 pub enum Value {
     Int(i64),
     Bool(bool),
+    #[serde(serialize_with = "display_variant")]
+    Optional(Option<i64>),
+    #[serde(serialize_with = "display_variant")]
+    Outcome(Result<i64, i64>),
     Array(Vec<i64>),
-    Matrix { data: Vec<i64>, cols: usize },
+    Matrix {
+        data: Vec<i64>,
+        cols: usize,
+    },
 }
 
+fn display_variant<T: std::fmt::Debug, S: serde::Serializer>(
+    v: &T,
+    out: S,
+) -> Result<S::Ok, S::Error> {
+    out.serialize_str(&format!("{v:?}"))
+}
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Location {
     pub line: usize,

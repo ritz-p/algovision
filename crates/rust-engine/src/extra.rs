@@ -147,7 +147,11 @@ impl Machine<'_> {
         ) {
             return Err(err(e.span(), "配列またはキューが必要です"));
         }
-        let mut indices: Vec<_> = (0..self.array(&n, e.span())?.len()).collect();
+        let len = match &self.variable(&n, e.span())?.value {
+            Value::Matrix { cols: 2, data } => data.len() / 2,
+            _ => self.array(&n, e.span())?.len(),
+        };
+        let mut indices: Vec<_> = (0..len).collect();
         if reverse {
             indices.reverse();
         }
@@ -175,9 +179,42 @@ impl Machine<'_> {
         for (j, i) in indices.into_iter().enumerate() {
             self.pending = Inputs::default();
             self.emit(s, Action::LoopIteration)?;
-            let v = self.iter_read(&name, i, s)?;
-            self.scoped(&f.body, Some((&f.pat, v, indexed.then_some(j))), false)?;
-            if self.returning.is_some() {
+            if matches!(
+                self.variable(&name, s)?.value,
+                Value::Matrix { cols: 2, .. }
+            ) {
+                if indexed {
+                    return Err(err(s, "ペアの反復には (a,b) が必要です"));
+                }
+                let mut pair = [0; 2];
+                let mut cells = vec![];
+                for (k, item) in pair.iter_mut().enumerate() {
+                    let index = i * 2 + k;
+                    let Value::Matrix { data, .. } = &self.variable(&name, s)?.value else {
+                        unreachable!()
+                    };
+                    *item = data[index];
+                    self.emit(
+                        s,
+                        Action::ArrayRead {
+                            name: name.clone(),
+                            index,
+                            value: *item,
+                        },
+                    )?;
+                    cells.push(std::mem::take(&mut self.pending.inputs));
+                }
+                self.pending.cells = cells;
+                self.scoped(&f.body, Some((&f.pat, pair[1], Some(pair[0]))), false)?;
+            } else {
+                let v = self.iter_read(&name, i, s)?;
+                self.scoped(
+                    &f.body,
+                    Some((&f.pat, v, indexed.then_some(j as i64))),
+                    false,
+                )?;
+            }
+            if self.end_iteration() {
                 break;
             }
         }

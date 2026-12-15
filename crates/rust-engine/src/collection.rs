@@ -41,6 +41,9 @@ impl Machine<'_> {
         if let Expr::Paren(p) = expr {
             return self.eval_element(&p.expr);
         }
+        if let Expr::Tuple(t) = expr {
+            return self.list(t.elems.iter(), expr.span());
+        }
         let before = self.events.len();
         let value = self.eval(expr)?;
         if let Value::Array(row) = &value {

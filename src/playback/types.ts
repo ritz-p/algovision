@@ -1,4 +1,4 @@
-export type Value = number | boolean | number[];
+export type Value = number | boolean | string | number[];
 type Access = { name: string; index: number; label?: string | null };
 export type Origin = { step: number; index?: number; arg?: number };
 export type Borrow = { name: string; scope: number; mutable: boolean };

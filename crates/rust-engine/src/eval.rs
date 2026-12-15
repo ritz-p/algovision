@@ -158,6 +158,28 @@ impl Machine<'_> {
                 _ => Err(err(s, "未対応の単項演算です")),
             },
             Expr::Binary(b) => self.binary(b),
+            Expr::Match(m) => self.choose(m, None)?.ok_or_else(|| err(s, "値が必要です")),
+            Expr::Path(p) if p.path.is_ident("None") => Ok(Value::Optional(None)),
+            Expr::Call(c) if matches!(&*c.func,Expr::Path(p) if p.path.is_ident("Some")||p.path.is_ident("Ok")||p.path.is_ident("Err")) =>
+            {
+                if c.args.len() != 1 {
+                    return Err(err(s, "整数の引数が必要です"));
+                }
+                let v = self.integer(&c.args[0])?;
+                Ok(match ident(&c.func)?.as_str() {
+                    "Some" => Value::Optional(Some(v)),
+                    "Ok" => Value::Outcome(Ok(v)),
+                    _ => Value::Outcome(Err(v)),
+                })
+            }
+            Expr::MethodCall(m)
+                if matches!(
+                    m.method.to_string().as_str(),
+                    "is_some" | "is_none" | "is_ok" | "is_err" | "unwrap_or" | "unwrap"
+                ) && !(m.method == "unwrap" && matches!(&*m.receiver, Expr::MethodCall(_))) =>
+            {
+                self.variant_method(m)
+            }
             Expr::Path(_) => {
                 let name = ident(e)?;
                 self.note(&name, None);
@@ -183,6 +205,21 @@ impl Machine<'_> {
             }
             Expr::Repeat(r) => self.repeat(r),
             Expr::Field(f) => {
+                if let (Expr::Index(row), syn::Member::Unnamed(k)) = (&*f.base, &f.member) {
+                    let name = ident(&row.expr)?;
+                    let r = self.index(&row.index)?;
+                    let Value::Matrix { cols, data } = &self.variable(&name, s)?.value else {
+                        return Err(err(s, "タプルの配列が必要です"));
+                    };
+                    let c = k.index as usize;
+                    if c >= *cols || r >= data.len() / cols {
+                        return Err(err(s, "タプル配列の範囲外です"));
+                    }
+                    let index = r * cols + c;
+                    let value = data[index];
+                    self.emit(s, Action::ArrayRead { name, index, value })?;
+                    return Ok(Value::Int(value));
+                }
                 let (name, index) = self.field(f)?;
                 let value = self.array(&name, s)?[index];
                 self.emit(s, Action::ArrayRead { name, index, value })?;

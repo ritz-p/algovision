@@ -27,7 +27,7 @@ export type Binding = {
   name: string;
   fields: Record<string, string>;
 };
-export type ArrayVar = Variable & { value: number[] };
+export type ArrayVar = Omit<Variable, "value"> & { value: number[] };
 export function binding(source: string): Binding | undefined {
   const parts = source
     .match(/^\s*\/\/\s*@viz\s+([^\r\n]+)/m)?.[1]

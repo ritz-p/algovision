@@ -42,34 +42,59 @@ export const titles: Record<string, string> = Object.fromEntries(
     .filter((x) => Object.hasOwn(diagrams, x.file.slice(0, -3)))
     .map((x) => [x.file.slice(0, -3), x.name.split("（")[0]]),
 );
+// Each function has its own bindings. Only main has editable input literals.
+// In helpers even a numeric constant can change the operation being rendered.
+function signature(body: string, params = "") {
+  const names = new Map<string, number>();
+  for (const m of params.matchAll(/\b(\w+)\s*:(?!:)/g))
+    names.set(m[1], names.size);
+  for (const m of body.matchAll(
+    /\b(?:let\s+(?:mut\s+)?|for\s+|Some\s*\(\s*)(\w+)/g,
+  ))
+    if (!names.has(m[1])) names.set(m[1], names.size);
+  const key = (body.match(/[a-zA-Z_]\w*|\d+|[^\s]/g) ?? [])
+    .map((t) => (names.has(t) ? "$" + names.get(t) : t))
+    .join(" ");
+  return { key, names: [...names.keys()] };
+}
+
 function structure(source: string) {
   const clean = source.replace(
     /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"/g,
     " ",
   );
-  const main = clean.match(/\bfn\s+main\s*\(\s*\)\s*\{/);
-  if (main?.index === undefined) return;
-  const code = clean.slice(main.index + main[0].length);
-  const body = code
+  const helpers = new Map<string, string>();
+  let main: string | undefined;
+  const functions = /\bfn\s+(\w+)\s*\(([^()]*)\)\s*(?:->\s*[^{};]+)?\{/g;
+  // Match the bounded Rust subset's top-level functions in either order.
+  for (let fn; (fn = functions.exec(clean));) {
+    const start = functions.lastIndex;
+    let depth = 1,
+      end = start;
+    for (; depth && end < clean.length; end++) {
+      if (clean[end] === "{") depth++;
+      if (clean[end] === "}") depth--;
+    }
+    if (depth) return;
+    functions.lastIndex = end;
+    if (fn[1] === "main") main = clean.slice(start, end);
+    else helpers.set(fn[1], signature(clean.slice(fn.index, end), fn[2]).key);
+  }
+  if (!main) return;
+  const body = main
     .replace(/(\blet\s+(?:mut\s+)?[\w]+\s*=\s*)\[[\d\s,\[\]-]+\]\s*;/g, "$1[];")
     .replace(/(\blet\s+(?:mut\s+)?\w+\s*=\s*)-?\d+\s*;/g, "$1#;");
-  const names = new Map<string, number>();
-  for (const m of body.matchAll(
-    /\b(?:let\s+(?:mut\s+)?|for\s+|Some\s*\(\s*)(\w+)/g,
-  ))
-    if (!names.has(m[1])) names.set(m[1], names.size);
-  const key = body
-    .match(/[a-zA-Z_]\w*|\d+|[^\s]/g)
-    ?.map((t) => (names.has(t) ? "$" + names.get(t) : t))
-    .join(" ");
-  return { key, names: [...names.keys()] };
+  return { ...signature(body), helpers };
 }
 const patterns = new Map(
   Object.entries(diagrams).map(([id, [role, mode]]) => {
     const template = structure(
       samples.find((s) => s.file === id + ".rs")!.source,
     )!;
-    return [template.key, { id, role, mode, names: template.names }];
+    return [
+      template.key,
+      { id, role, mode, names: template.names, helpers: template.helpers },
+    ];
   }),
 );
 export function diagram(source: string, events: Event[]): Binding | undefined {
@@ -77,6 +102,8 @@ export function diagram(source: string, events: Event[]): Binding | undefined {
   if (!shape) return;
   const hit = patterns.get(shape.key);
   if (!hit || shape.names.length !== hit.names.length) return;
+  for (const [name, key] of hit.helpers)
+    if (shape.helpers.get(name) !== key) return;
   const fields: Record<string, string> = Object.fromEntries(
     hit.names.map((r, i) => [r, shape.names[i]]),
   );

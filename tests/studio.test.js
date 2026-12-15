@@ -411,3 +411,51 @@ it("match の結果から選択した分岐だけを依存再生できる", () =
     ).toEqual([true]);
   }
 });
+
+it("タプル配列の読み取りから行の選択に使った値をたどれる", () => {
+  const { events, h } = run(
+    "fn main(){let pairs=vec![(3,4),(5,6)];let rows=[1,0];let i=0;let x=pairs[rows[i]].1;}",
+  );
+  const read = events.find((e) => e.kind === "ArrayRead" && e.name === "pairs");
+  const path = causalPath(h, [{ step: read.step }]);
+  expect(path.points.map((step) => events[step - 1].name)).toEqual([
+    "pairs",
+    "rows",
+    "i",
+    "rows",
+    "pairs",
+  ]);
+});
+it.each([
+  ["matrix_power", "a[2*i+k]*b[2*k+j]", "a[2*i+k]+b[2*k+j]"],
+  ["hopcroft", "left[u]=v;", "left[u]=u;"],
+])("%s は補助関数の演算変更を専用図として扱わない", (id, before, after) => {
+  const source = example(id);
+  const changed = source.replace(before, after);
+  expect(changed).not.toEqual(source);
+  expect(run(changed).views.primary?.fields.atlas).toBeUndefined();
+});
+it("補助関数の整形や変数の改名、main の入力変更では専用図を保つ", () => {
+  const src = example("matrix_power")
+    .replaceAll("product", "out")
+    .replaceAll("base", "matrix")
+    .replace("exp=8", "exp=3")
+    .replace("a[2*i+k]*b", "a[2*i+k] /* product */ * b");
+  const { views, text } = run(src);
+  expect(views.primary.name).toBe("matrix");
+  expect(views.primary.fields.atlas).toBe("matrix_power");
+  expect(text).toBe("[3, 2, 2, 1]");
+});
+it("main の後に置いた補助関数も照合し、無関係な関数は無視する", () => {
+  const source = example("matrix_power");
+  const pos = source.indexOf("fn main");
+  const moved =
+    source.slice(pos) +
+    "\n" +
+    source.slice(0, pos) +
+    "\nfn ignored()->i32 { 42 }";
+  expect(run(moved).views.primary.fields.atlas).toBe("matrix_power");
+  expect(
+    run(moved.replace("0..2", "0..1")).views.primary?.fields.atlas,
+  ).toBeUndefined();
+});

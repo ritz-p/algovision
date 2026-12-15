@@ -207,7 +207,7 @@ impl Machine<'_> {
             Expr::Field(f) => {
                 if let (Expr::Index(row), syn::Member::Unnamed(k)) = (&*f.base, &f.member) {
                     let name = ident(&row.expr)?;
-                    let r = self.index(&row.index)?;
+                    let (r, address) = self.address_inputs(|vm| vm.index(&row.index))?;
                     let Value::Matrix { cols, data } = &self.variable(&name, s)?.value else {
                         return Err(err(s, "タプルの配列が必要です"));
                     };
@@ -217,7 +217,11 @@ impl Machine<'_> {
                     }
                     let index = r * cols + c;
                     let value = data[index];
-                    self.emit(s, Action::ArrayRead { name, index, value })?;
+                    self.emit_with_address(
+                        s,
+                        Action::ArrayRead { name, index, value },
+                        Some(address),
+                    )?;
                     return Ok(Value::Int(value));
                 }
                 let (name, index) = self.field(f)?;

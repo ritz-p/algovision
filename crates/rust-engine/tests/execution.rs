@@ -154,3 +154,15 @@ fn explorer_samples() {
         );
     }
 }
+#[test]
+fn bitwise_operators_and_limits() {
+    let events =
+        execute("fn main(){println!(\"{} {} {} {} {}\",5&3,5|3,5^3,3<<2,(-4)>>1);}").unwrap();
+    assert_eq!(output(&events), "1 7 6 12 -2");
+    for expr in ["1<<64", "1>>-1", "1<<53", "4<<63"] {
+        assert!(
+            execute(&format!("fn main(){{let a={expr};}}")).is_err(),
+            "{expr}"
+        );
+    }
+}

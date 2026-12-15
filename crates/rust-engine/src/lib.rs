@@ -241,7 +241,7 @@ fn run(src: &str) -> Result<Vec<Event>> {
         main.block.brace_token.span.close(),
         Action::ExecutionFinished,
     )?;
-    inference::annotate(&main.block, &mut vm.events);
+    inference::annotate(&vm.functions, &mut vm.events);
     Ok(vm.events)
 }
 

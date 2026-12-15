@@ -81,6 +81,9 @@ impl Facts<'_> {
             };
             let mut h = hint("graph", "隣接リストから次の頂点を取り出し、訪問状態を更新");
             h.fields.insert("neighbors", "true".into());
+            if let Some(method) = self.frontier_method(&q) {
+                h.fields.insert("method", method.into());
+            }
             h.fields.insert("current", u.clone());
             h.fields.insert("seen", seen.clone());
             if let Some(head) = self.queue_head(&q) {
@@ -105,6 +108,19 @@ impl Facts<'_> {
         None
     }
 
+    fn frontier_method(&self, q: &str) -> Option<&'static str> {
+        let pop = self
+            .calls
+            .iter()
+            .any(|(n, m)| n == q && (m.method == "pop" || m.method == "pop_back"));
+        let shift = self.queue_head(q).is_some()
+            || self.calls.iter().any(|(n, m)| {
+                n == q
+                    && (m.method == "pop_front"
+                        || m.method == "remove" && m.args.first().is_some_and(|e| integer(e, 0)))
+            });
+        (pop != shift).then_some(if pop { "dfs" } else { "bfs" })
+    }
     pub fn traversal(&self, matrix: &str, square: bool) -> Option<ViewHint> {
         for (n, coords) in &self.matrices {
             if n != matrix {
@@ -177,11 +193,14 @@ impl Facts<'_> {
                     if let Some(order) = self.push_of(&fields["current"]) {
                         fields.insert("order", order);
                     }
-                    h.reason = if self.calls.iter().any(|(a, m)| a == &f && m.method == "pop") {
-                        "深さ優先探索：末尾から候補を取り出し、隣接頂点を追加"
-                    } else {
-                        "幅優先探索：待機列と訪問状態を更新"
-                    };
+                    if let Some(method) = self.frontier_method(&f) {
+                        h.reason = if method == "dfs" {
+                            "末尾から候補を取り出し、隣接頂点を追加"
+                        } else {
+                            "先頭から候補を取り出し、隣接頂点を末尾に追加"
+                        };
+                        fields.insert("method", method.into());
+                    }
                 }
                 fields.insert("frontier", f);
             }
@@ -206,6 +225,20 @@ impl Facts<'_> {
                     }
                 }) {
                     fields.insert("estimate", other.clone());
+                }
+                if mode == "graph" && fields.contains_key("frontier") && fields.contains_key("seen")
+                {
+                    if fields.contains_key("estimate") {
+                        fields.insert("method", "astar".into());
+                        h.reason = "距離に推定値を加えて候補を比較し、経路を緩和";
+                    } else if self.binaries.iter().any(|b| {
+                        matches!(b.op, syn::BinOp::Lt(_) | syn::BinOp::Gt(_))
+                            && access(&b.left).is_some_and(|(a, _)| a == d)
+                            && access(&b.right).is_some_and(|(a, _)| a == d)
+                    }) {
+                        fields.insert("method", "dijkstra".into());
+                        h.reason = "候補の距離を比較し、訪問を確定して辺の重みで緩和";
+                    }
                 }
                 fields.insert("distance", d);
             }

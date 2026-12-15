@@ -98,7 +98,7 @@ impl Machine<'_> {
                 let first = self.integer(from)?;
                 let end = self.integer(to)?
                     + i64::from(matches!(range.limits, syn::RangeLimits::Closed(_)));
-                self.emit(s, Action::LoopStarted)?;
+                self.emit(s, Action::LoopStarted { depth: 1 })?;
                 let range_inputs = self.pending.clone();
                 for i in first..end {
                     self.pending = range_inputs.clone();
@@ -120,7 +120,7 @@ impl Machine<'_> {
                 if self.writable(&name, s)?.shape != Shape::Deque {
                     return Err(err(s, "VecDeque が必要です"));
                 }
-                self.emit(s, Action::LoopStarted)?;
+                self.emit(s, Action::LoopStarted { depth: 1 })?;
                 loop {
                     self.pending = flow::expression(&w.cond);
                     self.note(&name, None);
@@ -145,7 +145,7 @@ impl Machine<'_> {
                 }
             }
             Expr::While(w) => {
-                self.emit(s, Action::LoopStarted)?;
+                self.emit(s, Action::LoopStarted { depth: 1 })?;
                 while self.condition(&w.cond)? {
                     let outer = self.guard.replace(self.events.len());
                     self.emit(s, Action::LoopIteration)?;

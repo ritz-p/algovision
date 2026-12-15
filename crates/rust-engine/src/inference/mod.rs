@@ -2,6 +2,7 @@
 //! Uncertain or ambiguous cases are left to the standard array/matrix renderer.
 mod advanced;
 mod facts;
+mod lab;
 mod patterns;
 mod structures;
 mod traversal;
@@ -29,26 +30,9 @@ struct Observed {
     write: bool,
     read: bool,
 }
-// A helper's local array can have the same name as an unrelated variable in main.
-fn main_events<T: std::borrow::Borrow<Event>>(
-    events: impl Iterator<Item = T>,
-) -> impl Iterator<Item = T> {
-    let mut depth = 0;
-    events.filter(move |e| match &e.borrow().action {
-        Action::FunctionEntered { .. } => {
-            depth += 1;
-            false
-        }
-        Action::FunctionReturned { .. } => {
-            depth -= 1;
-            false
-        }
-        _ => depth == 0,
-    })
-}
-fn observe(events: &[Event]) -> HashMap<String, Observed> {
+fn observe(events: &[&mut Event]) -> HashMap<String, Observed> {
     let mut result = HashMap::<String, Observed>::new();
-    for event in main_events(events.iter()) {
+    for event in events {
         match &event.action {
             Action::ArrayCreated { name, value, .. } => {
                 let o = result.entry(name.clone()).or_default();
@@ -278,9 +262,39 @@ impl Facts<'_> {
     }
 }
 
-pub fn annotate(block: &Block, events: &mut [Event]) {
+// Analyze each executed function against its own AST. Never join a helper's
+// local variables with same-named bindings in the caller.
+pub fn annotate(functions: &HashMap<String, &syn::ItemFn>, events: &mut [Event]) {
+    let mut stack = vec!["main"];
+    let mut groups: HashMap<&str, Vec<&mut Event>> = HashMap::new();
+    for event in events {
+        match &event.action {
+            Action::FunctionEntered { function, .. } => {
+                stack.push(functions.get_key_value(function).unwrap().0)
+            }
+            Action::FunctionReturned { .. } => {
+                stack.pop();
+            }
+            _ => groups
+                .entry(stack[stack.len() - 1])
+                .or_default()
+                .push(event),
+        }
+    }
+    for (name, group) in groups {
+        annotate_function(&functions[name].block, group);
+    }
+}
+fn annotate_function(block: &Block, mut events: Vec<&mut Event>) {
     let mut facts = Facts::default();
     facts.visit_block(block);
+    for event in &mut events {
+        if let Action::LoopStarted { depth } = &mut event.action {
+            if let Some(d) = facts.loops.get(&(event.at.line, event.at.column)) {
+                *depth = *d;
+            }
+        }
+    }
     // Bound the work of joining structural relationships on unusually large inputs.
     if facts.defs.len()
         + facts.stores.len()
@@ -291,18 +305,25 @@ pub fn annotate(block: &Block, events: &mut [Event]) {
     {
         return;
     }
+    let lab = facts.lab();
     let advanced = if facts.binaries.len() <= 256 {
         facts.advanced()
     } else {
         None
     };
-    let mut observed = observe(events);
-    for event in main_events(events.iter_mut()) {
+    let observed = observe(&events);
+    for event in events {
         if let Action::ArrayCreated {
             name, value, hint, ..
         } = &mut event.action
         {
-            if let Some(o) = observed.remove(name) {
+            if let Some(o) = observed.get(name) {
+                if let Some((target, view)) = &lab {
+                    if name == target && hint.is_none() {
+                        *hint = Some(view.clone());
+                        continue;
+                    }
+                }
                 if let Some((target, mode, reason, fields)) = &advanced {
                     if hint.is_none() && name == target && facts.declarations.get(name) == Some(&1)
                     {
@@ -315,7 +336,7 @@ pub fn annotate(block: &Block, events: &mut [Event]) {
                     }
                 }
                 if hint.is_none() {
-                    *hint = facts.infer(name, value, &o)
+                    *hint = facts.infer(name, value, o)
                 }
             }
         }

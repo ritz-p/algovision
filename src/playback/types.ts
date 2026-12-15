@@ -70,7 +70,12 @@ export type Event = Action & {
   line: number;
   column: number;
 };
-export type Diagnostic = { line: number; column: number; message: string };
+export type Diagnostic = {
+  history?: Event[];
+  line: number;
+  column: number;
+  message: string;
+};
 export type Variable = {
   name: string;
   scope: number;

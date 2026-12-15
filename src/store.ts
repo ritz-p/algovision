@@ -220,7 +220,21 @@ export const useSession = create<Session>((set, get) => ({
       const result = await execute(get().source);
       if (id !== generation) return;
       if ("Err" in result) {
-        set({ busy: false, error: result.Err });
+        const { history: events = [], ...error } = result.Err;
+        const history = new History(events);
+        set({
+          busy: false,
+          error,
+          history,
+          step: events.length,
+          views: infer(get().source, events),
+          points: [
+            ...new Set([
+              ...stops(events),
+              ...(events.length ? [events.length] : []),
+            ]),
+          ],
+        });
         return;
       }
       const history = new History(result.Ok);

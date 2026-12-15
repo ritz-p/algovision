@@ -351,6 +351,10 @@ impl Machine<'_> {
         }
     }
     fn method(&mut self, m: &syn::ExprMethodCall) -> Result<()> {
+        if let Some(call) = self.record_call(m) {
+            self.call(&call)?;
+            return Ok(());
+        }
         let s = m.span();
         let name = ident(&m.receiver)?;
         if matches!(self.variable(&name, s)?.value, Value::Text(_)) {

@@ -188,3 +188,10 @@ pub enum Action {
     },
     ExecutionFinished,
 }
+#[derive(Debug, Serialize)]
+pub struct Failure {
+    #[serde(flatten)]
+    pub error: Diagnostic,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<Event>,
+}

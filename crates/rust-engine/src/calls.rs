@@ -220,10 +220,14 @@ impl Machine<'_> {
                 } else {
                     self.variable(&original, s)?
                 };
-                if !matches!(v.shape, Shape::Plain | Shape::Reference)
+                let receiver = name == "__av_self"
+                    && matches!(&v.shape, Shape::Record(record) if function.starts_with(&format!("__av_{}_{}_",record.len(),record)));
+                if !(receiver || matches!(v.shape, Shape::Plain | Shape::Reference))
                     || !matches!(
                         (referenced(t)?, &v.value),
                         (Kind::Int, Value::Int(_))
+                            | (Kind::Text, Value::Text(_))
+                            | (Kind::Character, Value::Character(_))
                             | (Kind::Bool, Value::Bool(_))
                             | (Kind::Vector, Value::Array(_))
                     )

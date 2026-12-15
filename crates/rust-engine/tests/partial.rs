@@ -1,0 +1,36 @@
+use algovision_trace::Action;
+use rust_engine::{execute, execute_recorded};
+#[test]
+fn preserve_prefix() {
+    for bad in ["a[3]", "1/0", "fail(0)"] {
+        let e = execute_recorded(&format!(
+            "fn fail(x:i32)->i32{{1/x}} fn main(){{let a=[2];let k=4;let z={bad};}}"
+        ))
+        .unwrap_err();
+        assert!(e
+            .history
+            .iter()
+            .any(|x| matches!(&x.action,Action::VariableDeclared{name,..} if name=="k")));
+        assert!(!e
+            .history
+            .iter()
+            .any(|e| matches!(e.action, Action::ExecutionFinished)));
+    }
+    assert!(execute_recorded("fn main(").unwrap_err().history.is_empty());
+}
+#[test]
+fn methods_and_types() {
+    let s = include_str!("../../../examples/methods.rs");
+    assert!(execute(s)
+        .unwrap()
+        .iter()
+        .any(|e| matches!(&e.action,Action::Output{text} if text=="得点! 14")));
+    for bad in [
+        s.replace("mut c =", "c ="),
+        s.replace("larger(4, 2)", "larger(true, false)"),
+        s.replace("Keep,", "Keep(i32),"),
+        s.replace("&mut String", "&String"),
+    ] {
+        assert!(execute(&bad).is_err())
+    }
+}

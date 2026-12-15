@@ -2,6 +2,17 @@ use super::*;
 use syn::BinOp;
 
 const LIMIT: usize = 24;
+pub(super) fn add_input(inputs: &mut Vec<Origin>, partial: &mut bool, origin: Origin) {
+    if inputs.contains(&origin) {
+        return;
+    }
+    if inputs.len() >= LIMIT {
+        *partial = true;
+    } else {
+        inputs.push(origin);
+    }
+}
+
 pub fn input_cost(data: &Inputs) -> usize {
     (data.inputs.len() + data.indices.len() + data.cells.iter().map(|c| c.len() + 1).sum::<usize>())
         * 32
@@ -114,14 +125,7 @@ impl Machine<'_> {
         self.pending.partial |= inputs.partial;
     }
     pub fn add_origin(&mut self, origin: Origin) {
-        if self.pending.inputs.contains(&origin) {
-            return;
-        }
-        if self.pending.inputs.len() >= LIMIT {
-            self.pending.partial = true
-        } else {
-            self.pending.inputs.push(origin)
-        }
+        add_input(&mut self.pending.inputs, &mut self.pending.partial, origin);
     }
     pub fn note(&mut self, name: &str, index: Option<usize>) {
         if let Some(w) = self.writers(name) {

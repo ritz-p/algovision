@@ -393,3 +393,21 @@ it("学習の正解は直後の数値と配列操作、比較に対応する", a
   expect(events[quiz.at(-1).step - 1].value).toBe(8);
   vi.unstubAllGlobals();
 });
+it("match の結果から選択した分岐だけを依存再生できる", () => {
+  for (const source of [
+    "fn main(){let x=1;let y=match x {1=>7,_=>9};}",
+    "fn main(){let x=Some(4);let y=match x {None=>9,Some(k)=>k+3};}",
+    "fn main(){let x=1;let y=match x {0=>[0,0],_=>[x,7]};}",
+  ]) {
+    const { h, events } = run(source);
+    const y = h.at(events.length).vars.find((v) => v.name === "y");
+    const root = producer(y, Array.isArray(y.value) ? 1 : undefined);
+    const path = causalPath(h, [root]);
+    expect(
+      path.points
+        .map((step) => events[step - 1])
+        .filter((e) => e.kind === "ConditionEvaluated")
+        .map((e) => e.result),
+    ).toEqual([true]);
+  }
+});

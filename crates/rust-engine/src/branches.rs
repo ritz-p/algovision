@@ -72,7 +72,8 @@ impl Machine<'_> {
             if !result {
                 continue;
             }
-            let outer = self.guard.replace(self.events.len());
+            let selected = self.events.len();
+            let outer = self.guard.replace(selected);
             self.sequence += 1;
             let id = self.sequence;
             self.frames.push(Frame {
@@ -96,7 +97,20 @@ impl Machine<'_> {
                 self.statement(&arm.body, tail)?;
                 None
             } else {
-                Some(self.eval(&arm.body)?)
+                let value = self.eval(&arm.body)?;
+                // The consumer is emitted after the enclosing guard is restored.
+                // Keep the arm decision on the result, including individual cells.
+                let decision = Origin {
+                    step: selected,
+                    ..Default::default()
+                };
+                self.add_origin(decision);
+                if matches!(value, Value::Array(_) | Value::Matrix { .. }) {
+                    for cell in &mut self.pending.cells {
+                        flow::add_input(cell, &mut self.pending.partial, decision);
+                    }
+                }
+                Some(value)
             };
             self.frames.pop();
             if bound {

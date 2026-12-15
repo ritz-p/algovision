@@ -1,3 +1,13 @@
+import mincost from "../examples/mincost.rs?raw";
+import matching from "../examples/matching.rs?raw";
+import lca from "../examples/lca.rs?raw";
+import bitdp from "../examples/bitdp.rs?raw";
+import hull from "../examples/hull.rs?raw";
+import intersection from "../examples/intersection.rs?raw";
+import closest from "../examples/closest.rs?raw";
+import manacher from "../examples/manacher.rs?raw";
+import suffix from "../examples/suffix.rs?raw";
+import aho from "../examples/aho.rs?raw";
 import scc from "../examples/scc.rs?raw";
 import ford from "../examples/ford.rs?raw";
 import dinic from "../examples/dinic.rs?raw";
@@ -92,6 +102,16 @@ export const samples = [
   { name: "遅延セグメント木", file: "lazy.rs", source: lazy },
   { name: "Z-algorithm", file: "z_algorithm.rs", source: z_algorithm },
   { name: "ローリングハッシュ", file: "rolling.rs", source: rolling },
+  { name: "最小費用流", file: "mincost.rs", source: mincost },
+  { name: "二部マッチング", file: "matching.rs", source: matching },
+  { name: "最近共通祖先（ダブリング）", file: "lca.rs", source: lca },
+  { name: "ビット DP（最小費用割当）", file: "bitdp.rs", source: bitdp },
+  { name: "凸包（単調鎖法）", file: "hull.rs", source: hull },
+  { name: "線分交差", file: "intersection.rs", source: intersection },
+  { name: "最近点対", file: "closest.rs", source: closest },
+  { name: "Manacher 法", file: "manacher.rs", source: manacher },
+  { name: "接尾辞配列", file: "suffix.rs", source: suffix },
+  { name: "Aho-Corasick 法", file: "aho.rs", source: aho },
   { name: "自由入力", file: "main.rs", source: "fn main() {\n    \n}\n" },
 ];
 export const scratch = samples.length - 1;

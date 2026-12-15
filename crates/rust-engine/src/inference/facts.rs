@@ -65,6 +65,9 @@ fn coordinates(row: &Expr, col: &Expr) -> Option<Coordinates> {
 
 #[derive(Default)]
 pub(super) struct Facts<'a> {
+    depth: usize,
+    pub loops: std::collections::HashMap<(usize, usize), usize>,
+    pub expressions: Vec<&'a Expr>,
     pub binaries: Vec<&'a syn::ExprBinary>,
     pub defs: Vec<(String, &'a Expr)>,
     pub stores: Vec<(String, String, &'a Expr)>,
@@ -79,6 +82,22 @@ pub(super) struct Facts<'a> {
     pub declarations: std::collections::HashMap<String, usize>,
 }
 impl<'a> Visit<'a> for Facts<'a> {
+    fn visit_expr(&mut self, e: &'a Expr) {
+        use syn::spanned::Spanned;
+        if matches!(e, Expr::Assign(_) | Expr::Binary(_) | Expr::MethodCall(_)) {
+            self.expressions.push(e);
+        }
+        let is_loop = matches!(e, Expr::While(_) | Expr::ForLoop(_));
+        if is_loop {
+            self.depth += 1;
+            let at = crate::location(e.span());
+            self.loops.insert((at.line, at.column), self.depth);
+        }
+        visit::visit_expr(self, e);
+        if is_loop {
+            self.depth -= 1
+        }
+    }
     fn visit_expr_while(&mut self, w: &'a syn::ExprWhile) {
         if let (Some((pat, _)), Expr::Let(cond)) = (crate::containers::queue_loop(w), &*w.cond) {
             if let Ok((n, _)) = crate::binding(pat) {

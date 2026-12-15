@@ -1,3 +1,4 @@
+import { transition } from "../explore/transition";
 import type { Event, Variable } from "../playback/types";
 export const modes = {
   bars: "棒グラフ",
@@ -82,6 +83,7 @@ export function overlay(vars: Variable[], spec?: Binding) {
     residual: array("residual"),
     level: array("level"),
     delta: scalar("delta"),
+    fields,
     kind: fields.kind,
     labels: (fields.labels ?? "").split(","),
     red: array("red"),
@@ -179,6 +181,47 @@ export function preview(events: Event[], spec?: Binding) {
   );
   if (spec?.fields.algorithm) {
     const f = spec.fields;
+    const key: Record<string, string> = {
+      mincost: f.price,
+      matching: f.total,
+      lca: f.a,
+      bitdp: f.candidate,
+      hull: f.hull,
+      intersection: f.hit,
+      closest: f.squared,
+      manacher: f.radius,
+      suffix: f.sa,
+      aho: f.hits,
+    };
+    if (Object.hasOwn(key, f.algorithm)) {
+      const edits = events.filter(
+        (e) =>
+          "name" in e &&
+          e.name === key[f.algorithm] &&
+          [
+            "VariableDeclared",
+            "VariableChanged",
+            "ArraySwap",
+            "ArrayWrite",
+          ].includes(e.kind),
+      );
+      if (f.algorithm === "manacher") {
+        const writes = edits.filter(
+          (e) => e.kind === "ArrayWrite" && e.value !== null && e.value > 0,
+        );
+        const last = writes.sort(
+          (a, b) =>
+            Number("value" in b && b.value) - Number("value" in a && a.value),
+        )[0];
+        if (last) return last.step;
+      }
+      if (f.algorithm === "suffix") {
+        const swaps = edits.filter((e) => e.kind === "ArraySwap");
+        if (swaps.length) return swaps[Math.floor(swaps.length * 0.68)].step;
+      }
+      const chosen = edits[Math.floor(edits.length * 0.68)];
+      if (chosen) return chosen.step;
+    }
     const moments = events.filter((e) =>
       e.kind === "ArrayWrite"
         ? [f.component, f.z, f.lazy, f.foundList].includes(e.name) && !!e.value
@@ -246,6 +289,18 @@ export function preview(events: Event[], spec?: Binding) {
           ].includes(e.name),
       );
       return (hits[Math.floor(hits.length * 0.72)] ?? first)?.step ?? 0;
+    }
+    if (
+      spec.mode === "grid" &&
+      spec.fields.method === "dp" &&
+      first?.kind === "ArrayCreated" &&
+      !Array.isArray(first.value)
+    ) {
+      const cols = first.value.cols;
+      const choice = changed
+        .slice(Math.floor(changed.length / 2))
+        .find((e) => e.kind === "ArrayWrite" && transition(events, e, cols));
+      if (choice) return choice.step;
     }
     if (spec.mode === "grid")
       return (

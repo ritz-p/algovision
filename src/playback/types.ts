@@ -35,12 +35,9 @@ type Action =
     }
   | {
       kind:
-        | "LineExecuted"
-        | "LoopStarted"
-        | "LoopIteration"
-        | "ScopeExited"
-        | "ExecutionFinished";
+        "LineExecuted" | "LoopIteration" | "ScopeExited" | "ExecutionFinished";
     }
+  | { kind: "LoopStarted"; depth: number }
   | { kind: "ConditionEvaluated"; result: boolean }
   | { kind: "VariableDeclared"; name: string; value: Value }
   | { kind: "VariableChanged"; name: string; value: Value }

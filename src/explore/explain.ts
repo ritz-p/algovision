@@ -5,26 +5,42 @@ import type { Binding } from "../visualization/model";
 type Read = Extract<Event, { kind: "ArrayRead" }>;
 type Write = Extract<Event, { kind: "ArrayWrite" }>;
 // Follow only inputs of the value. Index producers are kept on the read event.
-function reads(events: Event[], write: Write) {
-  const queue = [write as Event],
+export function reads(
+  events: Event[],
+  write: Write,
+  mode: "all" | "computed" = "all",
+) {
+  const queue = [{ event: write as Event, computed: false }],
     visited = new Set<number>(),
+    calculated = new Set<number>(),
     result: Read[] = [];
-  for (const e of queue) {
-    if (visited.has(e.step) || visited.size >= 32) continue;
-    visited.add(e.step);
+  for (const { event: e, computed } of queue) {
+    // The same input can reach a write directly and via an arithmetic expression.
+    const seen = mode === "computed" && computed ? calculated : visited;
+    if (seen.has(e.step) || visited.size + calculated.size >= 32) continue;
+    seen.add(e.step);
     if (e.kind === "ArrayRead") {
-      result.push(e);
+      if (mode === "all" || computed) result.push(e);
       continue;
     }
     if (
       e !== write &&
       e.kind !== "VariableDeclared" &&
-      e.kind !== "VariableChanged"
+      e.kind !== "VariableChanged" &&
+      e.kind !== "FunctionReturned" &&
+      e.kind !== "FunctionEntered"
     )
       continue;
+    const derived = computed || !!e.flow?.operator;
     for (const input of e.flow?.inputs ?? []) {
       const src = events[input.step - 1];
-      if (src && src.step < e.step) queue.push(src);
+      if (src?.kind === "FunctionEntered" && input.arg !== undefined) {
+        for (const origin of src.flow?.args?.[input.arg]?.inputs ?? []) {
+          if (origin.step < src.step)
+            queue.push({ event: events[origin.step - 1], computed: derived });
+        }
+      } else if (src && src.step < e.step)
+        queue.push({ event: src, computed: derived });
     }
   }
   return result;

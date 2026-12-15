@@ -549,9 +549,26 @@ export function Compare({ close }: { close: () => void }) {
               </b>
             ))}
           </div>
+          <div className="estimates">
+            {[0, 1].map((i) => (
+              <span key={i} style={{ color: palette[i] }}>
+                {i ? "B" : "A"}　時間（全履歴）{" "}
+                {estimate(
+                  rows.map((r) => r.n),
+                  rows.map((r) => r.values[i].step),
+                )}
+                <br />
+                空間（最大単位）{" "}
+                {estimate(
+                  rows.map((r) => r.n),
+                  rows.map((r) => r.values[i].space),
+                )}
+              </span>
+            ))}
+          </div>
           <GrowthChart indices={indices} rows={rows} metric={displayed} />
           <p>
-            選択した操作の実測値を候補曲線に当てはめた推定です。入力の順序や長さで変化し、最悪計算量を保証しません。
+            時間は実行イベント数、空間は入力を含む生存変数・配列要素・呼び出し枠の合計の最大値から推定。入力の順序や長さで変化し、最悪計算量を保証しません。
           </p>
         </>
       ) : (

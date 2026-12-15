@@ -1,0 +1,135 @@
+.lab-strip,
+.lab-table,
+.word-wrap,
+.subset-grid {
+  font: 12px var(--mono);
+  color: #adc1e3;
+  overflow: auto;
+  min-height: 0;
+}
+.lab-strip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+  background: #151f30;
+  white-space: nowrap;
+}
+.lab-table {
+  max-height: 42%;
+  padding: 5px 12px;
+}
+.lab-table table {
+  width: 100%;
+  text-align: center;
+  border-spacing: 3px;
+}
+.lab-table button {
+  width: 100%;
+  padding: 3px;
+}
+.lab-strip button,
+.word-wrap button,
+.subset-grid button,
+.lab-table button {
+  background: #1d2c44;
+  color: #ccdbf5;
+  font: inherit;
+  border: 1px solid transparent;
+}
+.lab-strip button:hover,
+.word-wrap button:hover,
+.subset-grid button:hover,
+.lab-table button:hover {
+  border-color: #fff;
+}
+.visual button.now {
+  color: var(--yellow);
+  background: #403420;
+  border-color: #be9345;
+}
+.visual button.picked {
+  color: var(--mint);
+  background: #123530;
+  border-color: #398672;
+}
+.subset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
+  gap: 6px;
+  padding: 12px;
+  flex: 1;
+}
+.subset-grid button {
+  flex-direction: column;
+  min-height: 47px;
+}
+.subset-grid small {
+  letter-spacing: 1px;
+  font-size: 12px;
+}
+.subset-grid b,
+.radii b {
+  font-size: 17px;
+}
+.word-wrap {
+  flex: 1;
+  display: flex;
+  padding: 9px;
+}
+.word-wrap > div {
+  margin: auto;
+}
+.radii,
+.suffix-row {
+  display: flex;
+  gap: 3px;
+}
+.radii button {
+  padding: 6px 3px;
+  min-width: 24px;
+  flex-direction: column;
+  gap: 15px;
+}
+.radii small {
+  font-size: 11px;
+}
+.suffix-row {
+  padding: 2px;
+}
+.suffix-row button {
+  min-width: 33px;
+  font-size: 14px;
+}
+.suffix-row button:first-child {
+  min-width: 100px;
+  margin-right: 10px;
+}
+.lab-table table {
+  border-collapse: separate;
+  font-size: 12px;
+}
+.lab-table table th,
+.lab-table table td {
+  width: auto;
+  height: auto;
+  font: inherit;
+  text-align: center;
+  padding: 0;
+  position: static;
+  border: none;
+}
+.lab-table table th:first-child {
+  width: 48px;
+}
+.lab-table td button {
+  padding: 1px;
+  min-width: 22px;
+}
+.lab-table table th {
+  background: none;
+}
+.lab-table {
+  padding-block: 2px;
+}

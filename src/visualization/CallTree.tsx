@@ -1,3 +1,4 @@
+import { useMotion, arc } from "./motion";
 import { useLayoutEffect, useRef, useState } from "react";
 import { countAt, type CallNode } from "../playback/calls";
 import { detail, labels } from "../playback/describe";
@@ -16,13 +17,20 @@ function caption(node: CallNode) {
     : e.function + "(" + args + ")";
 }
 export function CallTree({ calls }: { calls: State["calls"] }) {
-  const { history, step, seek } = useSession();
+  const { history, step, seek, playing, speed, animate } = useSession();
   const tree = history.tree;
   const count = countAt(tree.nodes, step);
   const last = tree.nodes[count - 1];
   const event = history.events[step - 1];
   const active = calls.at(-1)?.entry;
   const focus = event?.kind === "FunctionReturned" ? event.id : active?.id;
+  const moving =
+    event?.kind === "FunctionEntered" || event?.kind === "FunctionReturned";
+  const { t } = useMotion(
+    null,
+    step,
+    playing && animate && moving && speed ? 560 / speed : 0,
+  );
   const host = useRef<HTMLDivElement>(null);
   const [size, resize] = useState({ width: 620, height: 220 });
   const [left, scroll] = useState(0);
@@ -114,6 +122,27 @@ export function CallTree({ calls }: { calls: State["calls"] }) {
                   />
                 );
               })}
+              {t < 1 &&
+                current &&
+                moving &&
+                (() => {
+                  const parent = tree.ids.get(current.entry.parent);
+                  if (!parent) return null;
+                  const back = event.kind === "FunctionReturned";
+                  const point = arc(
+                    { x: x(parent), y: y(parent) + 19 },
+                    { x: x(current), y: y(current) + 19 },
+                    back ? 1 - t : t,
+                  );
+                  return (
+                    <circle
+                      cx={point.x}
+                      cy={point.y}
+                      r={5}
+                      fill={back ? "var(--mint)" : "var(--yellow)"}
+                    />
+                  );
+                })()}
             </svg>
             {shown.filter(visible).map((n) => {
               const e = n.entry;
@@ -134,6 +163,15 @@ export function CallTree({ calls }: { calls: State["calls"] }) {
                     (focus === e.id ? " selected" : "")
                   }
                   style={{
+                    transform:
+                      focus === e.id && moving
+                        ? "scale(" +
+                          (exit
+                            ? 1 + 0.12 * Math.sin(Math.PI * t)
+                            : 0.7 + 0.3 * t) +
+                          ")"
+                        : undefined,
+                    opacity: e.step === step ? 0.3 + 0.7 * t : 1,
                     left: x(n) - nodeWidth / 2,
                     top: y(n),
                     width: nodeWidth,

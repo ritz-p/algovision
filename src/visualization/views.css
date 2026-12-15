@@ -454,3 +454,44 @@ footer .focus-toggle[aria-pressed="true"] {
 .dp-step b {
   color: var(--mint);
 }
+.dp-choice {
+  padding: 7px 12px;
+  background: #172235;
+  overflow: auto;
+  flex: none;
+  white-space: nowrap;
+  font: 12px var(--mono);
+  color: #b0c1dc;
+}
+.dp-choice button {
+  background: #242f43;
+  color: #c9d6ed;
+  font: inherit;
+  padding: 6px 9px;
+  margin: 0 7px 5px 0;
+}
+.dp-choice button.chosen {
+  color: var(--mint);
+  background: #163836;
+}
+.dp-choice button:hover {
+  outline: 1px solid var(--mint);
+}
+.visual button.inference {
+  cursor: pointer;
+  padding: 3px;
+  color: #9ecaff;
+}
+.view-evidence {
+  background: #18273a;
+  padding: 7px 14px;
+  color: #c4d7f4;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.view-evidence b {
+  color: var(--mint);
+}
+.dp-choice > div {
+  display: flex;
+}

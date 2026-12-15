@@ -30,6 +30,12 @@ pub fn math(op: &B, a: i64, b: i64, s: Span) -> Result<i64> {
         B::Mul(_) | B::MulAssign(_) => a.checked_mul(b),
         B::Div(_) | B::DivAssign(_) => a.checked_div(b),
         B::Rem(_) | B::RemAssign(_) => a.checked_rem(b),
+        B::BitAnd(_) => Some(a & b),
+        B::BitOr(_) => Some(a | b),
+        B::BitXor(_) => Some(a ^ b),
+        B::Shl(_) if (0..64).contains(&b) => i64::try_from((a as i128) << b).ok(),
+        B::Shr(_) if (0..64).contains(&b) => Some(a >> b),
+        B::Shr(_) | B::Shl(_) => return Err(err(s, "シフト数は 0 ～ 63 で指定してください")),
         _ => return Err(err(s, "未対応の演算子です")),
     };
     x.filter(|i| i.unsigned_abs() <= MAX_INT as u64)

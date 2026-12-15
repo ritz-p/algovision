@@ -1,3 +1,4 @@
+import { Lab } from "./Lab";
 import { useState } from "react";
 import { useSession } from "../store";
 import type { Variable } from "../playback/types";
@@ -6,6 +7,16 @@ import { Network } from "./Network";
 import "./advanced.css";
 
 export const algorithms: Record<string, string> = {
+  mincost: "最小費用流",
+  matching: "二部マッチング",
+  lca: "最近共通祖先",
+  bitdp: "ビット DP",
+  hull: "凸包",
+  intersection: "線分交差",
+  closest: "最近点対",
+  manacher: "Manacher 法",
+  suffix: "接尾辞配列",
+  aho: "Aho-Corasick 法",
   scc: "強連結成分",
   ford: "Ford-Fulkerson",
   dinic: "Dinic",
@@ -14,7 +25,10 @@ export const algorithms: Record<string, string> = {
   z: "Z-algorithm",
   rolling: "ローリングハッシュ",
 };
-type Props = ViewProps & { fields: Record<string, string>; vars: Variable[] };
+export type Props = ViewProps & {
+  fields: Record<string, string>;
+  vars: Variable[];
+};
 function bindings({ vars, fields }: Props) {
   const get = (role: string) => vars.findLast((v) => v.name === fields[role]);
   const array = (role: string) => {
@@ -201,6 +215,20 @@ export function Advanced(props: Props) {
   const graph = mode === "graph",
     scc = fields.algorithm === "scc",
     bit = fields.algorithm === "fenwick";
+  if (
+    [
+      "matching",
+      "lca",
+      "bitdp",
+      "hull",
+      "intersection",
+      "closest",
+      "manacher",
+      "suffix",
+      "aho",
+    ].includes(fields.algorithm)
+  )
+    return <Lab {...props} />;
   function value(role: string, label: string) {
     const item = get(role);
     if (!item) return null;
@@ -224,6 +252,16 @@ export function Advanced(props: Props) {
           ) : (
             <>
               {value("total", "流量")}
+              {value("price", "累計費用")}
+              {array("dist").length > 0 &&
+                typeof get("sink")?.value === "number" && (
+                  <span>
+                    単価{" "}
+                    {array("dist")[Number(get("sink")?.value)] === 99999
+                      ? "∞"
+                      : array("dist")[Number(get("sink")?.value)]}
+                  </span>
+                )}
               {value("delta", "増分")}
               {value("path", "経路")}
               {!remaining &&

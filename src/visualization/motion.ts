@@ -53,3 +53,16 @@ export function useMotion<T>(value: T, step: number, ms: number) {
   }, [step, ms]);
   return { from, t: ms ? t : 1 };
 }
+export function arc(
+  start: { x: number; y: number },
+  end: { x: number; y: number },
+  t: number,
+) {
+  const dx = end.x - start.x,
+    dy = end.y - start.y;
+  const bend = Math.min(0.28, 32 / (Math.hypot(dx, dy) || 1)) * 4 * t * (1 - t);
+  return {
+    x: mix(start.x, end.x, t) - dy * bend,
+    y: mix(start.y, end.y, t) + dx * bend,
+  };
+}

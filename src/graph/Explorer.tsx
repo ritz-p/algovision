@@ -1,3 +1,4 @@
+import { FlowCompare } from "./FlowCompare";
 import { Writeback } from "./Writeback";
 import { useEditor } from "./useEditor";
 import { useEffect, useRef, useState, useMemo } from "react";
@@ -32,6 +33,7 @@ export function Explorer({
   graph: Graph;
   setGraph: (g: Graph) => void;
 }) {
+  const [flow, changeMode] = useState(false);
   const animate = useSession((s) => s.animate);
   const modal = useRef<HTMLDialogElement>(null);
   const [pair, choose] = useState<Algorithm[]>(["bfs", "dijkstra"]);
@@ -83,187 +85,212 @@ export function Explorer({
     >
       <div className="g-row g-head">
         <Waypoints size={21} color="var(--mint)" />
-        <strong>グラフ探索の比較</strong>
-        <span className="muted">同じ入力で 1 頂点ずつ訪問</span>
-        <span className="spacer" />
-        <button onClick={read} title="実行履歴からグラフの初期値をコピー">
-          コードから読込
+        <strong>{flow ? "最大流の比較" : "グラフ探索の比較"}</strong>
+        <button
+          onClick={() => {
+            play(false);
+            changeMode(!flow);
+          }}
+        >
+          {flow ? "探索とグラフ編集" : "最大流を比較"}
         </button>
-        <Writeback
-          key={JSON.stringify(graph.weights)}
-          graph={graph}
-          leave={close}
-          report={report}
-        />
-        <button onClick={() => change(example())}>例に戻す</button>
+        {!flow && (
+          <>
+            <span className="muted">同じ入力で 1 頂点ずつ訪問</span>
+            <span className="spacer" />
+            <button onClick={read} title="実行履歴からグラフの初期値をコピー">
+              コードから読込
+            </button>
+            <Writeback
+              key={JSON.stringify(graph.weights)}
+              graph={graph}
+              leave={close}
+              report={report}
+            />
+            <button onClick={() => change(example())}>例に戻す</button>
+          </>
+        )}
+        <span className="spacer" />
         <button onClick={close} aria-label="閉じる">
           <X size={18} />
         </button>
       </div>
-      <div className="g-row g-setup">
-        {(["start", "goal"] as const).map((key) => (
-          <label key={key}>
-            {key === "start" ? "始点" : "終点"}{" "}
-            <select
-              value={graph[key]}
-              onChange={(e) =>
-                change({ ...graph, [key]: Number(e.target.value) })
-              }
-            >
-              {graph.points.map((_, i) => (
-                <option key={i}>{i}</option>
-              ))}
-            </select>
-          </label>
-        ))}
-        {editor.toolbar}
-      </div>
-      {!error && <div className="g-hint">{editor.hint}</div>}
-      {error && (
-        <div role="alert" className="error">
-          {error}
-        </div>
-      )}
-      <div className="g-pair">
-        {traces.map((trace, i) => {
-          const f = trace[Math.min(tick, trace.length - 1)];
-          const side = i ? "右" : "左";
-          return (
-            <article key={i}>
-              <div className="g-row">
+      {flow ? (
+        <FlowCompare graph={graph} />
+      ) : (
+        <>
+          <div className="g-row g-setup">
+            {(["start", "goal"] as const).map((key) => (
+              <label key={key}>
+                {key === "start" ? "始点" : "終点"}{" "}
                 <select
-                  aria-label={side + "の手法"}
-                  value={pair[i]}
-                  onChange={(e) => {
-                    seek(0);
-                    choose(
-                      pair.map((a, j) =>
-                        i === j ? (e.target.value as Algorithm) : a,
-                      ),
-                    );
-                  }}
+                  value={graph[key]}
+                  onChange={(e) =>
+                    change({ ...graph, [key]: Number(e.target.value) })
+                  }
                 >
-                  {Object.entries(algorithms).map(([k, title]) => (
-                    <option key={k} value={k}>
-                      {title}
-                    </option>
+                  {graph.points.map((_, i) => (
+                    <option key={i}>{i}</option>
                   ))}
                 </select>
-                <span className="spacer" />
-                <span
-                  className="g-result"
-                  style={{
-                    color: f.done
-                      ? f.path.length
-                        ? "var(--mint)"
-                        : "var(--red)"
-                      : "var(--muted)",
-                  }}
-                >
-                  {f.done
-                    ? f.path.length
-                      ? "到達"
-                      : "到達不能"
-                    : tick
-                      ? "探索中"
-                      : "待機中"}
-                </span>
-              </div>
-              <Diagram
-                ms={animate && playing ? 700 / speed : 0}
-                editor={editor}
-                graph={graph}
-                frame={f}
-                id={"search" + i}
-              />
-              <div className="g-stats">
-                {["訪問数", "経路の辺数", "重みの合計"].map((label, k) => (
-                  <span key={k}>
-                    {label}
-                    <b>
-                      {
-                        [
-                          f.order.length,
-                          f.path.length ? f.path.length - 1 : "—",
-                          f.cost ?? "—",
-                        ][k]
-                      }
-                    </b>
-                  </span>
-                ))}
-              </div>
-              <div className="g-detail">
-                <span>訪問順</span>
-                <code>{f.order.join(" → ") || "—"}</code>
-                <span>{f.done ? "経路" : "次の候補"}</span>
-                <code
-                  style={{ color: f.done ? "var(--mint)" : "var(--purple)" }}
-                >
-                  {f.done
-                    ? f.path.join(" → ") || "なし"
-                    : f.frontier.join("  ")}
-                </code>
-              </div>
-            </article>
-          );
-        })}
-      </div>
-      <div className="g-row g-key">
-        <span style={{ color: "var(--yellow)" }}>● 現在位置</span>
-        <span style={{ color: "var(--purple)" }}>● 候補</span>
-        <span style={{ color: "var(--blue)" }}>● 訪問済み</span>
-        <span style={{ color: "var(--mint)" }}>● 経路</span>
-      </div>
-      <div className="g-row g-controls">
-        <button onClick={() => seek(0)} title="先頭">
-          <SkipBack size={16} />
-        </button>
-        <button disabled={!tick} onClick={() => seek(tick - 1)} title="前へ">
-          <ChevronLeft size={16} />
-        </button>
-        <button
-          className="play"
-          onClick={() => {
-            if (!playing && tick === end) setTick(0);
-            play(!playing);
-          }}
-        >
-          {playing ? <Pause size={16} /> : <Play size={16} />}
-          {playing ? "一時停止" : "再生"}
-        </button>
-        <button
-          disabled={tick === end}
-          onClick={() => seek(tick + 1)}
-          title="次へ"
-        >
-          <ChevronRight size={16} />
-        </button>
-        <button onClick={() => seek(end)} title="末尾">
-          <SkipForward size={16} />
-        </button>
-        <input
-          type="range"
-          min="0"
-          max={end}
-          value={tick}
-          aria-label="訪問ステップ"
-          onChange={(e) => seek(Number(e.target.value))}
-        />
-        <code>
-          {tick} / {end}
-        </code>
-        <select
-          value={speed}
-          aria-label="比較の再生速度"
-          onChange={(e) => rate(Number(e.target.value))}
-        >
-          {[0.5, 1, 2, 4].map((v) => (
-            <option key={v} value={v}>
-              {v}×
-            </option>
-          ))}
-        </select>
-      </div>
+              </label>
+            ))}
+            {editor.toolbar}
+          </div>
+          {!error && <div className="g-hint">{editor.hint}</div>}
+          {error && (
+            <div role="alert" className="error">
+              {error}
+            </div>
+          )}
+          <div className="g-pair">
+            {traces.map((trace, i) => {
+              const f = trace[Math.min(tick, trace.length - 1)];
+              const side = i ? "右" : "左";
+              return (
+                <article key={i}>
+                  <div className="g-row">
+                    <select
+                      aria-label={side + "の手法"}
+                      value={pair[i]}
+                      onChange={(e) => {
+                        seek(0);
+                        choose(
+                          pair.map((a, j) =>
+                            i === j ? (e.target.value as Algorithm) : a,
+                          ),
+                        );
+                      }}
+                    >
+                      {Object.entries(algorithms).map(([k, title]) => (
+                        <option key={k} value={k}>
+                          {title}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="spacer" />
+                    <span
+                      className="g-result"
+                      style={{
+                        color: f.done
+                          ? f.path.length
+                            ? "var(--mint)"
+                            : "var(--red)"
+                          : "var(--muted)",
+                      }}
+                    >
+                      {f.done
+                        ? f.path.length
+                          ? "到達"
+                          : "到達不能"
+                        : tick
+                          ? "探索中"
+                          : "待機中"}
+                    </span>
+                  </div>
+                  <Diagram
+                    ms={animate && playing ? 700 / speed : 0}
+                    editor={editor}
+                    graph={graph}
+                    frame={f}
+                    id={"search" + i}
+                  />
+                  <div className="g-stats">
+                    {["訪問数", "経路の辺数", "重みの合計"].map((label, k) => (
+                      <span key={k}>
+                        {label}
+                        <b>
+                          {
+                            [
+                              f.order.length,
+                              f.path.length ? f.path.length - 1 : "—",
+                              f.cost ?? "—",
+                            ][k]
+                          }
+                        </b>
+                      </span>
+                    ))}
+                  </div>
+                  <div className="g-detail">
+                    <span>訪問順</span>
+                    <code>{f.order.join(" → ") || "—"}</code>
+                    <span>{f.done ? "経路" : "次の候補"}</span>
+                    <code
+                      style={{
+                        color: f.done ? "var(--mint)" : "var(--purple)",
+                      }}
+                    >
+                      {f.done
+                        ? f.path.join(" → ") || "なし"
+                        : f.frontier.join("  ")}
+                    </code>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+          <div className="g-row g-key">
+            <span style={{ color: "var(--yellow)" }}>● 現在位置</span>
+            <span style={{ color: "var(--purple)" }}>● 候補</span>
+            <span style={{ color: "var(--blue)" }}>● 訪問済み</span>
+            <span style={{ color: "var(--mint)" }}>● 経路</span>
+          </div>
+          <div className="g-row g-controls">
+            <button onClick={() => seek(0)} title="先頭">
+              <SkipBack size={16} />
+            </button>
+            <button
+              disabled={!tick}
+              onClick={() => seek(tick - 1)}
+              title="前へ"
+            >
+              <ChevronLeft size={16} />
+            </button>
+            <button
+              className="play"
+              onClick={() => {
+                if (!playing && tick === end) setTick(0);
+                play(!playing);
+              }}
+            >
+              {playing ? <Pause size={16} /> : <Play size={16} />}
+              {playing ? "一時停止" : "再生"}
+            </button>
+            <button
+              disabled={tick === end}
+              onClick={() => seek(tick + 1)}
+              title="次へ"
+            >
+              <ChevronRight size={16} />
+            </button>
+            <button onClick={() => seek(end)} title="末尾">
+              <SkipForward size={16} />
+            </button>
+            <input
+              type="range"
+              min="0"
+              max={end}
+              value={tick}
+              aria-label="訪問ステップ"
+              onChange={(e) => seek(Number(e.target.value))}
+            />
+            <code>
+              {tick} / {end}
+            </code>
+            <select
+              value={speed}
+              aria-label="比較の再生速度"
+              onChange={(e) => rate(Number(e.target.value))}
+            >
+              {[0.5, 1, 2, 4].map((v) => (
+                <option key={v} value={v}>
+                  {v}×
+                </option>
+              ))}
+            </select>
+          </div>
+        </>
+      )}
     </dialog>
   );
 }

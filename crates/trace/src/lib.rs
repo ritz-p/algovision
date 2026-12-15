@@ -27,7 +27,7 @@ pub struct Access {
     pub label: Option<String>,
 }
 /// Optional evidence for a default renderer. The execution trace remains usable without it.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ViewHint {
     pub mode: &'static str,
     pub reason: &'static str,
@@ -112,7 +112,9 @@ pub enum Action {
         result: Option<Value>,
     },
     LineExecuted,
-    LoopStarted,
+    LoopStarted {
+        depth: usize,
+    },
     LoopIteration,
     ConditionEvaluated {
         result: bool,

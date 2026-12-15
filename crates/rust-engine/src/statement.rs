@@ -264,11 +264,19 @@ impl Machine<'_> {
         }
         let mut value = self.eval(right)?;
         if matches!(left, Expr::Index(_) | Expr::Field(_)) {
+            let operands = self.pending.operands;
             let (name, index) = match left {
                 Expr::Index(i) => self.cell(i)?,
-                Expr::Field(f) => self.field(f)?,
+                Expr::Field(f) => {
+                    if let Expr::Index(row) = &*f.base {
+                        self.row_field(row, &f.member)?
+                    } else {
+                        self.field(f)?
+                    }
+                }
                 _ => unreachable!(),
             };
+            self.pending.operands = operands;
             if self.variable(&name, s)?.shape == Shape::Map {
                 return Err(err(s, "HashMap の更新は insert を使用してください"));
             }
@@ -282,10 +290,14 @@ impl Machine<'_> {
             };
             let elem = a.get_mut(index).ok_or_else(|| err(s, "配列の範囲外です"))?;
             let mut v = int(value, s)?;
+            let args = [*elem, v];
             if let Some(op) = op {
                 v = math(op, *elem, v, s)?
             }
             *elem = v;
+            if op.is_some() {
+                self.pending.operands = Some(args);
+            }
             self.emit(
                 s,
                 Action::ArrayWrite {
@@ -316,10 +328,13 @@ impl Machine<'_> {
             if op.is_some() {
                 self.note(&name, None);
             }
-            let var = self.writable(&name, s)?;
             if let Some(op) = op {
-                value = Value::Int(math(op, int(var.value.clone(), s)?, int(value, s)?, s)?)
+                let a = int(self.variable(&name, s)?.value.clone(), s)?;
+                let b = int(value, s)?;
+                value = Value::Int(math(op, a, b, s)?);
+                self.pending.operands = Some([a, b]);
             }
+            let var = self.writable(&name, s)?;
             if std::mem::discriminant(&var.value) != std::mem::discriminant(&value) {
                 return Err(err(s, "代入する値の型が異なります"));
             }
@@ -338,6 +353,9 @@ impl Machine<'_> {
     fn method(&mut self, m: &syn::ExprMethodCall) -> Result<()> {
         let s = m.span();
         let name = ident(&m.receiver)?;
+        if matches!(self.variable(&name, s)?.value, Value::Text(_)) {
+            return self.append_text(name, m);
+        }
         if !matches!(
             self.variable(&name, s)?.shape,
             Shape::Plain | Shape::Reference
@@ -425,6 +443,8 @@ impl Machine<'_> {
                     .next()
                     .ok_or_else(|| err(m.span(), "println! の引数が不足しています"))?;
                 text.push_str(&match self.eval(arg)? {
+                    Value::Text(t) => t,
+                    Value::Character(c) => c.to_string(),
                     Value::Int(i) => i.to_string(),
                     Value::Bool(b) => b.to_string(),
                     Value::Optional(v) => format!("{v:?}"),

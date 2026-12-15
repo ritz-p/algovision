@@ -16,6 +16,7 @@ pub(super) fn add_input(inputs: &mut Vec<Origin>, partial: &mut bool, origin: Or
 pub fn input_cost(data: &Inputs) -> usize {
     (data.inputs.len() + data.indices.len() + data.cells.iter().map(|c| c.len() + 1).sum::<usize>())
         * 32
+        + if data.operands.is_some() { 48 } else { 0 }
         + data.expression.as_ref().map_or(0, String::len)
 }
 

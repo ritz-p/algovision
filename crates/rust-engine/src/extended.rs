@@ -1,0 +1,257 @@
+use super::*;
+
+fn value_arg(p: &Pat) -> Result<(String, bool)> {
+    match p {
+        Pat::Reference(r) => binding(&r.pat),
+        _ => binding(p),
+    }
+}
+
+impl Machine<'_> {
+    fn push_binding(&mut self, p: &Pat, value: Value) -> Result<()> {
+        let (name, mutable) = value_arg(p)?;
+        self.sequence += 1;
+        self.frames.push(Frame {
+            id: self.sequence,
+            ..Default::default()
+        });
+        self.declare(
+            name,
+            Variable {
+                value,
+                mutable,
+                fixed: false,
+                shape: Shape::Plain,
+            },
+            p.span(),
+        )
+    }
+    fn leave_binding(&mut self, s: Span) -> Result<()> {
+        let frame = self
+            .frames
+            .pop()
+            .ok_or_else(|| err(s, "スコープがありません"))?;
+        self.emit(s, Action::ScopeExited)?;
+        if let Some(event) = self.events.last_mut() {
+            event.scope = frame.id
+        }
+        Ok(())
+    }
+    pub(super) fn chars(&mut self, call: &syn::ExprMethodCall) -> Result<String> {
+        if call.args.is_empty() {
+            if let Value::Text(text) = self.eval(&call.receiver)? {
+                return Ok(text);
+            }
+        }
+        Err(err(call.span(), "文字列の chars() が必要です"))
+    }
+    pub(super) fn character_loop(
+        &mut self,
+        f: &syn::ExprForLoop,
+        m: &syn::ExprMethodCall,
+    ) -> Result<()> {
+        let text = self.chars(m)?;
+        let inputs = self.pending.clone();
+        self.emit(f.span(), Action::LoopStarted { depth: 1 })?;
+        for ch in text.chars() {
+            self.pending = inputs.clone();
+            self.emit(f.span(), Action::LoopIteration)?;
+            self.push_binding(&f.pat, Value::Character(ch))?;
+            self.block(&f.body, false)?;
+            self.leave_binding(f.body.brace_token.span.close())?;
+            if self.end_iteration() {
+                break;
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn append_text(&mut self, name: String, m: &syn::ExprMethodCall) -> Result<()> {
+        let s = m.span();
+        if m.args.len() != 1 {
+            return Err(err(s, "push / push_str の引数は 1 個です"));
+        }
+        let tail = match (m.method.to_string().as_str(), self.eval(&m.args[0])?) {
+            ("push", Value::Character(c)) => c.to_string(),
+            ("push_str", Value::Text(t)) => t,
+            _ => return Err(err(s, "push は char、push_str は文字列が必要です")),
+        };
+        self.note(&name, None);
+        let Value::Text(t) = &mut self.writable(&name, s)?.value else {
+            return Err(err(s, "String が必要です"));
+        };
+        if t.len() + tail.len() > MAX_SOURCE {
+            return Err(err(s, "文字列の上限は 32 KiB です"));
+        }
+        t.push_str(&tail);
+        let value = Value::Text(t.clone());
+        self.emit(s, Action::VariableChanged { name, value })
+    }
+    pub(super) fn slice_value(
+        &mut self,
+        i: &syn::ExprIndex,
+        range: &syn::ExprRange,
+    ) -> Result<Value> {
+        let s = i.span();
+        let name = ident(&i.expr)?;
+        let ((lo, end), address) = self.address_inputs(|vm| {
+            let lo = range
+                .start
+                .as_ref()
+                .map(|x| vm.index(x))
+                .transpose()?
+                .unwrap_or(0);
+            let end = range.end.as_ref().map(|x| vm.index(x)).transpose()?;
+            Ok((lo, end))
+        })?;
+        let value = &self.variable(&name, s)?.value;
+        let len = match value {
+            Value::Array(v) => v.len(),
+            Value::Text(t) => t.len(),
+            _ => return Err(err(s, "配列か文字列が必要です")),
+        };
+        let hi = end
+            .unwrap_or(len)
+            .checked_add(usize::from(matches!(
+                range.limits,
+                syn::RangeLimits::Closed(_)
+            )))
+            .ok_or_else(|| err(s, "スライスの範囲外です"))?;
+        if lo > hi || hi > len {
+            return Err(err(s, "スライスの範囲外です"));
+        }
+        if let Value::Text(text) = value {
+            let part = text
+                .get(lo..hi)
+                .ok_or_else(|| err(s, "文字の境界で区切ってください"))?
+                .to_owned();
+            self.note(&name, None);
+            return Ok(Value::Text(part));
+        }
+        let mut data = Vec::new();
+        let mut cells = Vec::new();
+        for index in lo..hi {
+            let v = self.array(&name, s)?[index];
+            data.push(v);
+            self.emit_with_address(
+                s,
+                Action::ArrayRead {
+                    name: name.clone(),
+                    index,
+                    value: v,
+                },
+                Some(address.clone()),
+            )?;
+            cells.push(vec![Origin {
+                step: self.events.len(),
+                ..Default::default()
+            }])
+        }
+        self.pending.cells = cells;
+        Ok(Value::Array(data))
+    }
+    // Evaluate supported iterator adaptors in source order, once per input.
+    // A closure parameter has a real declaration and scope in the trace.
+    pub(super) fn pipeline(&mut self, m: &syn::ExprMethodCall) -> Result<Value> {
+        let s = m.span();
+        if !m.args.is_empty() {
+            return Err(err(s, "終端操作の引数が不正です"));
+        }
+        let mut stages = vec![];
+        let mut source = &*m.receiver;
+        while let Expr::MethodCall(stage) = source {
+            if stage.method != "filter" && stage.method != "map" {
+                break;
+            }
+            let Some(Expr::Closure(c)) = stage.args.first() else {
+                return Err(err(s, "クロージャが必要です"));
+            };
+            if stage.args.len() != 1 || c.inputs.len() != 1 || c.asyncness.is_some() {
+                return Err(err(s, "引数 1 個のクロージャに対応しています"));
+            }
+            stages.push((stage.method == "filter", c));
+            source = &stage.receiver;
+        }
+        let (name, indices, indexed) = self.iterator(source)?;
+        if indexed {
+            return Err(err(s, "enumerate した値は扱えません"));
+        }
+        let mut data = Vec::new();
+        let mut cells = vec![];
+        let mut total = 0i64;
+        let mut outer = std::mem::take(&mut self.pending);
+        for i in indices {
+            self.pending = Inputs::default();
+            let mut x = self.iter_read(&name, i, s)?;
+            let mut keep = true;
+            for &(filter, c) in stages.iter().rev() {
+                self.push_binding(&c.inputs[0], Value::Int(x))?;
+                let value = self.eval(&c.body)?;
+                self.leave_binding(c.body.span())?;
+                if filter {
+                    let Value::Bool(ok) = value else {
+                        return Err(err(s, "filter には bool が必要です"));
+                    };
+                    self.emit(c.body.span(), Action::ConditionEvaluated { result: ok })?;
+                    self.add_origin(Origin {
+                        step: self.events.len(),
+                        ..Default::default()
+                    });
+                    if !ok {
+                        keep = false;
+                        break;
+                    }
+                } else {
+                    x = eval::int(value, s)?
+                }
+            }
+            let deps = std::mem::take(&mut self.pending);
+            self.pending = outer;
+            self.merge_inputs(&deps);
+            outer = std::mem::take(&mut self.pending);
+            if keep {
+                if m.method == "sum" {
+                    total += x;
+                    if total.unsigned_abs() > MAX_INT as u64 {
+                        return Err(err(s, "合計の範囲超過です"));
+                    }
+                }
+                data.push(x);
+                cells.push(deps.inputs);
+            }
+        }
+        self.pending = outer;
+        if m.method == "collect" {
+            self.pending.cells = cells;
+            Ok(Value::Array(data))
+        } else if m.method == "count" {
+            Ok(Value::Int(data.len() as i64))
+        } else {
+            Ok(Value::Int(total))
+        }
+    }
+    pub(super) fn row_field(
+        &mut self,
+        row: &syn::ExprIndex,
+        member: &syn::Member,
+    ) -> Result<(String, usize)> {
+        let name = ident(&row.expr)?;
+        let s = row.span();
+        let r = self.index(&row.index)?;
+        let var = self.variable(&name, s)?;
+        let Value::Matrix { cols, data } = &var.value else {
+            return Err(err(s, "構造体またはタプルの配列が必要です"));
+        };
+        let c = match (&var.shape, member) {
+            (Shape::Rows(t), syn::Member::Named(id)) => self.records[t]
+                .iter()
+                .position(|k| id == k)
+                .ok_or_else(|| err(s, "不明なフィールドです"))?,
+            (Shape::Plain, syn::Member::Unnamed(k)) => k.index as usize,
+            _ => return Err(err(s, "不正なフィールドです")),
+        };
+        if c >= *cols || r >= data.len() / cols {
+            return Err(err(s, "タプル配列または構造体配列の範囲外です"));
+        }
+        Ok((name, r * cols + c))
+    }
+}

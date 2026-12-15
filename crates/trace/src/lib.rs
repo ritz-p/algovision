@@ -6,6 +6,10 @@ pub enum Value {
     Int(i64),
     Bool(bool),
     #[serde(serialize_with = "display_variant")]
+    Text(String),
+    #[serde(serialize_with = "display_variant")]
+    Character(char),
+    #[serde(serialize_with = "display_variant")]
     Optional(Option<i64>),
     #[serde(serialize_with = "display_variant")]
     Outcome(Result<i64, i64>),
@@ -88,6 +92,9 @@ pub struct Inputs {
     pub direct_binding: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub operator: Option<&'static str>,
+    /// Evaluated operands of the outermost arithmetic operation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operands: Option<[i64; 2]>,
     pub partial: bool,
 }
 #[derive(Debug, Default, Serialize)]

@@ -11,6 +11,7 @@ pub(super) enum Shape {
     Set,
     Tuple(usize),
     Record(String),
+    Rows(String),
 }
 impl Shape {
     pub fn hint(&self, defs: &HashMap<String, Vec<String>>) -> Option<ViewHint> {
@@ -30,6 +31,12 @@ impl Shape {
             ),
             Self::Map => ("record", "HashMap のキーと値", "HashMap", "".into()),
             Self::Deque => ("queue", "VecDeque の先頭と末尾", "VecDeque", "".into()),
+            Self::Rows(n) => (
+                "grid",
+                "構造体配列のフィールド",
+                n.as_str(),
+                defs.get(n)?.join(","),
+            ),
             Self::Record(n) => (
                 "record",
                 "構造体のフィールド",
@@ -105,6 +112,34 @@ pub fn definitions(file: &syn::File) -> Result<HashMap<String, Vec<String>>> {
 impl Machine<'_> {
     pub fn initializer(&mut self, e: &Expr) -> Result<(Value, Shape)> {
         let s = e.span();
+        if let Expr::Macro(m) = e {
+            if m.mac.path.is_ident("vec") {
+                let mut group =
+                    proc_macro2::Group::new(proc_macro2::Delimiter::Bracket, m.mac.tokens.clone());
+                group.set_span(s);
+                let expr = syn::parse2::<Expr>(proc_macro2::TokenTree::Group(group).into())
+                    .map_err(syntax)?;
+                if matches!(&expr, Expr::Array(_)) {
+                    return self.initializer(&expr);
+                }
+            }
+        }
+        if let Expr::Array(a) = e {
+            if let Some(Expr::Struct(st)) = a.elems.first() {
+                let n = st
+                    .path
+                    .get_ident()
+                    .ok_or_else(|| err(s, "構造体名が必要です"))?;
+                if !a
+                    .elems
+                    .iter()
+                    .all(|e| matches!(e,Expr::Struct(k) if k.path.is_ident(n)))
+                {
+                    return Err(err(s, "同じ型の構造体を並べてください"));
+                }
+                return Ok((self.list(a.elems.iter(), s)?, Shape::Rows(n.to_string())));
+            }
+        }
         if let Expr::Tuple(t) = e {
             if t.elems.is_empty() || t.elems.len() > 64 {
                 return Err(err(s, "タプルは整数 1 ～ 64 要素です"));

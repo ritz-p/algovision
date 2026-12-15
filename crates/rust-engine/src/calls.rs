@@ -5,6 +5,7 @@ const MAX_DEPTH: usize = 32;
 
 pub fn cost(v: &Value) -> usize {
     match v {
+        Value::Text(t) => t.len() * 6 + 8,
         Value::Array(a) => 16 * a.len(),
         Value::Matrix { data, .. } => 16 * data.len(),
         _ => 16,
@@ -13,6 +14,8 @@ pub fn cost(v: &Value) -> usize {
 
 #[derive(Clone, Copy)]
 enum Kind {
+    Text,
+    Character,
     Int,
     Bool,
     Vector,
@@ -38,6 +41,8 @@ fn kind(ty: &Type) -> Result<Kind> {
                     return Ok(Kind::Int)
                 }
                 "bool" => return Ok(Kind::Bool),
+                "String" => return Ok(Kind::Text),
+                "char" => return Ok(Kind::Character),
                 _ => (),
             }
         }
@@ -74,7 +79,9 @@ fn kind(ty: &Type) -> Result<Kind> {
 fn check(ty: &Type, v: &Value, s: Span) -> Result<()> {
     if matches!(
         (kind(ty)?, v),
-        (Kind::Optional, Value::Optional(_))
+        (Kind::Text, Value::Text(_))
+            | (Kind::Character, Value::Character(_))
+            | (Kind::Optional, Value::Optional(_))
             | (Kind::Outcome, Value::Outcome(_))
             | (Kind::Int, Value::Int(_))
             | (Kind::Bool, Value::Bool(_))

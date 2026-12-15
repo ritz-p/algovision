@@ -1,3 +1,12 @@
+import linear from "../examples/linear.rs?raw";
+import binary from "../examples/binary.rs?raw";
+import stack from "../examples/stack.rs?raw";
+import queue from "../examples/queue.rs?raw";
+import tree from "../examples/tree.rs?raw";
+import bfs from "../examples/bfs.rs?raw";
+import dfs from "../examples/dfs.rs?raw";
+import maze from "../examples/maze.rs?raw";
+import knapsack from "../examples/knapsack.rs?raw";
 import bubble from "../examples/bubble.rs?raw";
 import selection from "../examples/selection.rs?raw";
 import insertion from "../examples/insertion.rs?raw";
@@ -5,4 +14,13 @@ export const samples = [
   { name: "バブルソート", file: "bubble_sort.rs", source: bubble },
   { name: "選択ソート", file: "selection_sort.rs", source: selection },
   { name: "挿入ソート", file: "insertion_sort.rs", source: insertion },
+  { name: "線形探索", file: "linear.rs", source: linear },
+  { name: "二分探索", file: "binary.rs", source: binary },
+  { name: "スタック", file: "stack.rs", source: stack },
+  { name: "キュー", file: "queue.rs", source: queue },
+  { name: "二分探索木", file: "tree.rs", source: tree },
+  { name: "幅優先探索", file: "bfs.rs", source: bfs },
+  { name: "深さ優先探索", file: "dfs.rs", source: dfs },
+  { name: "迷路の最短経路", file: "maze.rs", source: maze },
+  { name: "ナップサック DP", file: "knapsack.rs", source: knapsack },
 ];

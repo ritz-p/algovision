@@ -1,5 +1,5 @@
 export type Value = number | boolean | number[];
-type Access = { name: string; index: number };
+type Access = { name: string; index: number; label?: string | null };
 type Action =
   | {
       kind:
@@ -12,9 +12,15 @@ type Action =
   | { kind: "ConditionEvaluated"; result: boolean }
   | { kind: "VariableDeclared"; name: string; value: Value }
   | { kind: "VariableChanged"; name: string; value: Value }
-  | { kind: "ArrayCreated"; name: string; value: number[]; fixed: boolean }
+  | {
+      kind: "ArrayCreated";
+      name: string;
+      value: number[] | { data: number[]; cols: number };
+      fixed: boolean;
+    }
   | { kind: "ArrayRead"; name: string; index: number; value: number }
   | { kind: "ArrayWrite"; name: string; index: number; value: number | null }
+  | { kind: "ArrayRemove"; name: string; index: number; value: number }
   | { kind: "ArraySwap"; name: string; left: number; right: number }
   | {
       kind: "Comparison";
@@ -39,6 +45,7 @@ export type Variable = {
   value: Value;
   previous?: Value;
   type: string;
+  cols?: number;
   keys?: number[];
   changed: number;
 };

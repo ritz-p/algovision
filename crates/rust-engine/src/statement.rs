@@ -131,9 +131,10 @@ impl Machine {
         let s = left.span();
         let mut value = self.eval(right)?;
         if let Expr::Index(i) = left {
-            let name = ident(&i.expr)?;
-            let index = self.index(&i.index)?;
-            let Value::Array(a) = &mut self.writable(&name, s)?.value else {
+            let (name, index) = self.cell(i)?;
+            let (Value::Array(a) | Value::Matrix { data: a, .. }) =
+                &mut self.writable(&name, s)?.value
+            else {
                 return Err(err(s, "配列が必要です"));
             };
             let elem = a.get_mut(index).ok_or_else(|| err(s, "配列の範囲外です"))?;
@@ -164,6 +165,9 @@ impl Machine {
                     return Err(err(s, "固定長配列の長さを変更できません"));
                 }
             }
+            if matches!(value, Value::Matrix { .. }) {
+                return Err(err(s, "未対応: 二次元配列全体への代入"));
+            }
             var.value = value.clone();
             self.emit(s, Action::VariableChanged { name, value })
         }
@@ -171,6 +175,10 @@ impl Machine {
     fn method(&mut self, m: &syn::ExprMethodCall) -> Result<()> {
         let s = m.span();
         let name = ident(&m.receiver)?;
+        if m.method == "remove" {
+            self.remove(m)?;
+            return Ok(());
+        }
         let mut params = vec![];
         for arg in &m.args {
             params.push(self.integer(arg)?)
@@ -250,6 +258,9 @@ impl Machine {
                     Value::Int(i) => i.to_string(),
                     Value::Bool(b) => b.to_string(),
                     Value::Array(a) => format!("{a:?}"),
+                    Value::Matrix { data, cols } => {
+                        format!("{:?}", data.chunks(cols).collect::<Vec<_>>())
+                    }
                 });
                 if text.len() > 32768 {
                     return Err(err(m.span(), "出力が長すぎます"));

@@ -1,4 +1,5 @@
 //! Bounded evaluator. Only main is an entry point; no code generation.
+mod collection;
 mod eval;
 mod statement;
 use algovision_trace::{Action, Diagnostic, Event, Location, Value};
@@ -79,6 +80,10 @@ impl Machine {
                 value: Value::Array(v),
                 ..
             } => v.len() * 16,
+            Action::ArrayCreated {
+                value: Value::Matrix { data, .. },
+                ..
+            } => data.len() * 16,
             Action::Output { text } => text.len(),
             _ => 0,
         };
@@ -124,7 +129,7 @@ impl Machine {
             return Err(err(s, "変数名は80バイト以内にしてください"));
         }
         let action = match &v.value {
-            Value::Array(_) => Action::ArrayCreated {
+            Value::Array(_) | Value::Matrix { .. } => Action::ArrayCreated {
                 name: n.clone(),
                 value: v.value.clone(),
                 fixed: v.fixed,

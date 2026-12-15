@@ -1,0 +1,216 @@
+import { useState } from "react";
+import {
+  edgesFor,
+  inPath,
+  positions,
+  graphLayout,
+  blocked,
+  type Point,
+} from "./graphLayout";
+import { highlights, type ViewProps } from "./model";
+export function Network({ v, mode, event, info }: ViewProps) {
+  const tree = mode === "tree";
+  const n = tree ? v.value.length : (v.cols ?? Math.sqrt(v.value.length));
+  const [moved, set] = useState<Record<number, Point>>({});
+  const [drag, start] = useState<number>();
+  if (!n) return <div className="empty">空の配列</div>;
+  if (!tree && (!Number.isInteger(n) || n * n !== v.value.length))
+    return (
+      <div className="empty">グラフには正方形の隣接行列を指定してください</div>
+    );
+  const levels = Math.floor(Math.log2(n)) + 1;
+  const edges = edgesFor(v.value, tree, n);
+  const layout = tree ? undefined : graphLayout(n, edges);
+  const width = layout?.width ?? Math.max(520, 2 ** (levels - 1) * 56);
+  const height = layout?.height ?? Math.max(225, levels * 60);
+  const points = (layout?.points ?? positions(n, true, width, height)).map(
+    (p, i) => moved[i] ?? p,
+  );
+  const active = highlights(event, v.name);
+  return (
+    <div className="scene">
+      <svg
+        viewBox={"0 0 " + width + " " + height}
+        style={{ minWidth: width * 0.68, minHeight: height * 0.65 }}
+        role="img"
+        aria-label={v.name + " " + n + " ノード"}
+        onDoubleClick={() => set({})}
+        onPointerMove={(e) => {
+          if (
+            drag === undefined ||
+            !e.currentTarget.hasPointerCapture(e.pointerId)
+          )
+            return;
+          const matrix = e.currentTarget.getScreenCTM();
+          if (!matrix) return;
+          const pos = new DOMPoint(e.clientX, e.clientY).matrixTransform(
+            matrix.inverse(),
+          );
+          set((old) => ({
+            ...old,
+            [drag]: {
+              x: Math.max(23, Math.min(width - 23, pos.x)),
+              y: Math.max(23, Math.min(height - 23, pos.y)),
+            },
+          }));
+        }}
+        onLostPointerCapture={() => start(undefined)}
+      >
+        <defs>
+          <marker
+            id="edgeArrow"
+            viewBox="0 0 10 10"
+            refX="9"
+            refY="5"
+            markerWidth="5"
+            markerHeight="5"
+            orient="auto-start-reverse"
+          >
+            <path d="M0 0 L10 5 L0 10Z" fill="#9daecb" />
+          </marker>
+        </defs>
+        {edges.map(({ a, b, weight, directed }) => {
+          const p = points[a],
+            q = points[b],
+            len = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+          const x = (q.x - p.x) / len,
+            y = (q.y - p.y) / len;
+          const path = inPath(info.path, a, b);
+          const current =
+            !tree &&
+            (active.includes(a * n + b) ||
+              (!directed && active.includes(b * n + a)));
+          const tone = path
+            ? "var(--mint)"
+            : current
+              ? "var(--yellow)"
+              : "#536887";
+          const offset = directed && v.value[b * n + a] ? 6 : 0;
+          const bend = !tree && blocked(points, a, b) ? 65 : 0;
+          const cx = (p.x + q.x) / 2 + y * bend,
+            cy = (p.y + q.y) / 2 - x * bend;
+          const k1 = 20 / (Math.hypot(cx - p.x, cy - p.y) || 1);
+          const k2 = 22 / (Math.hypot(cx - q.x, cy - q.y) || 1);
+          const d = bend
+            ? "M" +
+              (p.x + (cx - p.x) * k1) +
+              " " +
+              (p.y + (cy - p.y) * k1) +
+              " Q" +
+              cx +
+              " " +
+              cy +
+              " " +
+              (q.x + (cx - q.x) * k2) +
+              " " +
+              (q.y + (cy - q.y) * k2)
+            : a === b
+              ? "M" + (p.x - 14) + " " + (p.y - 12) + " c-20 -30 48 -30 28 0"
+              : "M" +
+                (p.x + x * 20 - y * offset) +
+                " " +
+                (p.y + y * 20 + x * offset) +
+                " L" +
+                (q.x - x * 22 - y * offset) +
+                " " +
+                (q.y - y * 22 + x * offset);
+          return (
+            <g key={a + "-" + b}>
+              <path
+                d={d}
+                stroke={tone}
+                fill="none"
+                strokeWidth={path || current ? 3 : 1.8}
+                markerEnd={directed ? "url(#edgeArrow)" : undefined}
+              />
+              {weight !== 1 && (
+                <text
+                  className="weight"
+                  x={(p.x + q.x) / 2 + y * (bend * 0.6 - offset * 2)}
+                  y={(p.y + q.y) / 2 - x * (bend * 0.6 - offset * 2)}
+                >
+                  {weight}
+                </text>
+              )}
+            </g>
+          );
+        })}
+        {points.map(({ x, y }, i) => {
+          const current = info.current === i || (tree && active.includes(i));
+          const hit = info.found === i || info.path.includes(i);
+          const queued = info.frontier.includes(i),
+            seen = !!info.seen[i];
+          const tone =
+            current && info.found !== i
+              ? "var(--yellow)"
+              : hit
+                ? "var(--mint)"
+                : queued
+                  ? "var(--purple)"
+                  : seen
+                    ? "var(--blue)"
+                    : "#7087ac";
+          const value = tree ? v.value[i] : i;
+          return (
+            <g
+              className="node"
+              key={i}
+              transform={"translate(" + x + " " + y + ")"}
+              onPointerDown={(e) => {
+                start(i);
+                e.currentTarget.ownerSVGElement?.setPointerCapture(e.pointerId);
+              }}
+            >
+              <title>
+                {v.name +
+                  "[" +
+                  i +
+                  "]　" +
+                  (current
+                    ? "現在位置"
+                    : hit
+                      ? "経路"
+                      : queued
+                        ? "待機中"
+                        : seen
+                          ? "訪問済み"
+                          : "") +
+                  "　ドラッグで移動"}
+              </title>
+              <circle
+                r="19"
+                fill="#141f31"
+                stroke={tone}
+                strokeWidth={current || hit ? 3 : 1.7}
+              />
+              <circle
+                r="18"
+                fill={tone}
+                fillOpacity={current || hit || queued || seen ? 0.28 : 0.04}
+              />
+              {current && (
+                <circle
+                  r="23"
+                  fill="none"
+                  stroke={tone}
+                  strokeDasharray="3 3"
+                />
+              )}
+              <text
+                fill="#f6f8ff"
+                fontSize={String(value).length > 3 ? 10 : 16}
+              >
+                {value}
+              </text>
+              {seen && !current && !hit && !queued && (
+                <text x="19" y="-19" fill="var(--mint)" fontSize="12">
+                  ✓
+                </text>
+              )}
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}

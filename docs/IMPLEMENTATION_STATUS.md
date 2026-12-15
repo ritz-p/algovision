@@ -2,14 +2,23 @@
 
 2026-12-15　algovision 0.1.0 / Phase 1 完了。Windows x64 で起動と操作を確認済み。
 
-## 実装した範囲
+## 2026-12-15 可視化拡張
+
+- 4 分野の可視化を優先。サンプルを 3 本から 12 本に増やし、要点再生、添字の式と比較値、探索区間、スタック・キュー、二分木、隣接行列グラフ、ドラッグ、二次元配列、迷路、DP 表を追加。詳細は [可視化ガイド](VISUALIZATION.md) に記載。
+- Windows 実画面で比較式、二分探索の範囲、スタックとキューの両端、探索木、BFS / DFS の現在位置、迷路の探索と最終結果、DP 表での書き込みと直前の参照を確認。
+- WSL で Rust 14 件、Vitest 10 件、cargo fmt --check、Clippy、TypeScript strict と Windows リリースビルドが成功。Windows 版の --interpret で 12 サンプルの終了と出力も確認。
+- 自動テストではキューの削除と要素 ID、添字境界、失敗探索、探索範囲の復元、隣接行列からの辺生成、迷路のシーク、DP の復元を確認。迷路は距離 10、開始地点を塞ぐと -1。DP は容量 8 で 12、容量 4 で 5。
+- 比較カウンターは配列要素を片側にだけ含む比較も数える。元のバブルソートは比較 10 回、交換 7 回で変わらない。
+- 木はレベル順、グラフは隣接行列、リストは配列順の表示。密なグラフでは辺が交差する場合がある。木の動的な再構成やポインタ追跡、再帰ツリーを含む Phase 3 全体は未完了。
+
+## Phase 1 で実装した範囲
 
 - Tauri v2、React、TypeScript strict、Vite、Zustand、Monaco、SVG。日本語ダーク UI、パネル境界ドラッグ、検索、文字サイズとアニメーションの設定。
 - Rust 部分インタプリタ、位置付きイベント、変数と直前値、配列の棒グラフ・セル、比較と交換、再生・停止・ステップ移動・シーク・速度、コンソール、実行ログ（現在位置までの直近 150 件）。
 - バブル・選択・挿入ソート。examples/*.rs を Vite の raw import と Rust 統合テストで共有。
 - 評価の分離、キャンセル、上限制御、エラー位置表示。詳しい制限は [対応構文](SYNTAX.md) を参照。
 
-## 検証記録
+## Phase 1 の検証記録
 
 WSL 2 Ubuntu 26.04 で cargo fmt --check、Clippy（エンジン全ターゲット、Windows アプリのリリース、警告をエラー扱い）、Rust 単体 2 件、統合 7 件、Vitest 4 件、tsc、Vite、Windows GNU リリースビルドが成功。コマンドは [README](../README.md) に記載。
 
@@ -27,5 +36,5 @@ WSL 2 Ubuntu 26.04 で cargo fmt --check、Clippy（エンジン全ターゲッ�
 
 - Rust 全言語やネイティブ実行時間は扱わない。Windows GNU 版は WebView2Loader.dll を同梱。署名・インストーラーは未作成。ネイティブ MSVC ビルド、Linux/macOS GUI は未検証。
 - Vite は Monaco を含むメイン JS（約 2.65 MB、gzip 約 697 KB）のサイズを警告する。アプリにローカル同梱しており起動は確認済み。60 FPS は未計測。
-- Phase 2 では関数定義・再帰・フレーム ID をイベント契約の両側に追加し、深度制限と復元のテストを先に書く。ファイル管理、永続化、停止位置、分析も対象。現状、編集中のコードは終了時に失われる。
+- Phase 2 に進む際は関数定義・再帰・フレーム ID をイベント契約の両側に追加し、深度制限と復元のテストを先に書く。ファイル管理、永続化、停止位置、分析も対象。現状、編集中のコードは終了時に失われる。
 - 実行例を追加するときは examples/、src/samples.ts、crates/rust-engine/tests/execution.rs を更新。イベントを変更するときは crates/trace、src/playback/types.ts、history.ts、describe.ts、tests/history.test.js を同時に確認する。

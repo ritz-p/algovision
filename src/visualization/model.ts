@@ -1,0 +1,173 @@
+import type { Event, Variable } from "../playback/types";
+export const modes = {
+  bars: "棒グラフ",
+  cells: "セル",
+  stack: "スタック",
+  queue: "キュー",
+  list: "リスト",
+  tree: "二分木",
+  graph: "グラフ",
+  grid: "グリッド",
+  heat: "ヒートマップ",
+  maze: "迷路",
+};
+export type Mode = keyof typeof modes;
+export type Binding = {
+  mode: Mode;
+  name: string;
+  fields: Record<string, string>;
+};
+export type ArrayVar = Variable & { value: number[] };
+export function binding(source: string): Binding | undefined {
+  const parts = source
+    .match(/^\s*\/\/\s*@viz\s+([^\r\n]+)/m)?.[1]
+    .trim()
+    .split(/\s+/);
+  if (!parts || parts.length < 2 || !Object.hasOwn(modes, parts[0])) return;
+  const [mode, name, ...args] = parts;
+  return {
+    mode: mode as Mode,
+    name,
+    fields: Object.fromEntries(
+      args.filter((a) => a.includes("=")).map((a) => a.split("=", 2)),
+    ),
+  };
+}
+export function highlights(e: Event | undefined, name: string) {
+  if (e?.kind === "Comparison")
+    return [e.left, e.right]
+      .filter((a) => a?.name === name)
+      .map((a) => a!.index);
+  if (e?.kind === "ArraySwap" && e.name === name) return [e.left, e.right];
+  if ((e?.kind === "ArrayRead" || e?.kind === "ArrayWrite") && e.name === name)
+    return [e.index];
+  return [];
+}
+export const colors: Record<string, string> = {
+  Comparison: "var(--yellow)",
+  ArraySwap: "var(--red)",
+  ArrayWrite: "var(--purple)",
+  ArrayRemove: "var(--red)",
+  ArrayRead: "var(--mint)",
+  ExecutionFinished: "var(--mint)",
+};
+export function overlay(vars: Variable[], spec?: Binding) {
+  const values = new Map(vars.map((v) => [v.name, v.value]));
+  const number = (name?: string) => {
+    const v = values.get(name ?? "");
+    return typeof v === "number" ? v : undefined;
+  };
+  const fields = spec?.fields ?? {};
+  const scalar = (role: string) => number(fields[role]);
+  const array = (role: string) => {
+    const v = values.get(fields[role]);
+    return Array.isArray(v) ? v : [];
+  };
+  const [lo, hi] = (fields.range ?? "").split(",").map(number);
+  return {
+    lo,
+    hi,
+    current: scalar("current"),
+    target: scalar("target"),
+    goal: scalar("goal"),
+    found: scalar("found"),
+    path: array("path"),
+    seen: array("seen"),
+    frontier: array("frontier"),
+    distance: array("distance"),
+    pointer: fields.current,
+  };
+}
+export type Overlay = ReturnType<typeof overlay>;
+export type ViewProps = {
+  v: ArrayVar;
+  event?: Event;
+  info: Overlay;
+  mode: Mode;
+};
+export function arrayFocus(
+  e: Event | undefined,
+  name: string,
+  info: Overlay,
+  i: number,
+) {
+  const hit = info.found === i;
+  const operand =
+    e?.kind === "Comparison"
+      ? [e.left, e.right].find((a) => a?.name === name && a.index === i)
+      : null;
+  const label = hit
+    ? "一致"
+    : (operand?.label ?? (i === info.current ? info.pointer : undefined));
+  const outside =
+    info.lo !== undefined &&
+    info.hi !== undefined &&
+    (i < info.lo || i >= info.hi);
+  return { hit, label, outside };
+}
+export function changes(v: ArrayVar, event?: Event) {
+  if (!event || !("name" in event) || event.name !== v.name) return;
+  if (event.kind === "ArrayRemove")
+    return { index: event.index, value: event.value, added: false };
+  if (event.kind === "ArrayWrite" && Array.isArray(v.previous)) {
+    if (event.value === null)
+      return {
+        index: event.index,
+        value: v.previous[event.index],
+        added: false,
+      };
+    if (v.value.length > v.previous.length)
+      return { index: event.index, value: event.value, added: true };
+  }
+}
+export function preview(events: Event[], spec?: Binding) {
+  const first = events.find(
+    (e) => e.kind === "ArrayCreated" && (!spec || spec.name === e.name),
+  );
+  const compare = events.find(
+    (e) =>
+      e.kind === "Comparison" &&
+      (e.left || e.right) &&
+      (!spec || highlights(e, spec.name).length),
+  );
+  if (spec) {
+    const changed = events.filter(
+      (e) => e.kind === "ArrayWrite" && e.name === spec.name,
+    );
+    if (spec.mode === "grid")
+      return (
+        (
+          changed
+            .slice(Math.floor(changed.length / 2))
+            .find((e) => e.kind === "ArrayWrite" && e.value !== 0) ??
+          changed[0] ??
+          first
+        )?.step ?? 0
+      );
+    if (spec.mode === "queue" || spec.mode === "stack")
+      return (changed[3] ?? changed[0] ?? first)?.step ?? 0;
+    if (spec.mode === "maze" || spec.mode === "graph") {
+      const stops = events.filter(
+        (e) => e.kind === "VariableDeclared" && e.name === spec.fields.current,
+      );
+      return (stops[Math.floor(stops.length / 2)] ?? first)?.step ?? 0;
+    }
+  }
+  return (compare ?? first)?.step ?? 0;
+}
+// Show reads since the preceding write. This is an access history, not data-flow inference.
+export function recentReads(
+  events: Event[],
+  event: Event | undefined,
+  name: string,
+) {
+  const read = new Set<number>();
+  if (event?.kind !== "ArrayWrite" || event.name !== name) return read;
+  for (let i = event.step - 2; i >= 0; i--) {
+    const e = events[i];
+    if (!("name" in e) || e.name !== name) continue;
+    if (e.kind !== "ArrayRead") break;
+    read.add(e.index);
+  }
+  return read;
+}

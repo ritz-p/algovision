@@ -70,6 +70,8 @@ struct Variable {
 #[derive(Default)]
 struct Frame {
     id: usize,
+    moved: std::collections::HashSet<String>,
+    loans: HashMap<String, Vec<bool>>,
     versions: HashMap<String, flow::Writers>,
     vars: HashMap<String, Variable>,
 }
@@ -151,17 +153,38 @@ impl Machine<'_> {
         Ok(())
     }
     fn variable(&self, n: &str, s: Span) -> Result<&Variable> {
-        self.frames[self.base..]
+        let frame = self.frames[self.base..]
             .iter()
             .rev()
-            .find_map(|f| f.vars.get(n))
+            .find(|f| f.vars.contains_key(n))
+            .ok_or_else(|| err(s, format!("変数 {n} が見つかりません")))?;
+        if frame.moved.contains(n) {
+            return Err(err(
+                s,
+                format!("{n} は移動済みです。複製には clone() を使います"),
+            ));
+        }
+        if frame.loans.get(n).is_some_and(|v| v.contains(&true)) {
+            return Err(err(s, format!("{n} は可変借用中です")));
+        }
+        frame
+            .vars
+            .get(n)
             .ok_or_else(|| err(s, format!("変数 {n} が見つかりません")))
     }
     fn writable(&mut self, n: &str, s: Span) -> Result<&mut Variable> {
-        let v = self.frames[self.base..]
+        self.variable(n, s)?;
+        let frame = self.frames[self.base..]
             .iter_mut()
             .rev()
-            .find_map(|f| f.vars.get_mut(n))
+            .find(|f| f.vars.contains_key(n))
+            .unwrap();
+        if frame.loans.get(n).is_some_and(|v| !v.is_empty()) {
+            return Err(err(s, format!("{n} は借用中です")));
+        }
+        let v = frame
+            .vars
+            .get_mut(n)
             .ok_or_else(|| err(s, format!("変数 {n} が見つかりません")))?;
         if !v.mutable {
             return Err(err(s, format!("{n} を変更するには let mut が必要です")));

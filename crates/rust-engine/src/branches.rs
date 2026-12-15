@@ -36,6 +36,35 @@ impl Machine<'_> {
     }
 
     // None denotes a value context. Statement arms inherit the function's tail position.
+    fn integer_pattern(&mut self, pat: &Pat, value: i64) -> Result<bool> {
+        match pat {
+            Pat::Lit(l) => Ok(self.integer(&Expr::Lit(l.clone()))? == value),
+            Pat::Or(o) => {
+                let mut matched = false;
+                for p in &o.cases {
+                    matched |= self.integer_pattern(p, value)?;
+                }
+                Ok(matched)
+            }
+            Pat::Range(r) => {
+                if let Some(lo) = &r.start {
+                    if value < self.integer(lo)? {
+                        return Ok(false);
+                    }
+                }
+                if let Some(hi) = &r.end {
+                    let bound = self.integer(hi)?;
+                    return Ok(if matches!(r.limits, syn::RangeLimits::Closed(_)) {
+                        value <= bound
+                    } else {
+                        value < bound
+                    });
+                }
+                Ok(true)
+            }
+            _ => Err(err(pat.span(), "整数または範囲が必要です")),
+        }
+    }
     pub(super) fn choose(
         &mut self,
         m: &syn::ExprMatch,
@@ -50,6 +79,7 @@ impl Machine<'_> {
             let mut bind = None;
             let result = match (&arm.pat, &subject) {
                 (Pat::Wild(_), _) => true,
+                (p @ (Pat::Range(_) | Pat::Or(_)), Value::Int(x)) => self.integer_pattern(p, *x)?,
                 (Pat::Lit(l), _) => self.eval(&Expr::Lit(l.clone()))? == subject,
                 (Pat::Ident(id), Value::Optional(x)) if id.ident == "None" => x.is_none(),
                 (Pat::TupleStruct(t), _) if t.elems.len() == 1 => {

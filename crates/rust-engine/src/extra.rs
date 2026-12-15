@@ -118,7 +118,7 @@ impl Machine<'_> {
     pub(super) fn iterator(&self, e: &Expr) -> Result<(String, Vec<usize>, bool)> {
         let mut current = e;
         let mut indexed = false;
-        let mut reverse = false;
+        let mut adapters = Vec::new();
         if let Expr::MethodCall(m) = current {
             if m.method == "enumerate" && m.args.is_empty() {
                 indexed = true;
@@ -126,12 +126,29 @@ impl Machine<'_> {
             }
         }
         while let Expr::MethodCall(m) = current {
+            if matches!(m.method.to_string().as_str(), "take" | "skip" | "step_by")
+                && m.args.len() == 1
+            {
+                let Expr::Lit(l) = &m.args[0] else {
+                    return Err(err(e.span(), "反復回数には整数リテラルを指定してください"));
+                };
+                let syn::Lit::Int(k) = &l.lit else {
+                    return Err(err(e.span(), "整数が必要です"));
+                };
+                let count = k.base10_parse::<usize>().map_err(syntax)?;
+                if m.method == "step_by" && count == 0 {
+                    return Err(err(e.span(), "刻み幅は正数です"));
+                }
+                adapters.push((m.method.to_string(), count));
+                current = &m.receiver;
+                continue;
+            }
             if !m.args.is_empty() {
                 return Err(err(e.span(), "反復の引数は未対応です"));
             }
             current = &m.receiver;
             match m.method.to_string().as_str() {
-                "rev" => reverse = !reverse,
+                "rev" => adapters.push(("rev".into(), 0)),
                 "copied" | "cloned" => (),
                 "iter" | "into_iter" => break,
                 _ => return Err(err(e.span(), "対応していないイテレータです")),
@@ -152,8 +169,15 @@ impl Machine<'_> {
             _ => self.array(&n, e.span())?.len(),
         };
         let mut indices: Vec<_> = (0..len).collect();
-        if reverse {
-            indices.reverse();
+        for (kind, k) in adapters.into_iter().rev() {
+            match kind.as_str() {
+                "rev" => indices.reverse(),
+                "take" => indices.truncate(k),
+                "skip" => {
+                    indices.drain(..k.min(indices.len()));
+                }
+                _ => indices = indices.into_iter().step_by(k).collect(),
+            }
         }
         Ok((n, indices, indexed))
     }

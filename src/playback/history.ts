@@ -54,6 +54,11 @@ export function apply(s: State, e: Event) {
     }
     case "VariableDeclared":
     case "ArrayCreated": {
+      if (e.flow?.moved) {
+        const [name, scope] = e.flow.moved;
+        const i = s.vars.findIndex((v) => v.name === name && v.scope === scope);
+        if (i >= 0) s.vars[i] = { ...s.vars[i], movedTo: e.name };
+      }
       const matrix =
         e.kind === "ArrayCreated" && !Array.isArray(e.value)
           ? e.value

@@ -173,7 +173,7 @@ impl Machine<'_> {
         let mut sources = Vec::new();
         let mut frame = Frame::default();
         let mut args = Vec::new();
-        let mut borrowed = HashMap::<String, bool>::new();
+        let mut borrowed = Vec::new();
         let mut write_back = vec![];
         let mut available = self.budget;
         for (p, e) in f.sig.inputs.iter().zip(&c.args) {
@@ -198,11 +198,10 @@ impl Machine<'_> {
                         ))
                     }
                 };
-                if change != requested || borrowed.get(&original).is_some_and(|old| *old || change)
-                {
+                if change != requested {
                     return Err(err(e.span(), "参照の可変性または重複を確認してください"));
                 }
-                borrowed.insert(original.clone(), change);
+
                 self.note(&original, None);
                 if let Some(f) = self.frames[self.base..]
                     .iter()
@@ -236,9 +235,21 @@ impl Machine<'_> {
                 }
                 let fixed = v.fixed || matches!(&*t.elem, Type::Slice(_));
                 if change {
-                    write_back.push((original, name.clone()))
+                    write_back.push((original.clone(), name.clone()))
                 }
-                (v.value.clone(), change, fixed, Shape::Reference)
+                let value = v.value.clone();
+                let owner = self.frames[self.base..]
+                    .iter_mut()
+                    .rev()
+                    .find(|f| f.vars.contains_key(&original))
+                    .unwrap();
+                owner
+                    .loans
+                    .entry(original.clone())
+                    .or_default()
+                    .push(change);
+                borrowed.push(original);
+                (value, change, fixed, Shape::Reference)
             } else {
                 let v = self.eval(e)?;
                 check(&p.ty, &v, e.span())?;
@@ -270,6 +281,14 @@ impl Machine<'_> {
                     shape,
                 },
             );
+        }
+        for n in borrowed {
+            let owner = self.frames[self.base..]
+                .iter_mut()
+                .rev()
+                .find(|f| f.vars.contains_key(&n))
+                .unwrap();
+            owner.loans.get_mut(&n).unwrap().pop();
         }
         self.sequence += 1;
         let id = self.sequence;

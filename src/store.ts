@@ -226,6 +226,7 @@ export const useSession = create<Session>((set, get) => ({
           busy: false,
           error,
           history,
+          hits: matches(history, get().rules[get().sample]),
           step: events.length,
           views: infer(get().source, events),
           points: [

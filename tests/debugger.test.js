@@ -189,3 +189,34 @@ it("swap と一時変数による配列反転を区別せず検出する", () =>
   expect(detect("let old=a[i];a[i]=a[j];a[j]=old;")).toBe("reverse");
   expect(detect("a[i]=a[j];a[j]=a[i];")).not.toBe("reverse");
 });
+it("各反復で作り直した best は累積最大値ではない", () => {
+  const src =
+    "fn main(){let a=[9,7,4]; for i in 0..3 { let mut best=0; if a[i]>best { best=a[i]; } }}";
+  expect(infer(src, run(src).h.events).primary?.fields.method).not.toBe(
+    "maxScan",
+  );
+});
+it("部分履歴の再生は実行前に設定した条件で停止する", async () => {
+  vi.stubGlobal("localStorage", {});
+  vi.resetModules();
+  const src = "fn main(){let mut x=1;x=7;let fail=1/0;}";
+  const result = recorded(src);
+  vi.doMock("../src/engine", () => ({
+    execute: async () => result,
+    cancel: () => {},
+  }));
+  try {
+    const { useSession: s } = await import("../src/store");
+    s.setState({ source: src, sample: 0, rules: ["x == 7"], speed: 0 });
+    await s.getState().run();
+    const last = s.getState().step;
+    s.getState().toggle();
+    s.getState().tick();
+    expect(s.getState().step).toBeLessThan(last);
+    expect(s.getState().history.events[s.getState().step - 1].value).toBe(7);
+  } finally {
+    vi.doUnmock("../src/engine");
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  }
+});

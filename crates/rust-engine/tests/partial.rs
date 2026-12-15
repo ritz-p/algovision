@@ -34,3 +34,11 @@ fn methods_and_types() {
         assert!(execute(&bad).is_err())
     }
 }
+#[test]
+fn receiver_inside_macros() {
+    let src = r#"struct Counter { value:i32 } impl Counter { fn show(&self) { let a=vec![self.value,(self.value+1)]; println!("{} {:?}", self.value,a); } } fn main(){let c=Counter{value:7};c.show();}"#;
+    assert!(execute(src)
+        .unwrap()
+        .iter()
+        .any(|e| matches!(&e.action,Action::Output{text} if text=="7 [7, 8]")));
+}

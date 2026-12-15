@@ -24,7 +24,52 @@ impl Lower {
         Some(parse_quote_spanned!(p.span()=> #lit))
     }
 }
+// syn keeps macro bodies opaque. Preserve delimiters and spans while
+// rewriting just receiver field reads in supported expression macros.
+fn fields_in_tokens(
+    tokens: proc_macro2::TokenStream,
+    fields: &[String],
+) -> proc_macro2::TokenStream {
+    use proc_macro2::{Delimiter, Group, Ident, Literal, TokenTree as T};
+    let mut output = proc_macro2::TokenStream::new();
+    let tokens: Vec<_> = tokens.into_iter().collect();
+    let mut i = 0;
+    while i < tokens.len() {
+        if let [T::Ident(base), T::Punct(dot), T::Ident(field), ..] = &tokens[i..] {
+            if base == "self" && dot.as_char() == '.' {
+                if let Some(index) = fields.iter().position(|k| field == k) {
+                    let mut value = Literal::usize_unsuffixed(index);
+                    value.set_span(field.span());
+                    let mut group = Group::new(Delimiter::Bracket, T::Literal(value).into());
+                    group.set_span(field.span());
+                    output.extend([
+                        T::Ident(Ident::new("__av_self", base.span())),
+                        T::Group(group),
+                    ]);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        let token = match &tokens[i] {
+            T::Group(g) => {
+                let mut nested = Group::new(g.delimiter(), fields_in_tokens(g.stream(), fields));
+                nested.set_span(g.span());
+                T::Group(nested)
+            }
+            t => t.clone(),
+        };
+        output.extend([token]);
+        i += 1;
+    }
+    output
+}
 impl VisitMut for Lower {
+    fn visit_macro_mut(&mut self, m: &mut syn::Macro) {
+        if !self.fields.is_empty() && (m.path.is_ident("println") || m.path.is_ident("vec")) {
+            m.tokens = fields_in_tokens(m.tokens.clone(), &self.fields);
+        }
+    }
     fn visit_type_mut(&mut self, t: &mut Type) {
         if matches!(t,Type::Path(p) if self.types.iter().any(|n| p.path.is_ident(n.as_str()))) {
             *t = parse_quote_spanned!(t.span()=>i32);

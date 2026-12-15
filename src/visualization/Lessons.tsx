@@ -269,6 +269,8 @@ export function Lessons({
       mint,
     );
     row("dp", "最小費用", 229, num("i"));
+    width = Math.max(width, path.length * 65 + 165);
+    height = Math.max(height, 298);
     text(
       width / 2,
       273,
@@ -276,7 +278,6 @@ export function Lessons({
       mint,
       16,
     );
-    width = Math.max(width, path.length * 65 + 165);
   } else if (id === "linkcut") {
     const a = read("forest"),
       parent = read("parent");

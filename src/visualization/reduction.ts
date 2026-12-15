@@ -93,12 +93,16 @@ export function reduction(events: Event[], all: Event[]): Binding | undefined {
 // Check both the comparison inputs and the value written under its guard.
 export function extrema(events: Event[], all: Event[]): Binding | undefined {
   type Read = Extract<Event, { kind: "ArrayRead" }>;
-  const arrays = new Set<string>(),
-    writers = new Map<string, number>(),
+  const bindings = new Map<
+      string,
+      { id: number; scope: number; writer: number }[]
+    >(),
+    readIds = new Map<number, number>(),
     sources = new Map<number, Read>();
   const trials = new Map<
     string,
     {
+      binding: number;
       indices: Set<number>;
       accepted: Map<number, Read>;
       writes: number;
@@ -110,7 +114,19 @@ export function extrema(events: Event[], all: Event[]): Binding | undefined {
   >();
   const ref = (e: Event) => (e.kind === "ArrayRead" ? e : sources.get(e.step));
   for (const e of events) {
-    if (e.kind === "ArrayCreated" && Array.isArray(e.value)) arrays.add(e.name);
+    if (e.kind === "ScopeExited") {
+      for (const stack of bindings.values())
+        if (stack.at(-1)?.scope === e.scope) stack.pop();
+    }
+    if (e.kind === "ArrayCreated" || e.kind === "VariableDeclared") {
+      const stack = bindings.get(e.name) ?? [];
+      stack.push({ id: e.step, scope: e.scope, writer: e.step });
+      bindings.set(e.name, stack);
+    }
+    if (e.kind === "ArrayRead") {
+      const id = bindings.get(e.name)?.at(-1)?.id;
+      if (id) readIds.set(e.step, id);
+    }
     if (e.kind === "VariableDeclared" || e.kind === "VariableChanged") {
       const inputs = (e.flow?.inputs ?? [])
         .map((o) => ref(all[o.step - 1]))
@@ -121,11 +137,11 @@ export function extrema(events: Event[], all: Event[]): Binding | undefined {
         inputs[0].value === e.value
       )
         sources.set(e.step, inputs[0]);
-      const prev = writers.get(e.name);
-      writers.set(e.name, e.step);
-      if (e.kind === "VariableChanged" && prev) {
+      const active = bindings.get(e.name)?.at(-1);
+      if (active) active.writer = e.step;
+      if (e.kind === "VariableChanged" && active) {
         for (const trial of trials.values()) {
-          if (trial.accumulator !== e.name || trial.invalid) continue;
+          if (trial.binding !== active.id || trial.invalid) continue;
           const guard = e.flow?.guard,
             source = sources.get(e.step);
           const expected = guard ? trial.accepted.get(guard) : undefined;
@@ -133,7 +149,7 @@ export function extrema(events: Event[], all: Event[]): Binding | undefined {
             !guard ||
             !expected ||
             !source ||
-            source.name !== expected.name ||
+            readIds.get(source.step) !== readIds.get(expected.step) ||
             source.index !== expected.index ||
             source.value !== expected.value
           )
@@ -158,7 +174,7 @@ export function extrema(events: Event[], all: Event[]): Binding | undefined {
     for (const old of deps) {
       if (
         (old.kind !== "VariableChanged" && old.kind !== "VariableDeclared") ||
-        writers.get(old.name) !== old.step ||
+        bindings.get(old.name)?.at(-1)?.writer !== old.step ||
         typeof old.value !== "number"
       )
         continue;
@@ -168,14 +184,17 @@ export function extrema(events: Event[], all: Event[]): Binding | undefined {
         .filter((x) => !!x);
       if (candidates.length !== 1) continue;
       const r = candidates[0];
-      if (!arrays.has(r.name) || r.value === old.value) continue;
+      const array = readIds.get(r.step),
+        binding = bindings.get(old.name)!.at(-1)!.id;
+      if (!array || r.value === old.value) continue;
       const first = r.value === e.lhs && old.value === e.rhs;
       if (!first && !(r.value === e.rhs && old.value === e.lhs)) continue;
       const method = first === e.op.startsWith(">") ? "maxScan" : "minScan";
-      const key = [r.name, old.name, method].join("/");
+      const key = [array, binding, method].join("/");
       let t = trials.get(key);
       if (!t) {
         t = {
+          binding,
           name: r.name,
           accumulator: old.name,
           method,

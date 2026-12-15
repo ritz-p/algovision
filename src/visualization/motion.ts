@@ -33,7 +33,7 @@ export function useMotion<T>(value: T, step: number, ms: number) {
   useLayoutEffect(() => {
     const old = last.current;
     last.current = { step, value };
-    if (!ms || step <= old.step) {
+    if (!ms || step === old.step) {
       setFrom(null);
       set(1);
       return;

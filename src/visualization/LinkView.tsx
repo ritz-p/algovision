@@ -56,6 +56,7 @@ function Links(props: ViewProps) {
     ]),
   );
   const relink =
+    useSession((s) => s.reverse && s.playing) ||
     (changed &&
       [info.leftName, info.rightName, v.name].includes(changed.name)) ||
     (event?.kind === "VariableChanged" && event.name === info.rootName);

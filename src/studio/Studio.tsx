@@ -1,3 +1,5 @@
+import { Memory } from "./Memory";
+import { Theory } from "./Theory";
 import { BoardSettings } from "./Board";
 import { TracePanel, CallPanel } from "./TracePanel";
 import { CheckPanel } from "./CheckPanel";
@@ -27,7 +29,9 @@ function Tools({ close }: { close: () => void }) {
   }, []);
   return (
     <dialog
-      className={"studio " + ([1, 4, 5, 8, 9, 10].includes(tab) ? "wide" : "")}
+      className={
+        "studio " + ([1, 4, 5, 8, 9, 10, 11].includes(tab) ? "wide" : "")
+      }
       ref={dialog}
       aria-label="実験ツール"
       onCancel={(e) => {
@@ -48,6 +52,8 @@ function Tools({ close }: { close: () => void }) {
           "同期パネル",
           "呼び出し",
           "原因追跡",
+          "メモリ図",
+          "計算量",
         ].map((title, i) => (
           <button
             key={title}
@@ -66,7 +72,11 @@ function Tools({ close }: { close: () => void }) {
           <X size={18} />
         </button>
       </div>
-      {tab === 8 ? (
+      {tab === 11 ? (
+        <Memory />
+      ) : tab === 12 ? (
+        <Theory />
+      ) : tab === 8 ? (
         <BoardSettings done={close} />
       ) : tab === 9 ? (
         <CallPanel done={close} />

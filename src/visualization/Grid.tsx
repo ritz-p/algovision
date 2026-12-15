@@ -1,3 +1,4 @@
+import { editCell } from "../studio/Direct";
 import { transition } from "../explore/transition";
 import { colors, highlights, recentReads, type ViewProps } from "./model";
 import { useSession } from "../store";
@@ -131,6 +132,7 @@ export function Grid({ v, info, event, mode }: ViewProps) {
               <g
                 key={i}
                 onClick={() => inspect(i)}
+                onDoubleClick={() => editCell(v.name, v.scope, i)}
                 style={{ cursor: "pointer" }}
                 transform={
                   "translate(" + (28 + w * c) + " " + (22 + h * r) + ")"

@@ -1,3 +1,4 @@
+import { traversal } from "./traversal";
 import { reduction, extrema, reversal } from "./reduction";
 import { diagram, sweeps } from "./patterns";
 import { weighted, reads } from "../explore/explain";
@@ -69,7 +70,17 @@ function linearChains(events: Event[], all: Event[]) {
       continue;
     const deps = reads(all, e, "computed");
     const self = deps.filter((r) => r.name === e.name);
-    if (!self.length || self.some((r) => r.index >= e.index)) continue;
+    if (!self.length) continue;
+    if (self.every((r) => r.index > e.index)) {
+      const next = self.find((r) => r.index === e.index + 1);
+      if (next && self.some((r) => r.index === e.index + 2)) {
+        chains.set(e.step, "backward");
+        if (next.flow?.inputs.some((o) => chains.get(o.step) === "backward"))
+          found.set(e.name, "backward");
+      }
+      continue;
+    }
+    if (self.some((r) => r.index >= e.index)) continue;
     const prev = self.find((r) => r.index === e.index - 1);
     if (!prev) continue;
     const external = deps.find(
@@ -105,6 +116,9 @@ function identify(
     declared.add(e.name);
     const hint =
       e.hint ??
+      (e.flow?.moved
+        ? { mode: "bars", fields: {}, reason: "所有権が移動した配列" }
+        : undefined) ??
       (chains.has(e.name) ? { mode: "cells", fields: {} } : undefined);
     if (!hint || !Object.hasOwn(modes, hint.mode)) continue;
     const view: Binding = {
@@ -134,9 +148,11 @@ function identify(
       view.mode = "cells";
       view.fields = { ...view.fields, method };
       view.reason =
-        method === "twoBack"
-          ? "直前の2セルを演算し、書き込んだ結果を次のセルで再利用"
-          : "別の配列の入力と直前の更新値を連続して演算";
+        method === "backward"
+          ? "右側の2項を使って更新し、その値を左隣の計算で再利用"
+          : method === "twoBack"
+            ? "直前の2セルを演算し、書き込んだ結果を次のセルで再利用"
+            : "別の配列の入力と直前の更新値を連続して演算";
     }
     byName.set(e.name, view);
     if (
@@ -185,6 +201,18 @@ function identify(
       }
       primary = { ...candidate, fields };
       byName.set(candidate.name, primary);
+    }
+  }
+  if (
+    !primary?.fields.algorithm &&
+    !primary?.fields.method &&
+    primary?.mode !== "maze"
+  ) {
+    const graph = traversal(events);
+    if (graph) {
+      graph.fields = { ...byName.get(graph.name)?.fields, ...graph.fields };
+      primary = graph;
+      byName.set(graph.name, graph);
     }
   }
   const fold =
@@ -258,12 +286,26 @@ export function infer(source: string, events: Event[]) {
     }
   }
   const root = frames.get("main")!;
+  if (root.primary?.fields.atlas === "sais")
+    for (const fn of ["induce", "sais"]) {
+      const frame = frames.get(fn);
+      if (!frame) continue;
+      const fields: Record<string, string> = {
+        atlas: "sais",
+        algorithm: "sais",
+      };
+      for (const [k, v] of Object.entries(root.primary.fields))
+        if (k.startsWith(fn + ".")) fields[k.slice(fn.length + 1)] = v;
+      frame.primary = { ...root.primary, fields, name: fields.t };
+      frame.byName.set(fields.t, frame.primary);
+    }
   const nested = [...frames.values()].find(
     (f) => f.primary?.mode === "graph" || f.primary?.fields.method,
   );
   return { ...root, primary: root.primary ?? nested?.primary, frames };
 }
 export const methods: Record<string, string> = {
+  backward: "後ろからの動的計画法",
   reverse: "配列の反転",
   maxScan: "最大値の更新",
   minScan: "最小値の更新",

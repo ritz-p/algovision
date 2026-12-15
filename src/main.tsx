@@ -1,3 +1,4 @@
+import { Direct } from "./studio/Direct";
 import { Studio } from "./studio/Studio";
 import { ConditionButton } from "./explore/Tools";
 import { currentLine } from "./editor/CodeEditor";
@@ -404,6 +405,7 @@ function App() {
           close={() => openInspector(undefined)}
         />
       )}
+      <Direct />
       <Transport />
       <div className="status">
         <span className={error ? "error" : "success"}>

@@ -1,3 +1,16 @@
+import independent from "../examples/independent.rs?raw";
+import mst_edges from "../examples/mst_edges.rs?raw";
+import mincut from "../examples/mincut.rs?raw";
+import beats from "../examples/beats.rs?raw";
+import lichao from "../examples/lichao.rs?raw";
+import xortrie from "../examples/xortrie.rs?raw";
+import bwt from "../examples/bwt.rs?raw";
+import fmindex from "../examples/fmindex.rs?raw";
+import sais from "../examples/sais.rs?raw";
+import jordan from "../examples/jordan.rs?raw";
+import dlog from "../examples/dlog.rs?raw";
+import primitive from "../examples/primitive.rs?raw";
+import ownership from "../examples/ownership.rs?raw";
 import condense from "../examples/condense.rs?raw";
 import twosat from "../examples/twosat.rs?raw";
 import lcp from "../examples/lcp.rs?raw";
@@ -254,6 +267,19 @@ export const samples = [
   { name: "数論変換（NTT）", file: "ntt.rs", source: ntt },
   { name: "Link-Cut Tree（根付き森）", file: "linkcut.rs", source: linkcut },
   { name: "構造体メソッドと列挙型", file: "methods.rs", source: methods },
+  { name: "最大独立集合", file: "independent.rs", source: independent },
+  { name: "最小全域木の辺分類", file: "mst_edges.rs", source: mst_edges },
+  { name: "最小カット", file: "mincut.rs", source: mincut },
+  { name: "Segment Tree Beats", file: "beats.rs", source: beats },
+  { name: "Li Chao Tree", file: "lichao.rs", source: lichao },
+  { name: "XOR Trie", file: "xortrie.rs", source: xortrie },
+  { name: "Burrows–Wheeler 変換", file: "bwt.rs", source: bwt },
+  { name: "FM-index", file: "fmindex.rs", source: fmindex },
+  { name: "SA-IS", file: "sais.rs", source: sais },
+  { name: "ガウス・ジョルダン法", file: "jordan.rs", source: jordan },
+  { name: "離散対数（Baby-step Giant-step）", file: "dlog.rs", source: dlog },
+  { name: "原始根", file: "primitive.rs", source: primitive },
+  { name: "所有権と反復子", file: "ownership.rs", source: ownership },
   { name: "自由入力", file: "main.rs", source: "fn main() {\n    \n}\n" },
 ];
 export const scratch = samples.length - 1;

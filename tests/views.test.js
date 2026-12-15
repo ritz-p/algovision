@@ -40,6 +40,19 @@ function trace(name) {
 describe("可視化と履歴", () => {
   it("全サンプルで表示指定なしに主対象を推定する", () => {
     const expected = {
+      condense: "graph",
+      twosat: "graph",
+      lcp: "cells",
+      jumpdp: "cells",
+      sos: "cells",
+      cht: "cells",
+      divide_dp: "grid",
+      egcd: "cells",
+      miller: "cells",
+      rho: "cells",
+      ntt: "cells",
+      linkcut: "tree",
+      methods: "record",
       pipeline: "grid",
       edmonds: "grid",
       push_relabel: "grid",

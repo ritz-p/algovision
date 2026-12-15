@@ -23,14 +23,12 @@ function model(props: Props) {
   const open = (key: string, index?: number) => {
     const a = item(key);
     if (a)
-      useSession
-        .getState()
-        .inspectHistory({
-          name: a.name,
-          scope: a.scope,
-          index,
-          showReads: true,
-        });
+      useSession.getState().inspectHistory({
+        name: a.name,
+        scope: a.scope,
+        index,
+        showReads: true,
+      });
   };
   function badges(pairs: Record<string, string>) {
     return Object.entries(pairs).map(([role, label]) => {
@@ -499,7 +497,10 @@ function Words({ kind, v, arr, num, badges, open, hot }: Model) {
         <div className="algorithm-state">
           {badges({ current: "照合中心", center: "最右の中心", limit: "右端" })}
           <span>
-            半径 {length}　最長 {radius[num("best")] ?? 0}
+            元の区間 [{Math.floor((center - length) / 2)},{" "}
+            {Math.floor((center + length) / 2)})　鏡像{" "}
+            {center < num("limit") ? 2 * num("center") - center : "–"}　半径{" "}
+            {length}　最長 {radius[num("best")] ?? 0}
           </span>
         </div>
         <div className="word-wrap">
@@ -591,7 +592,15 @@ function Words({ kind, v, arr, num, badges, open, hot }: Model) {
     <>
       <div className="algorithm-state">
         {badges({ state: "状態" })}
-        <span>破線は失敗リンク　緑は出力あり　{hits.length} 件一致</span>
+        <span>
+          破線は失敗リンク　緑は出力あり　{hits.length} 件一致　失敗先{" "}
+          {fail[state] ?? "–"}　出力パターン{" "}
+          {Array.from({ length: 53 }, (_, i) => i)
+            .filter(
+              (i) => Math.floor((arr("output")[state] ?? 0) / 2 ** i) % 2 === 1,
+            )
+            .join(", ") || "なし"}
+        </span>
       </div>
       <div className="scene">
         <svg

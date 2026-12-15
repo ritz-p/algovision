@@ -220,3 +220,13 @@ it("部分履歴の再生は実行前に設定した条件で停止する", asyn
     vi.resetModules();
   }
 });
+it("内外の配列の交換を合算しない", () => {
+  const src =
+    "fn main(){let mut a=[1,2,3,4];{let mut a=[5,6,7,8];a.swap(0,3);}a.swap(1,2);}";
+  const blocks = src.replace(";{let", ";if true {let");
+  const spec = (text) => infer(text, run(text).h.events).primary?.fields.method;
+  expect(spec(blocks)).not.toBe("reverse");
+  expect(spec(blocks.replace(";if true", ";a.swap(0,3);if true"))).toBe(
+    "reverse",
+  );
+});

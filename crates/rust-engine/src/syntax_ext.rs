@@ -11,6 +11,7 @@ struct Lower {
     tags: HashMap<String, usize>,
     types: Vec<String>,
     fields: Vec<String>,
+    owner: Option<String>,
 }
 impl Lower {
     fn tag(&self, p: &syn::Path) -> Option<syn::ExprLit> {
@@ -24,51 +25,33 @@ impl Lower {
         Some(parse_quote_spanned!(p.span()=> #lit))
     }
 }
-// syn keeps macro bodies opaque. Preserve delimiters and spans while
-// rewriting just receiver field reads in supported expression macros.
-fn fields_in_tokens(
-    tokens: proc_macro2::TokenStream,
-    fields: &[String],
-) -> proc_macro2::TokenStream {
-    use proc_macro2::{Delimiter, Group, Ident, Literal, TokenTree as T};
-    let mut output = proc_macro2::TokenStream::new();
-    let tokens: Vec<_> = tokens.into_iter().collect();
-    let mut i = 0;
-    while i < tokens.len() {
-        if let [T::Ident(base), T::Punct(dot), T::Ident(field), ..] = &tokens[i..] {
-            if base == "self" && dot.as_char() == '.' {
-                if let Some(index) = fields.iter().position(|k| field == k) {
-                    let mut value = Literal::usize_unsuffixed(index);
-                    value.set_span(field.span());
-                    let mut group = Group::new(Delimiter::Bracket, T::Literal(value).into());
-                    group.set_span(field.span());
-                    output.extend([
-                        T::Ident(Ident::new("__av_self", base.span())),
-                        T::Group(group),
-                    ]);
-                    i += 3;
-                    continue;
-                }
-            }
-        }
-        let token = match &tokens[i] {
-            T::Group(g) => {
-                let mut nested = Group::new(g.delimiter(), fields_in_tokens(g.stream(), fields));
-                nested.set_span(g.span());
-                T::Group(nested)
-            }
-            t => t.clone(),
-        };
-        output.extend([token]);
-        i += 1;
-    }
-    output
-}
 impl VisitMut for Lower {
     fn visit_macro_mut(&mut self, m: &mut syn::Macro) {
-        if !self.fields.is_empty() && (m.path.is_ident("println") || m.path.is_ident("vec")) {
-            m.tokens = fields_in_tokens(m.tokens.clone(), &self.fields);
+        if !m.path.is_ident("println") && !m.path.is_ident("vec") {
+            return;
         }
+        // Both argument lists and vec![expr; n] can be parsed inside brackets.
+        // Leave unsupported syntax for the ordinary evaluator diagnostic.
+        let s = m.span();
+        let mut group = proc_macro2::Group::new(proc_macro2::Delimiter::Bracket, m.tokens.clone());
+        group.set_span(s);
+        let Ok(mut args) = syn::parse2::<Expr>(proc_macro2::TokenTree::Group(group).into()) else {
+            return;
+        };
+        self.visit_expr_mut(&mut args);
+        let rewritten: syn::Macro = match args {
+            Expr::Array(a) => {
+                let elements = a.elems;
+                parse_quote_spanned!(s=>vec![#elements])
+            }
+            Expr::Repeat(a) => {
+                let expr = a.expr;
+                let len = a.len;
+                parse_quote_spanned!(s=>vec![#expr;#len])
+            }
+            _ => return,
+        };
+        m.tokens = rewritten.tokens;
     }
     fn visit_type_mut(&mut self, t: &mut Type) {
         if matches!(t,Type::Path(p) if self.types.iter().any(|n| p.path.is_ident(n.as_str()))) {
@@ -92,6 +75,26 @@ impl VisitMut for Lower {
             if let Some(lit) = self.tag(&path.path) {
                 *e = Expr::Lit(lit);
                 return;
+            }
+        }
+        if let Expr::MethodCall(call) = e {
+            if matches!(&*call.receiver,Expr::Path(p) if p.path.is_ident("self")) {
+                if let Some(ty) = &self.owner {
+                    let id = syn::Ident::new(
+                        &format!(
+                            "__av_{}_{}_{}",
+                            ty.len(),
+                            ty.trim_start_matches("r#"),
+                            call.method.to_string().trim_start_matches("r#")
+                        ),
+                        s,
+                    );
+                    let args = &call.args;
+                    // The generated first argument is already a reference.
+                    *e = parse_quote_spanned!(s=>#id(__av_self, #args));
+                    visit_mut::visit_expr_mut(self, e);
+                    return;
+                }
             }
         }
         if let Expr::Field(f) = e {
@@ -151,6 +154,7 @@ pub(super) fn lower(file: &mut syn::File, records: &HashMap<String, Vec<String>>
                     .get(&ty)
                     .ok_or_else(|| err(block.span(), "未定義の構造体です"))?
                     .clone();
+                lower.owner = Some(ty.clone());
                 for member in block.items {
                     let syn::ImplItem::Fn(mut m) = member else {
                         return Err(err(member.span(), "メソッドが必要です"));
@@ -181,6 +185,7 @@ pub(super) fn lower(file: &mut syn::File, records: &HashMap<String, Vec<String>>
                         block: Box::new(m.block),
                     }))
                 }
+                lower.owner = None;
                 lower.fields.clear()
             }
             Item::Fn(ref f) if f.sig.ident.to_string().starts_with("__av_") => {

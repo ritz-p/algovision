@@ -148,7 +148,7 @@ export function Changes({ state }: { state: State }) {
   const list = useMemo(() => (t ? rows(history, t) : []), [history, t]);
   const include =
     showReads ||
-    !!(t && ("line" in t || t.label?.startsWith("辺") || t.also?.length));
+    !!(t && ("line" in t || t.label?.startsWith("辺") || t.indices));
   const visible = useMemo(
     () => (include ? list : list.filter((r) => !r.read)),
     [include, list],
@@ -175,7 +175,8 @@ export function Changes({ state }: { state: State }) {
     t && "name" in t
       ? state.vars.find((v) => keyOf(v) === keyOf(t))
       : undefined;
-  const pos = t && "index" in t ? t.index : undefined;
+  const group = t && "indices" in t && t.indices ? t.label : undefined;
+  const pos = group ? "group" : t && "index" in t ? t.index : undefined;
   const lines = useMemo(() => source.split("\n"), [source]);
   return (
     <div className="change-panel">
@@ -213,6 +214,11 @@ export function Changes({ state }: { state: State }) {
               })
             }
           >
+            {group && (
+              <option value="group" disabled>
+                {group}
+              </option>
+            )}
             <option value="">全体</option>
             {v.value.map((_, i) => (
               <option key={i} value={i}>
@@ -226,7 +232,7 @@ export function Changes({ state }: { state: State }) {
             <input
               type="checkbox"
               checked={include}
-              disabled={!!t.label?.startsWith("辺") || !!t.also?.length}
+              disabled={!!t.label?.startsWith("辺") || !!t.indices}
               onChange={(e) => filter(e.target.checked)}
             />
             読み取り

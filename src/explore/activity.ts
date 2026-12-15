@@ -10,7 +10,7 @@ import type { Target } from "../inspector/flow";
 
 export type Selection =
   | { line: number }
-  | (Target & { label?: string; also?: number[]; showReads?: boolean });
+  | (Target & { label?: string; indices?: number[]; showReads?: boolean });
 export type Row = { event: Event; change: string; read: boolean };
 const key = (v: Target) => v.scope + "/" + v.name;
 const lookup = (vars: Variable[], name: string) =>
@@ -35,7 +35,11 @@ export function rows(h: History, t: Selection): Row[] {
       }));
   const s = initial(),
     out: Row[] = [];
-  const idx = t.index;
+  // An isolated vertex has an empty group, distinct from selecting the whole array.
+  if (t.indices?.length === 0) return [];
+  const idx = t.indices?.[0] ?? t.index;
+  const selected = (i: number) =>
+    t.indices ? t.indices.includes(i) : idx === undefined || i === idx;
   for (const event of h.events) {
     const e = event;
     const named = "name" in e && e.name === t.name;
@@ -45,7 +49,7 @@ export function rows(h: History, t: Selection): Row[] {
     const v = lookup(s.vars, t.name);
     if (!v || v.scope !== t.scope) continue;
     if (e.kind === "ArrayRead") {
-      if (idx === undefined || idx === e.index || t.also?.includes(e.index))
+      if (selected(e.index))
         out.push({
           event,
           read: true,
@@ -63,17 +67,19 @@ export function rows(h: History, t: Selection): Row[] {
     }
     if (v.changed !== e.step) continue;
     if (idx !== undefined) {
-      if (
-        e.kind === "ArrayWrite" &&
-        idx !== e.index &&
-        !t.also?.includes(e.index)
-      )
+      if (e.kind === "ArrayWrite" && !selected(e.index)) continue;
+      if (e.kind === "ArraySwap" && !selected(e.left) && !selected(e.right))
         continue;
-      if (e.kind === "ArraySwap" && idx !== e.left && idx !== e.right) continue;
       if (e.kind === "ArrayRemove" && idx < e.index) continue;
     }
     const pos =
-      e.kind === "ArrayWrite" && t.also?.includes(e.index) ? e.index : idx;
+      t.indices && e.kind === "ArrayWrite"
+        ? e.index
+        : t.indices && e.kind === "ArraySwap"
+          ? selected(e.left)
+            ? e.left
+            : e.right
+          : idx;
     const before =
         previous?.scope === v.scope ? cell(previous.value, pos) : undefined,
       after = cell(v.value, pos);

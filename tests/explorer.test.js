@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { expect, it } from "vitest";
 import { samples } from "../src/samples";
 import { History } from "../src/playback/history";
+import { incidentCells } from "../src/visualization/adjacency";
 import { infer } from "../src/visualization/infer";
 import { overlay, preview } from "../src/visualization/model";
 import { stops } from "../src/playback/focus";
@@ -156,3 +157,41 @@ it("最大流の両手法で容量変更を反映し、終了時の残余容量�
     expect(info.residual[5] + info.residual[10]).toBe(5);
   }
 }, 15000);
+it("訪問配列の作成前でも隣接リストの実際の入辺と出辺だけを追う", () => {
+  const { h, spec, events } = trace(sample("neighbors"));
+  const first = events.find((e) => e.kind === "ArrayCreated");
+  const { vars } = h.at(first.step);
+  const adj = vars.find((v) => v.name === spec.name);
+  expect(vars.some((v) => v.name === spec.fields.seen)).toBe(false);
+  const { neighbors } = overlay(vars, spec);
+  const cells = (i) => incidentCells(adj.value, adj.cols, neighbors, i);
+  expect(cells(4)).toEqual([3, 4, 8]);
+  expect(cells(5)).toEqual([6, 8]);
+  const history = rows(h, {
+    name: adj.name,
+    scope: adj.scope,
+    indices: cells(4),
+  });
+  expect(history.filter((r) => r.read).map((r) => r.change)).toEqual([
+    "adj[1][1] = 4",
+    "adj[2][0] = 4",
+    "adj[4][0] = 5",
+  ]);
+});
+it("明示した隣接リストで自己辺・重複・空欄・孤立頂点を区別する", () => {
+  const { h, spec, last } = trace(
+    "// @viz graph adj neighbors=true\nfn main(){let mut adj=[[0,1,1],[-1,-1,-1],[-1,-1,-1]];adj[0][2]=0;let a=adj[1][0];}",
+  );
+  expect(spec.origin).toBe("comment");
+  const adj = last.find((v) => v.name === "adj");
+  const { neighbors } = overlay(last, spec);
+  const cells = (i) => incidentCells(adj.value, adj.cols, neighbors, i);
+  expect(cells(0)).toEqual([0, 1, 2]);
+  expect(cells(1)).toEqual([1]);
+  expect(cells(2)).toEqual([]);
+  const history = (i) =>
+    rows(h, { name: "adj", scope: adj.scope, indices: cells(i) });
+  expect(history(0).map((r) => r.change)).toEqual(["初期値 0", "1 → 0"]);
+  expect(history(2)).toEqual([]);
+  expect(incidentCells([0, 1, 2, 0], 2, false, 1)).toEqual([2, 1, 3]);
+});

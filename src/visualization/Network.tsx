@@ -1,6 +1,6 @@
 import { drawSegment, useMotion } from "./motion";
 import { useSession } from "../store";
-import { matrixFrom } from "./adjacency";
+import { incidentCells, matrixFrom } from "./adjacency";
 import { treeEdge } from "./structures";
 import { useState, useRef } from "react";
 import {
@@ -76,11 +76,7 @@ export function Network({
     else
       inspectHistory({
         name: flow ? roles.residual : v.name,
-        index: i * n,
-        also: Array.from({ length: n }, (_, j) => [
-          i * n + j,
-          j * n + i,
-        ]).flat(),
+        indices: incidentCells(v.value, cols, info.neighbors, i),
         scope: v.scope,
         label: "頂点 " + i,
       });
@@ -286,8 +282,11 @@ export function Network({
                 inspectHistory({
                   name: flow ? roles.residual : v.name,
                   scope: v.scope,
-                  index: tree ? b : address(a, b),
-                  also: directed || tree ? undefined : [address(b, a)],
+                  index: tree ? b : directed ? address(a, b) : undefined,
+                  indices:
+                    directed || tree
+                      ? undefined
+                      : [address(a, b), address(b, a)],
                   label: "辺 " + a + (directed ? " → " : " ↔ ") + b,
                 });
               }}

@@ -1,3 +1,4 @@
+import { counterexample } from "./search";
 import { Generate } from "./Generate";
 import { Difference } from "./Difference";
 import { estimate } from "./estimate";
@@ -206,7 +207,51 @@ export function Compare({ close }: { close: () => void }) {
     [playing, play] = useState(false),
     [speed, rate] = useState(1);
   const limit = runs ? Math.max(...runs.map((r) => r.points.length)) - 1 : 0;
+  const [seed, setSeed] = useState("42"),
+    [notice, notify] = useState("");
+  async function test() {
+    dirty();
+    const id = ++generation.current,
+      alive = () => generation.current === id;
+    wait(true);
+    try {
+      const found = await counterexample(
+        Number(seed),
+        (a) =>
+          alive()
+            ? evaluatePair(indices, a, alive, custom)
+            : Promise.resolve(undefined),
+        (msg) => {
+          if (alive()) notify(msg);
+        },
+      );
+      if (!alive()) return;
+      if (!found) {
+        notify("20 件の入力で結果が一致しました");
+        return;
+      }
+      edit(found.tiny.join(", "));
+      save(found.last);
+      move(0);
+      notify(
+        found.trial +
+          " 件目で差を検出　[" +
+          found.data.join(", ") +
+          "] → " +
+          found.tiny.length +
+          " 要素まで縮小",
+      );
+    } catch (e) {
+      if (alive()) {
+        notify("");
+        warn(String(e));
+      }
+    } finally {
+      if (alive()) wait(false);
+    }
+  }
   const dirty = () => {
+    notify("");
     generation.current++;
     save(undefined);
     plot([]);
@@ -325,6 +370,46 @@ export function Compare({ close }: { close: () => void }) {
           {busy ? "計測中…" : "比較を実行"}
         </button>
       </div>
+      {indices.includes(-1) && (
+        <div className="compare-data">
+          <label>
+            テストシード{" "}
+            <input
+              type="text"
+              style={{ width: 75 }}
+              value={seed}
+              disabled={busy}
+              onChange={(e) => {
+                setSeed(e.target.value);
+                notify("");
+              }}
+            />
+          </label>
+          <button
+            onClick={test}
+            disabled={
+              busy ||
+              !seed.trim() ||
+              !Number.isSafeInteger(Number(seed)) ||
+              Math.abs(Number(seed)) > 2147483647
+            }
+          >
+            自動テストと反例の縮小
+          </button>
+          {busy && notice && (
+            <button
+              onClick={() => {
+                cancel();
+                dirty();
+                wait(false);
+              }}
+            >
+              中断
+            </button>
+          )}
+          <span role="status">{notice}</span>
+        </div>
+      )}
       {runs && indices.includes(-1) && <Difference runs={runs} seek={seek} />}
       {error && (
         <div className="error" role="alert">

@@ -1,4 +1,4 @@
-import { reduction } from "./reduction";
+import { reduction, extrema, reversal } from "./reduction";
 import { diagram, sweeps } from "./patterns";
 import { weighted, reads } from "../explore/explain";
 import { transition } from "../explore/transition";
@@ -187,7 +187,8 @@ function identify(
       byName.set(candidate.name, primary);
     }
   }
-  const fold = reduction(events, all);
+  const fold =
+    reduction(events, all) ?? extrema(events, all) ?? reversal(events, all);
   if (
     fold &&
     (!primary ||
@@ -263,6 +264,9 @@ export function infer(source: string, events: Event[]) {
   return { ...root, primary: root.primary ?? nested?.primary, frames };
 }
 export const methods: Record<string, string> = {
+  reverse: "配列の反転",
+  maxScan: "最大値の更新",
+  minScan: "最小値の更新",
   sum: "累積和",
   product: "積の計算",
   xor: "累積 XOR",

@@ -506,3 +506,32 @@ footer .focus-toggle[aria-pressed="true"] {
   max-height: 56px;
   flex: none;
 }
+.sync-board {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  grid-auto-rows: minmax(185px, 1fr);
+}
+.sync-board > div {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #121b2b;
+}
+.sync-board b,
+.sync-board small {
+  font-size: 12px;
+  padding: 6px;
+  overflow-wrap: anywhere;
+}
+.sync-board .plot {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}

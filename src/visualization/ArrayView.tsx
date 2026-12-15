@@ -1,3 +1,5 @@
+import { Board, useTiles } from "../studio/Board";
+import { plotWindow, useFullPlot } from "./window";
 import { equation } from "../explore/equation";
 import { guide } from "../studio/guide";
 import { Atlas } from "./Atlas";
@@ -124,6 +126,8 @@ function Plot({ v, event, info, mode }: ViewProps) {
   const cells = mode === "cells";
   const host = useRef<HTMLDivElement>(null);
   const [size, set] = useState({ w: 480, h: 180 });
+  const [scroll, moveWindow] = useState(0),
+    full = useFullPlot((s) => s.full);
   const { speed, animate, playing } = useSession();
   useEffect(() => {
     if (!host.current) return;
@@ -139,6 +143,8 @@ function Plot({ v, event, info, mode }: ViewProps) {
     44,
     Math.min(cells ? 86 : 102, (size.w - 48) / a.length),
   );
+  const [first, last] = plotWindow(a.length, scroll, size.w, gap, full);
+  const visible = a.slice(first, last);
   const width = Math.max(size.w, gap * a.length + 40),
     height = Math.max(145, size.h - (width > size.w ? 10 : 0));
   const start = (width - gap * a.length) / 2;
@@ -178,7 +184,11 @@ function Plot({ v, event, info, mode }: ViewProps) {
       el.scrollLeft = pos - size.w / 2;
   }, [event, playing, gap, high, size.w, start]);
   return (
-    <div ref={host} className="plot">
+    <div
+      ref={host}
+      className="plot"
+      onScroll={(e) => moveWindow(e.currentTarget.scrollLeft)}
+    >
       {!a.length ? (
         <div className="empty">空の配列　[ ]</div>
       ) : (
@@ -224,7 +234,8 @@ function Plot({ v, event, info, mode }: ViewProps) {
               stroke="#46516a"
             />
           )}
-          {a.map((value, index) => {
+          {visible.map((value, j) => {
+            const index = first + j;
             const { outside, hit } = arrayFocus(event, v.name, info, index);
             const active = high.includes(index) || hit;
             const fill = hit
@@ -299,7 +310,8 @@ function Plot({ v, event, info, mode }: ViewProps) {
               />
             );
           })}
-          {a.map((_, i) => {
+          {visible.map((_, j) => {
+            const i = first + j;
             const { label, hit } = arrayFocus(event, v.name, info, i);
             if (!label) return null;
             const tone = hit ? "var(--mint)" : "var(--yellow)";
@@ -325,18 +337,23 @@ function Plot({ v, event, info, mode }: ViewProps) {
               </g>
             );
           })}
-          {a.map((_, i) => (
-            <text
-              key={i}
-              textAnchor="middle"
-              fontSize="12"
-              x={start + gap * (i + 0.5)}
-              y={cells ? height / 2 + 54 : height - 12}
-              fill={high.includes(i) && event ? colors[event.kind] : "#8b99b2"}
-            >
-              {"[" + i + "]"}
-            </text>
-          ))}
+          {visible.map((_, j) => {
+            const i = first + j;
+            return (
+              <text
+                key={i}
+                textAnchor="middle"
+                fontSize="12"
+                x={start + gap * (i + 0.5)}
+                y={cells ? height / 2 + 54 : height - 12}
+                fill={
+                  high.includes(i) && event ? colors[event.kind] : "#8b99b2"
+                }
+              >
+                {"[" + i + "]"}
+              </text>
+            );
+          })}
         </svg>
       )}
     </div>
@@ -459,6 +476,10 @@ export function ArrayView({
   vars: Variable[];
   event?: Event;
 }) {
+  const tiled = useTiles();
+  const [hideBoard, hide] = useState(false);
+  const sample = useSession((s) => s.sample);
+  useEffect(() => hide(false), [tiled, sample]);
   const { views, source, history, selection } = useSession();
   const scalar =
     !history.tree.hasArrays && !history.tree.nodes.length && vars.length > 0;
@@ -537,7 +558,13 @@ export function ArrayView({
   return (
     <section className={"visual" + (expanded ? " expanded-view" : "")}>
       <div className="panelhead">
-        <ChartColumn size={17} />
+        {tiled ? (
+          <button className="tree-switch" onClick={() => hide(!hideBoard)}>
+            {hideBoard ? "同期表示" : "単独表示"}
+          </button>
+        ) : (
+          <ChartColumn size={17} />
+        )}
         <span className="view-title">
           {showCalls
             ? tree.recursive
@@ -702,7 +729,9 @@ export function ArrayView({
             : (bound?.reason ?? "専用表示の根拠が不足しています")}
         </div>
       )}
-      {showCalls ? (
+      {tiled && !hideBoard ? (
+        <Board vars={vars} event={event} Draw={Drawing} />
+      ) : showCalls ? (
         <CallTree calls={calls} />
       ) : (
         <>

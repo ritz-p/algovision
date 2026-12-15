@@ -1,3 +1,4 @@
+import { capturePlot } from "../visualization/window";
 import { record } from "./recording";
 import { archive } from "./archive";
 import { useSession } from "../store";
@@ -108,6 +109,9 @@ function cellPicture() {
   };
 }
 function picture() {
+  return capturePlot(renderPicture);
+}
+function renderPicture() {
   const roots = Array.from(
     document.querySelectorAll<SVGSVGElement>(".visual svg:not(.lucide)"),
   ).filter((s) => s.clientWidth > 24 && s.clientHeight > 15);

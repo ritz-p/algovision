@@ -300,3 +300,42 @@ footer .focus-toggle[aria-pressed="true"] {
     padding: 5px 8px;
   }
 }
+.slot-strip,
+.structure-status {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 12px;
+  color: var(--muted);
+  background: #161f2c;
+  border-top: 1px solid #283243;
+  flex: none;
+  font-size: 12px;
+  overflow: auto;
+}
+.slot-strip {
+  font: 13px var(--mono);
+}
+.slot-strip span {
+  display: grid;
+  text-align: center;
+  gap: 2px;
+}
+.slot-strip b {
+  background: #202f46;
+  border: 1px solid #354b68;
+  padding: 3px 6px;
+  min-width: 31px;
+  border-radius: 4px;
+  color: var(--ink);
+}
+.slot-strip .active b {
+  color: var(--yellow);
+  border-color: var(--yellow);
+}
+.structure-status {
+  justify-content: space-between;
+}
+.structure-status b {
+  color: var(--mint);
+}

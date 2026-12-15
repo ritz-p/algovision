@@ -1,3 +1,4 @@
+import { treeEdge } from "./structures";
 import { useState } from "react";
 import {
   edgesFor,
@@ -7,7 +8,7 @@ import {
   blocked,
   type Point,
 } from "./graphLayout";
-import { highlights, type ViewProps } from "./model";
+import { knownDistance, highlights, type ViewProps } from "./model";
 export function Network({ v, mode, event, info }: ViewProps) {
   const tree = mode === "tree";
   const n = tree ? v.value.length : (v.cols ?? Math.sqrt(v.value.length));
@@ -32,10 +33,22 @@ export function Network({ v, mode, event, info }: ViewProps) {
       ? event.index
       : undefined;
   const cost = info.distance.length > 0;
+  const labels = cost || info.degree.length > 0;
+  const oriented = info.reached.length > 0 || info.degree.length > 0;
+  const links = oriented
+    ? edges.flatMap((e) =>
+        e.directed
+          ? [e]
+          : [
+              { ...e, directed: true },
+              { ...e, a: e.b, b: e.a, directed: true },
+            ],
+      )
+    : edges;
   return (
     <div className="scene">
       <svg
-        viewBox={"0 0 " + width + " " + (height + (cost ? 14 : 0))}
+        viewBox={"0 0 " + width + " " + (height + (labels ? 14 : 0))}
         style={{ minWidth: width * 0.68, minHeight: height * 0.65 }}
         role="img"
         aria-label={v.name + " " + n + " ノード"}
@@ -74,13 +87,17 @@ export function Network({ v, mode, event, info }: ViewProps) {
             <path d="M0 0 L10 5 L0 10Z" fill="#9daecb" />
           </marker>
         </defs>
-        {edges.map(({ a, b, weight, directed }) => {
+        {links.map(({ a, b, weight, directed }) => {
           const p = points[a],
             q = points[b],
             len = Math.hypot(q.x - p.x, q.y - p.y) || 1;
           const x = (q.x - p.x) / len,
             y = (q.y - p.y) / len;
-          const path = inPath(info.path, a, b);
+          const path =
+            (directed
+              ? info.path.some((id, i) => id === b && info.path[i + 1] === a)
+              : inPath(info.path, a, b)) ||
+            treeEdge(a, b, info.seen, info.spanning);
           const current =
             !tree &&
             (active.includes(a * n + b) ||
@@ -97,7 +114,12 @@ export function Network({ v, mode, event, info }: ViewProps) {
                 ? "var(--yellow)"
                 : "#536887";
           const offset = directed && v.value[b * n + a] ? 6 : 0;
-          const bend = !tree && blocked(points, a, b) ? 65 : 0;
+          const bend =
+            !tree && blocked(points, a, b)
+              ? 65
+              : labels && a !== b && Math.abs(p.x - q.x) < 20
+                ? 55
+                : 0;
           const cx = (p.x + q.x) / 2 + y * bend,
             cy = (p.y + q.y) / 2 - x * bend;
           const k1 = 20 / (Math.hypot(cx - p.x, cy - p.y) || 1);
@@ -134,7 +156,7 @@ export function Network({ v, mode, event, info }: ViewProps) {
                 strokeWidth={relaxing || path || current ? 3 : 1.8}
                 markerEnd={directed ? "url(#edgeArrow)" : undefined}
               />
-              {(weight !== 1 || cost) && (
+              {(weight !== 1 || cost || info.spanning.length > 0) && (
                 <text
                   className="weight"
                   x={(p.x + q.x) / 2 + y * (bend * 0.6 - offset * 2)}
@@ -147,8 +169,14 @@ export function Network({ v, mode, event, info }: ViewProps) {
           );
         })}
         {points.map(({ x, y }, i) => {
-          const current = info.current === i || (tree && active.includes(i));
-          const hit = info.found === i || info.path.includes(i);
+          const current =
+            (info.current === i && !info.spanning.length) ||
+            (tree && active.includes(i)) ||
+            (event?.kind === "ArrayWrite" &&
+              event.name === info.degreeName &&
+              event.index === i);
+          const hit =
+            info.found === i || info.path.includes(i) || info.order.includes(i);
           const queued = info.frontier.includes(i),
             seen = !!info.seen[i];
           const tone =
@@ -215,9 +243,14 @@ export function Network({ v, mode, event, info }: ViewProps) {
               >
                 {value}
               </text>
-              {cost && (
+              {labels && (
                 <text className="cost-label" fill={tone} y={33} fontSize="12">
-                  {info.distance[i] >= 0 ? "g=" + info.distance[i] : "∞"}
+                  {info.degree.length
+                    ? "入 " + info.degree[i]
+                    : knownDistance(info, i) ||
+                        (changed === i && info.reached.length)
+                      ? "g=" + info.distance[i]
+                      : "∞"}
                 </text>
               )}
               {seen && !current && !hit && !queued && (

@@ -82,6 +82,15 @@ impl Facts<'_> {
                         && m.args.first().and_then(name).as_ref() == Some(v)
                 })
             });
+            if mode == "graph" && distance.is_none() {
+                if let Some(f) = &frontier {
+                    if let Some(h) = self.topology(&u, v, f) {
+                        return Some(h);
+                    }
+                } else if let Some(h) = self.spanning(matrix, &u, v) {
+                    return Some(h);
+                }
+            }
             // A square matrix alone is not evidence of a graph.
             if !(distance.is_some() && prev.is_some()
                 || frontier.is_some() && (seen.is_some() || distance.is_some()))
@@ -97,6 +106,11 @@ impl Facts<'_> {
                 },
             );
             let fields = &mut h.fields;
+            if mode == "graph" && frontier.is_none() && distance.is_some() {
+                if let Some((s, _, _)) = seen {
+                    fields.insert("reached", s.clone());
+                }
+            }
             fields.insert("current", u);
             if let Some(f) = frontier {
                 fields.insert("frontier", f);

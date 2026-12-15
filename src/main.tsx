@@ -1,3 +1,5 @@
+import { Compare } from "./comparison/Compare";
+import { Columns2 } from "lucide-react";
 import { createRoot } from "react-dom/client";
 import { useState, useEffect, useMemo } from "react";
 import {
@@ -22,7 +24,7 @@ import { Transport } from "./components/Transport";
 import { Divider } from "./components/Divider";
 import "./style.css";
 
-function Header() {
+function Header({ compare }: { compare: () => void }) {
   const {
     sample,
     auto,
@@ -91,6 +93,10 @@ function Header() {
         自由入力
       </button>
       <span className="spacer" />
+      <button className="compare-start" disabled={busy} onClick={compare}>
+        <Columns2 size={16} />
+        比較
+      </button>
       <label
         className="preview-control"
         title="編集後 0.75 秒でコードを評価し、途中の状態を表示"
@@ -178,6 +184,7 @@ function App() {
   const { sample, source, history, step, playing, busy, error } = useSession();
   const state = useMemo(() => history.at(step), [history, step]);
   const event = history.events[step - 1];
+  const { comparing, setComparing } = useSession();
   const [cursor, position] = useState("行 1  列 1");
   const [left, width] = useState(0.49),
     [upper, height] = useState(0.8),
@@ -185,6 +192,7 @@ function App() {
   useEffect(() => {
     void useSession.getState().run(true);
     function handle(e: KeyboardEvent) {
+      if (useSession.getState().comparing) return;
       const s = useSession.getState();
       if (e.key === "F5") {
         e.preventDefault();
@@ -239,7 +247,12 @@ function App() {
           (document.activeElement as HTMLElement)?.blur();
       }}
     >
-      <Header />
+      <Header
+        compare={() => {
+          setComparing(true);
+        }}
+      />
+      {comparing && <Compare close={() => setComparing(false)} />}
       <div
         className="work"
         style={{

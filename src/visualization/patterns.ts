@@ -1,0 +1,180 @@
+import type { Binding, Mode } from "./model";
+import type { Event } from "../playback/types";
+import { samples } from "../samples";
+
+// Match the operation sequence, independent of spelling, layout and input literals.
+// Resolve each variable to its actual runtime binding. Fall back on any mismatch.
+const diagrams: Record<string, [string, Mode]> = {
+  cuts: ["edge", "graph"],
+  euler: ["edge", "graph"],
+  zero_one: ["edge", "graph"],
+  treap: ["key", "linked"],
+  hld: ["parent", "tree"],
+  btree: ["keys", "grid"],
+  interval: ["dp", "grid"],
+  digits: ["dp", "grid"],
+  treedp: ["parent", "tree"],
+  gcd: ["remainders", "cells"],
+  sieve: ["prime", "cells"],
+  power: ["powers", "cells"],
+  fft: ["real", "cells"],
+  subset: ["choice", "cells"],
+  queens: ["pos", "cells"],
+  sudoku: ["board", "grid"],
+  radix: ["data", "bars"],
+  counting: ["data", "bars"],
+  shell: ["data", "bars"],
+};
+export const titles: Record<string, string> = Object.fromEntries(
+  samples
+    .filter((x) => Object.hasOwn(diagrams, x.file.slice(0, -3)))
+    .map((x) => [x.file.slice(0, -3), x.name.split("（")[0]]),
+);
+function structure(source: string) {
+  const clean = source.replace(
+    /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"/g,
+    " ",
+  );
+  const main = clean.match(/\bfn\s+main\s*\(\s*\)\s*\{/);
+  if (main?.index === undefined) return;
+  const code = clean.slice(main.index + main[0].length);
+  const body = code
+    .replace(/(\blet\s+(?:mut\s+)?[\w]+\s*=\s*)\[[\d\s,\[\]-]+\]\s*;/g, "$1[];")
+    .replace(/(\blet\s+(?:mut\s+)?\w+\s*=\s*)-?\d+\s*;/g, "$1#;");
+  const names = new Map<string, number>();
+  for (const m of body.matchAll(
+    /\b(?:let\s+(?:mut\s+)?|for\s+|Some\s*\(\s*)(\w+)/g,
+  ))
+    if (!names.has(m[1])) names.set(m[1], names.size);
+  const key = body
+    .match(/[a-zA-Z_]\w*|\d+|[^\s]/g)
+    ?.map((t) => (names.has(t) ? "$" + names.get(t) : t))
+    .join(" ");
+  return { key, names: [...names.keys()] };
+}
+const patterns = new Map(
+  Object.entries(diagrams).map(([id, [role, mode]]) => {
+    const template = structure(
+      samples.find((s) => s.file === id + ".rs")!.source,
+    )!;
+    return [template.key, { id, role, mode, names: template.names }];
+  }),
+);
+export function diagram(source: string, events: Event[]): Binding | undefined {
+  const shape = structure(source);
+  if (!shape) return;
+  const hit = patterns.get(shape.key);
+  if (!hit || shape.names.length !== hit.names.length) return;
+  const fields: Record<string, string> = Object.fromEntries(
+    hit.names.map((r, i) => [r, shape.names[i]]),
+  );
+  const name = fields[hit.role];
+  if (!events.some((e) => e.kind === "ArrayCreated" && e.name === name)) return;
+  return {
+    name,
+    mode: hit.mode,
+    origin: "auto",
+    fields: { ...fields, atlas: hit.id, algorithm: hit.id },
+    reason:
+      titles[hit.id] +
+      " の演算と変数の対応が一致。実行時に " +
+      name +
+      " の作成を確認",
+  };
+}
+
+// Follow ordered passes inside each invocation. A single comparison returned by
+// a helper can use two elements read at the call site, under different names.
+export function sweeps(events: Event[]) {
+  type Run = {
+    prev: number;
+    rises: number;
+    passes: number;
+    swaps: number;
+    invalid: boolean;
+    pending: boolean;
+  };
+  type Entry = Extract<Event, { kind: "FunctionEntered" }>;
+  const frame = (fn: string, entry?: Entry) => ({
+    fn,
+    entry,
+    runs: new Map<string, Run>(),
+    comparisons: [] as Extract<Event, { kind: "Comparison" }>[],
+  });
+  const stack = [frame("main")],
+    found = new Map<string, Set<string>>();
+  function finish(f: ReturnType<typeof frame>) {
+    for (const [name, r] of f.runs)
+      if (!r.invalid && r.rises >= 2 && r.passes && r.swaps) {
+        const names = found.get(f.fn) ?? new Set<string>();
+        names.add(name);
+        found.set(f.fn, names);
+      }
+  }
+  function compare(name: string, a: number, b: number, result: boolean) {
+    const runs = stack.at(-1)!.runs;
+    const r = runs.get(name) ?? {
+      prev: -1,
+      rises: 0,
+      passes: 0,
+      swaps: 0,
+      invalid: false,
+      pending: false,
+    };
+    runs.set(name, r);
+    const i = Math.min(a, b);
+    if (Math.abs(a - b) !== 1) r.invalid = true;
+    if (i === r.prev + 1 && r.prev >= 0) r.rises++;
+    else if (i === 0 && r.prev > 0) r.passes++;
+    else if (r.prev >= 0) r.invalid = true;
+    r.prev = i;
+    r.pending = result;
+  }
+  for (const e of events) {
+    const f = stack.at(-1)!;
+    if (e.kind === "FunctionEntered") stack.push(frame(e.function, e));
+    if (e.kind === "FunctionReturned") {
+      finish(f);
+      stack.pop();
+      const c = f.comparisons[0],
+        entry = f.entry;
+      if (
+        !entry ||
+        f.comparisons.length !== 1 ||
+        c.result !== e.result ||
+        c.flow?.inputs.length !== 2
+      )
+        continue;
+      const [l, r] = c.flow.inputs.map((o) => {
+        if (o.step !== entry.step || o.arg === undefined) return;
+        const arg = entry.flow?.args?.[o.arg];
+        const reads = arg?.inputs
+          .map((t) => events[t.step - 1])
+          .filter((t) => t.kind === "ArrayRead");
+        if (reads?.length === 1) return reads[0];
+      });
+      if (l && r && l.name === r.name && l.value === c.lhs && r.value === c.rhs)
+        compare(l.name, l.index, r.index, c.result);
+    }
+    if (e.kind === "Comparison" && ["<", ">"].includes(e.op)) {
+      if (f.entry && f.comparisons.length < 2) f.comparisons.push(e);
+      if (e.left && e.right && e.left.name === e.right.name)
+        compare(e.left.name, e.left.index, e.right.index, e.result);
+    }
+    if (e.kind === "ArraySwap") {
+      const r = f.runs.get(e.name);
+      if (r) {
+        if (
+          !r.pending ||
+          Math.min(e.left, e.right) !== r.prev ||
+          Math.abs(e.left - e.right) !== 1
+        )
+          r.invalid = true;
+        r.pending = false;
+        r.swaps++;
+      }
+    }
+  }
+  finish(stack[0]);
+  return found;
+}

@@ -1,3 +1,4 @@
+import { diagram, sweeps } from "./patterns";
 import { weighted, reads } from "../explore/explain";
 import { transition } from "../explore/transition";
 import type { Event } from "../playback/types";
@@ -135,6 +136,11 @@ function identify(
       byName.set(candidate.name, primary);
     }
   }
+  const detected = main ? diagram(source, events) : undefined;
+  if (detected) {
+    primary = detected;
+    byName.set(detected.name, detected);
+  }
   if (explicit && declared.has(explicit.name)) {
     primary = explicit;
     byName.set(primary.name, primary);
@@ -164,6 +170,30 @@ export function infer(source: string, events: Event[]) {
       identify(source, group, events, fn === "main"),
     ]),
   );
+  for (const [fn, names] of sweeps(events)) {
+    const frame = frames.get(fn);
+    if (!frame) continue;
+    for (const name of names) {
+      const prior = frame.byName.get(name);
+      if (
+        prior &&
+        (prior.mode !== "bars" ||
+          prior.origin === "comment" ||
+          prior.fields.algorithm)
+      )
+        continue;
+      const view: Binding = {
+        name,
+        mode: "bars",
+        origin: "auto",
+        fields: { ...prior?.fields, method: "bubble" },
+        reason:
+          "隣接要素を順に比較し、条件に応じて交換。先頭からの走査を複数回確認",
+      };
+      frame.byName.set(name, view);
+      if (!frame.primary || frame.primary === prior) frame.primary = view;
+    }
+  }
   const root = frames.get("main")!;
   const nested = [...frames.values()].find(
     (f) => f.primary?.mode === "graph" || f.primary?.fields.method,
@@ -171,6 +201,7 @@ export function infer(source: string, events: Event[]) {
   return { ...root, primary: root.primary ?? nested?.primary, frames };
 }
 export const methods: Record<string, string> = {
+  bubble: "バブルソート",
   bfs: "幅優先探索",
   dfs: "深さ優先探索",
   dijkstra: "ダイクストラ法",

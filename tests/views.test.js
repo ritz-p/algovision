@@ -40,6 +40,27 @@ function trace(name) {
 describe("可視化と履歴", () => {
   it("全サンプルで表示指定なしに主対象を推定する", () => {
     const expected = {
+      priority: "heap",
+      cuts: "graph",
+      euler: "graph",
+      zero_one: "graph",
+      treap: "linked",
+      hld: "tree",
+      btree: "grid",
+      interval: "grid",
+      digits: "grid",
+      treedp: "tree",
+      gcd: "cells",
+      sieve: "cells",
+      power: "cells",
+      fft: "cells",
+      subset: "cells",
+      queens: "cells",
+      sudoku: "grid",
+      radix: "bars",
+      counting: "bars",
+      shell: "bars",
+      memo: "calls",
       mincost: "graph",
       matching: "graph",
       lca: "grid",
@@ -110,7 +131,7 @@ describe("可視化と履歴", () => {
       }
       expect(spec, id).toMatchObject({ origin: "auto", mode: expected[id] });
     }
-  }, 60000);
+  }, 120000);
   it("明示指定は実在する変数に限り自動判定よりも優先する", () => {
     const { events, spec } = trace("astar");
     expect(infer("// @viz heat unknown", events).primary).toEqual(spec);

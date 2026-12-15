@@ -25,6 +25,7 @@
     "vite": "^6.3.5",
     "vitest": "^3.2.4",
     "typescript": "~5.8.3",
+    "esbuild": "0.25.12",
     "prettier": "^3.5.3"
   }
 }

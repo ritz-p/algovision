@@ -10,6 +10,7 @@ import { History } from "./playback/history";
 import type { Diagnostic } from "./playback/types";
 
 type Session = {
+  studioOpen?: boolean;
   selection?: Selection;
   inspectHistory: (t: Selection) => void;
   rules: string[];

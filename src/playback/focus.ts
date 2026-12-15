@@ -110,6 +110,7 @@ export function stops(events: Event[], spec?: Binding, tree = false) {
       case "VariableChanged":
         return (
           !spec ||
+          e.name === roles.accumulator ||
           (!roles.spanning && e.name === roles.current) ||
           updates.includes(e.name)
         );

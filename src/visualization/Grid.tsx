@@ -219,7 +219,19 @@ export function Grid({ v, info, event, mode }: ViewProps) {
                 opacity={write ? 0.85 : 0.75}
                 strokeWidth={2}
                 markerEnd="url(#dp-tip)"
-              />
+                pathLength={1}
+                strokeDasharray="1 1"
+              >
+                {write && animate && playing && speed > 0 && (
+                  <animate
+                    key={event?.step}
+                    attributeName="stroke-dashoffset"
+                    from="1"
+                    to="0"
+                    dur={Math.min(700, 280 / speed) + "ms"}
+                  />
+                )}
+              </line>
             );
           })}
           {maze &&

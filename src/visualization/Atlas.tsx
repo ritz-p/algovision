@@ -1,3 +1,4 @@
+import { Study, studyIds } from "./Study";
 import type { ReactNode } from "react";
 import type { Props } from "./Advanced";
 import { highlights } from "./model";
@@ -14,6 +15,8 @@ const indices = (n: number) =>
   Array.from({ length: Math.max(0, Math.min(n, 1024)) }, (_, i) => i);
 export function Atlas({ vars, fields: f, event, v }: Props) {
   const id = f.atlas;
+  if (studyIds.has(id))
+    return <Study fields={f} vars={vars} event={event} v={v} key={id} />;
   const get = (k: string) => vars.findLast((w) => w.name === f[k]);
   const arr = (k: string) => {
     const x = get(k)?.value;

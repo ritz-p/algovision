@@ -1,3 +1,4 @@
+import { reduction } from "./reduction";
 import { diagram, sweeps } from "./patterns";
 import { weighted, reads } from "../explore/explain";
 import { transition } from "../explore/transition";
@@ -186,6 +187,17 @@ function identify(
       byName.set(candidate.name, primary);
     }
   }
+  const fold = reduction(events, all);
+  if (
+    fold &&
+    (!primary ||
+      (!primary.fields.method &&
+        !primary.fields.algorithm &&
+        ["bars", "cells"].includes(primary.mode)))
+  ) {
+    primary = fold;
+    byName.set(fold.name, fold);
+  }
   const detected = main ? diagram(source, events) : undefined;
   if (detected) {
     primary = detected;
@@ -251,6 +263,9 @@ export function infer(source: string, events: Event[]) {
   return { ...root, primary: root.primary ?? nested?.primary, frames };
 }
 export const methods: Record<string, string> = {
+  sum: "累積和",
+  product: "積の計算",
+  xor: "累積 XOR",
   twoBack: "直前2項の漸化式",
   scan: "累積計算",
   bubble: "バブルソート",

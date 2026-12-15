@@ -235,6 +235,22 @@ function Links(props: ViewProps) {
                       ? "キー " + text + "　添字 " + b.id
                       : "要素 " + b.id + "　親 " + v.value[b.id]}
                   </title>
+                  {from &&
+                    binary &&
+                    t < 1 &&
+                    from.has(b.id) &&
+                    Math.hypot(
+                      from.get(b.id)!.x * width - targetX(b),
+                      from.get(b.id)!.y * height - targetY(b),
+                    ) > 16 && (
+                      <circle
+                        r={21 + 9 * t}
+                        fill="none"
+                        stroke="var(--mint)"
+                        opacity={1 - t}
+                        strokeWidth={3}
+                      />
+                    )}
                   <circle
                     r="19"
                     fill={

@@ -1,3 +1,4 @@
+import { equation } from "../explore/equation";
 import { guide } from "../studio/guide";
 import { Atlas } from "./Atlas";
 import { methods } from "./infer";
@@ -12,7 +13,7 @@ import { Structures } from "./LinkView";
 import { knownDistance } from "./model";
 import { CallTree } from "./CallTree";
 import type { State } from "../playback/types";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import {
   ChartColumn,
   ChevronDown,
@@ -40,6 +41,85 @@ import { Network } from "./Network";
 import { Grid } from "./Grid";
 import "./views.css";
 
+// Unchanged bars keep their SVG nodes and event handlers during playback.
+const Bar = memo(function Bar({
+  index,
+  name,
+  scope,
+  value,
+  shown,
+  cells,
+  height,
+  x,
+  y,
+  h,
+  offset,
+  rise,
+  bw,
+  gap,
+  fill,
+  active,
+  outside,
+}: {
+  index: number;
+  name: string;
+  scope: number;
+  value: number;
+  shown: number;
+  cells: boolean;
+  height: number;
+  x: number;
+  y: number;
+  h: number;
+  offset: number;
+  rise: number;
+  bw: number;
+  gap: number;
+  fill: string;
+  active: boolean;
+  outside?: boolean;
+}) {
+  return (
+    <g
+      data-watch={index}
+      onClick={() =>
+        useSession
+          .getState()
+          .inspectHistory({ name: name, scope: scope, index })
+      }
+      style={{
+        opacity: outside && !active ? 0.42 : 1,
+        transform: "translate(" + (x + offset) + "px," + rise + "px)",
+      }}
+    >
+      <title>
+        {name}[{index}] = {value}
+      </title>
+      <rect
+        x={-bw / 2}
+        y={y}
+        width={bw}
+        height={h}
+        rx={cells ? 7 : 4}
+        fill={fill}
+        fillOpacity={cells ? 0.15 : 1}
+        stroke={active && !cells ? "#ffffff85" : fill}
+        strokeWidth={active ? 2 : 1}
+      />
+      <text
+        textAnchor="middle"
+        fontSize="16"
+        fontWeight="600"
+        fill={active ? fill : "#dbe5fa"}
+        textLength={String(value).length * 10 > gap - 5 ? gap - 5 : undefined}
+        lengthAdjust="spacingAndGlyphs"
+        y={cells ? height / 2 + 5 : shown >= 0 ? y - 10 : y + h + 17}
+      >
+        {value}
+      </text>
+    </g>
+  );
+});
 function Plot({ v, event, info, mode }: ViewProps) {
   const cells = mode === "cells";
   const host = useRef<HTMLDivElement>(null);
@@ -154,10 +234,22 @@ function Plot({ v, event, info, mode }: ViewProps) {
                 : outside
                   ? "#65728a"
                   : "var(--blue)";
+            const prior = Array.isArray(v.previous)
+              ? v.previous[index]
+              : undefined;
+            const changing =
+              time &&
+              event?.kind === "ArrayWrite" &&
+              index === event.index &&
+              !transfer &&
+              prior !== undefined;
+            const shown = changing
+              ? Math.min(max, Math.max(min, prior)) * (1 - t) + value * t
+              : value;
             const h = cells
               ? Math.min(62, gap * 0.78)
-              : Math.max(3, Math.abs(value) * scale);
-            const y = cells ? (height - h) / 2 : value >= 0 ? zero - h : zero;
+              : Math.max(3, Math.abs(shown) * scale);
+            const y = cells ? (height - h) / 2 : shown >= 0 ? zero - h : zero;
             const x = start + gap * (index + 0.5);
             const { offset, rise } =
               time && event?.kind === "ArraySwap"
@@ -183,47 +275,28 @@ function Plot({ v, event, info, mode }: ViewProps) {
                       }
                     : { offset: 0, rise: 0 };
             return (
-              <g
+              <Bar
                 key={v.keys?.[index] ?? index}
-                data-watch={index}
-                onClick={() =>
-                  useSession
-                    .getState()
-                    .inspectHistory({ name: v.name, scope: v.scope, index })
-                }
-                style={{
-                  opacity: outside && !active ? 0.42 : 1,
-                  transform: "translate(" + (x + offset) + "px," + rise + "px)",
+                {...{
+                  index,
+                  name: v.name,
+                  scope: v.scope,
+                  value,
+                  shown,
+                  cells,
+                  height,
+                  x,
+                  y,
+                  h,
+                  offset,
+                  rise,
+                  bw,
+                  gap,
+                  fill,
+                  active,
+                  outside,
                 }}
-              >
-                <title>
-                  {v.name}[{index}] = {value}
-                </title>
-                <rect
-                  x={-bw / 2}
-                  y={y}
-                  width={bw}
-                  height={h}
-                  rx={cells ? 7 : 4}
-                  fill={fill}
-                  fillOpacity={cells ? 0.15 : 1}
-                  stroke={active && !cells ? "#ffffff85" : fill}
-                  strokeWidth={active ? 2 : 1}
-                />
-                <text
-                  textAnchor="middle"
-                  fontSize="16"
-                  fontWeight="600"
-                  fill={active ? fill : "#dbe5fa"}
-                  textLength={
-                    String(value).length * 10 > gap - 5 ? gap - 5 : undefined
-                  }
-                  lengthAdjust="spacingAndGlyphs"
-                  y={cells ? height / 2 + 5 : value >= 0 ? y - 10 : y + h + 17}
-                >
-                  {value}
-                </text>
-              </g>
+              />
             );
           })}
           {a.map((_, i) => {
@@ -435,7 +508,15 @@ export function ArrayView({
     Object.hasOwn(algorithms, bound.fields.algorithm)
       ? bound.fields.algorithm
       : undefined;
-  const context = v && !algo ? summary({ v, event, mode, info }) : "";
+  const formula = equation(history, event);
+  const accumulator = vars.findLast(
+    (v) => v.name === bound?.fields.accumulator,
+  );
+  const context = accumulator
+    ? accumulator.name + " = " + accumulator.value
+    : v && !algo
+      ? summary({ v, event, mode, info })
+      : "";
   const color = event ? (colors[event.kind] ?? "var(--muted)") : "var(--muted)";
   const text =
     event &&
@@ -593,6 +674,11 @@ export function ArrayView({
           {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
         </button>
       </div>
+      {formula && (
+        <div className="equation" title={event?.flow?.expression}>
+          {formula}
+        </div>
+      )}
       {tips && (
         <div className="coach-note">
           <b>{event?.line ?? 1} 行</b>　{guide(history, event, bound ?? spec)}

@@ -1,3 +1,4 @@
+import type { Target } from "../inspector/flow";
 import { Metrics } from "../comparison/Charts";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -16,10 +17,12 @@ import { detail, labels } from "../playback/describe";
 import { useSession } from "../store";
 
 export function Variables({
+  trace,
   vars,
   step,
   calls,
 }: {
+  trace: (target: Target) => void;
   vars: Variable[];
   step: number;
   calls: State["calls"];
@@ -91,17 +94,28 @@ export function Variables({
                   </td>
                   <td>{v.type}</td>
                   <td title={format(v.value)}>
-                    {format(v.value)}
+                    <button
+                      className="trace-value"
+                      title={v.name + " の入力元を追跡"}
+                      onClick={() => trace(v)}
+                    >
+                      {format(v.value)}
+                    </button>
                     {expand === key && Array.isArray(v.value) && (
                       <div className="expanded">
                         {v.value.map((n, i) => (
-                          <div key={i}>
+                          <button
+                            className="trace-value"
+                            key={i}
+                            onClick={() => trace({ ...v, index: i })}
+                            title="この要素を追跡"
+                          >
                             [
                             {v.cols
                               ? Math.floor(i / v.cols) + "][" + (i % v.cols)
                               : i}
                             ]　{n}
-                          </div>
+                          </button>
                         ))}
                       </div>
                     )}

@@ -4,7 +4,9 @@ mod containers;
 use containers::Shape;
 mod collection;
 mod eval;
+mod flow;
 mod inference;
+use algovision_trace::{Flow, Inputs, Origin};
 mod statement;
 use algovision_trace::{Action, Diagnostic, Event, Location, Value};
 use proc_macro2::Span;
@@ -59,9 +61,12 @@ struct Variable {
 #[derive(Default)]
 struct Frame {
     id: usize,
+    versions: HashMap<String, flow::Writers>,
     vars: HashMap<String, Variable>,
 }
 struct Machine<'a> {
+    pending: Inputs,
+    guard: Option<usize>,
     records: HashMap<String, Vec<String>>,
     functions: HashMap<String, &'a syn::ItemFn>,
     calls: Vec<usize>,
@@ -75,6 +80,9 @@ struct Machine<'a> {
 }
 impl Machine<'_> {
     fn emit(&mut self, s: Span, a: Action) -> Result<()> {
+        self.emit_with_address(s, a, None)
+    }
+    fn emit_with_address(&mut self, s: Span, a: Action, address: Option<Inputs>) -> Result<()> {
         if self.events.len() >= MAX_EVENTS || self.start.elapsed().as_secs() >= 2 {
             return Err(err(
                 s,
@@ -101,12 +109,20 @@ impl Machine<'_> {
             Action::Output { text } => text.len(),
             _ => 0,
         };
+        let step = self.events.len() + 1;
+        let mut flow = self.provenance(&a, step);
+        if let (Some(flow), Some(address)) = (&mut flow, address) {
+            flow.data.indices = address.inputs;
+            flow.data.partial |= address.partial;
+        }
+        let cost = cost + flow.as_ref().map_or(0, |f| flow::input_cost(&f.data));
         self.budget = self
             .budget
             .checked_sub(cost)
             .ok_or_else(|| err(s, "メモリ使用量の上限に達しました"))?;
         self.events.push(Event {
-            step: self.events.len() + 1,
+            step,
+            flow,
             at: location(s),
             scope: self.frames.last().map_or(0, |f| f.id),
             action: a,
@@ -204,6 +220,8 @@ fn run(src: &str) -> Result<Vec<Event>> {
         .get("main")
         .ok_or_else(|| err(file.span(), "fn main() が必要です"))?;
     let mut vm = Machine {
+        pending: Inputs::default(),
+        guard: None,
         records,
         functions,
         calls: vec![],

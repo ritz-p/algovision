@@ -40,6 +40,7 @@ function trace(name) {
 describe("可視化と履歴", () => {
   it("全サンプルで表示指定なしに主対象を推定する", () => {
     const expected = {
+      flow: "flow",
       bubble_sort: "bars",
       selection_sort: "bars",
       insertion_sort: "bars",
@@ -80,6 +81,12 @@ describe("可視化と履歴", () => {
       const id = sample.file.slice(0, -3);
       expect(sample.source).not.toContain("@viz");
       const { spec, h } = trace(id);
+      if (expected[id] === "flow") {
+        const selected = h.events[preview(h.events, spec) - 1];
+        expect(selected.name).toBe("d");
+        expect(selected.flow.inputs[0].step).toBe(6);
+        continue;
+      }
       if (expected[id] === "calls") {
         expect(h.tree.recursive, id).toBe(true);
         continue;

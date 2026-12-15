@@ -1,5 +1,24 @@
 export type Value = number | boolean | number[];
 type Access = { name: string; index: number; label?: string | null };
+export type Origin = { step: number; index?: number; arg?: number };
+export type Borrow = { name: string; scope: number; mutable: boolean };
+export type Flow = {
+  inputs: Origin[];
+  indices?: Origin[];
+  cells?: Origin[][];
+  expression?: string;
+  direct_binding?: boolean;
+  operator?: string;
+  guard?: number;
+  partial: boolean;
+  args?: {
+    direct_binding?: boolean;
+    inputs: Origin[];
+    cells?: Origin[][];
+    borrow?: Borrow;
+    partial: boolean;
+  }[];
+};
 type Action =
   | {
       kind: "FunctionEntered";
@@ -47,6 +66,7 @@ type Action =
     }
   | { kind: "Output"; text: string };
 export type Event = Action & {
+  flow?: Flow;
   step: number;
   scope: number;
   line: number;
@@ -62,6 +82,8 @@ export type Variable = {
   cols?: number;
   keys?: number[];
   changed: number;
+  cells?: Origin[];
+  arg?: number;
 };
 export type State = {
   calls: {

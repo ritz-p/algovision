@@ -43,8 +43,10 @@ impl Machine<'_> {
         usize::try_from(self.integer(e)?).map_err(|_| err(e.span(), "負の添字は使用できません"))
     }
     pub fn condition(&mut self, e: &Expr) -> Result<bool> {
+        self.pending = flow::expression(e);
         let result = boolean(self.eval(e)?, e.span())?;
         self.emit(e.span(), Action::ConditionEvaluated { result })?;
+        self.pending = Inputs::default();
         Ok(result)
     }
     fn operand(&mut self, e: &Expr) -> Result<(Value, Option<Access>)> {
@@ -67,6 +69,11 @@ impl Machine<'_> {
     }
     fn binary(&mut self, b: &syn::ExprBinary) -> Result<Value> {
         let s = b.span();
+        let comparison = matches!(
+            b.op,
+            B::Gt(_) | B::Lt(_) | B::Ge(_) | B::Le(_) | B::Eq(_) | B::Ne(_)
+        );
+        let outer = comparison.then(|| std::mem::take(&mut self.pending));
         let (lhs, left) = self.operand(&b.left)?;
         match b.op {
             B::And(_) => {
@@ -109,6 +116,10 @@ impl Machine<'_> {
                 result,
             },
         )?;
+        if let Some(outer) = outer {
+            let inputs = std::mem::replace(&mut self.pending, outer);
+            self.merge_inputs(&inputs);
+        }
         Ok(Value::Bool(result))
     }
     pub fn eval(&mut self, e: &Expr) -> Result<Value> {
@@ -140,7 +151,11 @@ impl Machine<'_> {
                 _ => Err(err(s, "未対応の単項演算です")),
             },
             Expr::Binary(b) => self.binary(b),
-            Expr::Path(_) => Ok(self.variable(&ident(e)?, s)?.value.clone()),
+            Expr::Path(_) => {
+                let name = ident(e)?;
+                self.note(&name, None);
+                Ok(self.variable(&name, s)?.value.clone())
+            }
             Expr::Array(a) => self.list(a.elems.iter(), s),
             Expr::Call(c)
                 if c.args.is_empty()
@@ -167,7 +182,7 @@ impl Machine<'_> {
                 Ok(Value::Int(value))
             }
             Expr::Index(i) => {
-                let (name, index) = self.cell(i)?;
+                let ((name, index), address) = self.address_inputs(|vm| vm.cell(i))?;
                 let data = match &self.variable(&name, s)?.value {
                     Value::Array(data) | Value::Matrix { data, .. } => data,
                     _ => return Err(err(s, "配列が必要です")),
@@ -175,7 +190,7 @@ impl Machine<'_> {
                 let value = *data
                     .get(index)
                     .ok_or_else(|| err(s, format!("添字 {index} は配列の範囲外です")))?;
-                self.emit(s, Action::ArrayRead { name, index, value })?;
+                self.emit_with_address(s, Action::ArrayRead { name, index, value }, Some(address))?;
                 Ok(Value::Int(value))
             }
             Expr::MethodCall(m) if m.method == "unwrap" && m.args.is_empty() => {

@@ -26,7 +26,11 @@ export function apply(s: State, e: Event) {
   switch (e.kind) {
     case "FunctionEntered":
       s.calls.push({ entry: e, caller: s.vars });
-      s.vars = e.args.map(([name, value]) => ({
+      s.vars = e.args.map(([name, value], arg) => ({
+        arg,
+        cells: Array.isArray(value)
+          ? value.map((_, index) => ({ step: e.step, arg, index }))
+          : undefined,
         scope: e.id,
         name,
         value,
@@ -69,6 +73,9 @@ export function apply(s: State, e: Event) {
         name: e.name,
         value,
         cols: matrix?.cols,
+        cells: Array.isArray(value)
+          ? value.map((_, index) => ({ step: e.step, index }))
+          : undefined,
         type,
         keys: Array.isArray(value) ? value.map((_, i) => i) : undefined,
         changed: e.step,
@@ -85,13 +92,23 @@ export function apply(s: State, e: Event) {
       const idx = s.vars.map((v) => v.name).lastIndexOf(e.name);
       const old = s.vars[idx];
       if (!old) throw new Error("変数の宣言が履歴にありません");
-      const next: Variable = { ...old, previous: old.value, changed: e.step };
+      const next: Variable = {
+        ...old,
+        previous: old.value,
+        changed: e.step,
+        arg: undefined,
+      };
       if (e.kind === "VariableChanged") {
         next.value = e.value;
+        if (Array.isArray(e.value))
+          next.cells = e.value.map((_, index) => ({ step: e.step, index }));
         if (Array.isArray(e.value)) next.keys = e.value.map((_, i) => i);
         s.writes++;
       } else if (Array.isArray(old.value) && old.keys) {
+        const cells = (next.cells = old.cells?.slice() ?? []);
         if (e.kind === "ArraySwap") {
+          for (const index of [e.left, e.right])
+            cells[index] = { step: e.step, index };
           next.value = swap(old.value, e.left, e.right);
           next.keys = swap(old.keys, e.left, e.right);
           s.swaps++;
@@ -99,12 +116,15 @@ export function apply(s: State, e: Event) {
           const a = old.value.slice(),
             k = old.keys.slice();
           if (e.kind === "ArrayRemove") {
+            cells.splice(e.index, 1);
             a.splice(e.index, 1);
             k.splice(e.index, 1);
           } else if (e.value === null) {
+            cells.pop();
             a.pop();
             k.pop();
           } else {
+            cells[e.index] = { step: e.step, index: e.index };
             a[e.index] = e.value;
             if (e.index === k.length) k.push(1024 + e.step);
           }

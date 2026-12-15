@@ -33,16 +33,58 @@ impl Machine<'_> {
         Ok((name, index))
     }
 
+    // A row copied into a matrix needs the writers at the time of the copy.
+    // Limit this expansion to array elements rather than every array read.
+    fn eval_element(&mut self, expr: &Expr) -> Result<Value> {
+        if let Expr::Paren(p) = expr {
+            return self.eval_element(&p.expr);
+        }
+        let before = self.events.len();
+        let value = self.eval(expr)?;
+        if let Value::Array(row) = &value {
+            if let Some(source) = flow::binding_source(expr) {
+                self.capture_row(&ident(source)?);
+            } else if matches!(expr, Expr::Call(_)) {
+                // A return may be followed by mutable argument write-backs.
+                // The call records the actual return in the caller's inputs.
+                if let Some(&returned) = self.pending.inputs.last().filter(|o| o.step > before) {
+                    self.pending.cells = (0..row.len())
+                        .map(|index| {
+                            vec![Origin {
+                                index: Some(index),
+                                ..returned
+                            }]
+                        })
+                        .collect();
+                }
+            }
+        }
+        Ok(value)
+    }
+
     pub fn list<'a>(&mut self, items: impl Iterator<Item = &'a Expr>, s: Span) -> Result<Value> {
         let mut values = vec![];
         let mut width = None;
+        let mut cells = vec![];
         for expr in items {
-            match self.eval(expr)? {
-                Value::Int(n) if width.is_none() => values.push(n),
+            let outer = std::mem::take(&mut self.pending);
+            let value = self.eval_element(expr)?;
+            let inputs = std::mem::replace(&mut self.pending, outer);
+            self.merge_inputs(&inputs);
+            match value {
+                Value::Int(n) if width.is_none() => {
+                    values.push(n);
+                    cells.push(inputs.inputs)
+                }
                 Value::Array(row)
                     if !row.is_empty() && width.map_or(values.is_empty(), |w| w == row.len()) =>
                 {
                     width = Some(row.len());
+                    if inputs.cells.len() == row.len() {
+                        cells.extend(inputs.cells)
+                    } else {
+                        cells.extend(vec![inputs.inputs; row.len()])
+                    }
                     values.extend(row)
                 }
                 _ => {
@@ -56,17 +98,30 @@ impl Machine<'_> {
                 return Err(err(s, "配列は合計 1,024 要素までです"));
             }
         }
+        if cells.iter().any(|c| !c.is_empty()) {
+            self.pending.cells = cells
+        }
         Ok(match width {
             Some(cols) => Value::Matrix { data: values, cols },
             None => Value::Array(values),
         })
     }
     pub fn repeat(&mut self, r: &syn::ExprRepeat) -> Result<Value> {
-        let v = self.eval(&r.expr)?;
+        let v = self.eval_element(&r.expr)?;
         let n = self.index(&r.len)?;
         match v {
             Value::Int(x) if n <= MAX_ARRAY => Ok(Value::Array(vec![x; n])),
             Value::Array(row) if !row.is_empty() && n <= MAX_ARRAY / row.len() => {
+                if self.pending.cells.len() == row.len() {
+                    self.pending.cells = self
+                        .pending
+                        .cells
+                        .iter()
+                        .cycle()
+                        .take(n * row.len())
+                        .cloned()
+                        .collect();
+                }
                 Ok(Value::Matrix {
                     data: row.repeat(n),
                     cols: row.len(),
@@ -82,11 +137,13 @@ impl Machine<'_> {
         let s = e.span();
         let n = if let Expr::Index(row) = e {
             let r = self.index(&row.index)?;
+            self.note(&ident(&row.expr)?, None);
             match &self.variable(&ident(&row.expr)?, s)?.value {
                 Value::Matrix { data, cols } if r < data.len() / cols => *cols,
                 _ => return Err(err(s, "二次元配列の行が見つかりません")),
             }
         } else {
+            self.note(&ident(e)?, None);
             match &self.variable(&ident(e)?, s)?.value {
                 Value::Array(a) => a.len(),
                 Value::Matrix { data, cols } => data.len() / cols,
@@ -101,7 +158,7 @@ impl Machine<'_> {
         if m.args.len() != 1 {
             return Err(err(s, "remove には添字を 1 つ指定してください"));
         }
-        let index = self.index(&m.args[0])?;
+        let (index, address) = self.address_inputs(|vm| vm.index(&m.args[0]))?;
         let var = self.writable(&name, s)?;
         match &mut var.value {
             Value::Array(a) if !var.fixed => {
@@ -109,7 +166,11 @@ impl Machine<'_> {
                     return Err(err(s, "削除位置が配列の範囲外です"));
                 }
                 let value = a.remove(index);
-                self.emit(s, Action::ArrayRemove { name, index, value })?;
+                self.emit_with_address(
+                    s,
+                    Action::ArrayRemove { name, index, value },
+                    Some(address),
+                )?;
                 Ok(Value::Int(value))
             }
             _ => Err(err(s, "remove は一次元 Vec 専用です")),

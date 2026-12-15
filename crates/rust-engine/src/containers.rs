@@ -187,6 +187,12 @@ impl Machine<'_> {
         let args = &m.args;
         let op = m.method.to_string();
         let bad = || err(s, "未対応のメソッドまたは引数です");
+        if matches!(
+            op.as_str(),
+            "is_empty" | "contains_key" | "len" | "push_front" | "insert" | "remove"
+        ) {
+            self.note(&name, None);
+        }
         if op == "is_empty" && args.is_empty() && !unwrap && !matches!(shape, Shape::Record(_)) {
             return Ok(Some(Value::Bool(self.array(&name, s)?.is_empty())));
         }
@@ -216,7 +222,7 @@ impl Machine<'_> {
             if args.len() != 1 {
                 return Err(bad());
             }
-            let key = self.map_key(&args[0])?;
+            let (key, address) = self.address_inputs(|vm| vm.map_key(&args[0]))?;
             let i = self.map_index(&name, key, s)?;
             if op == "contains_key" && !unwrap {
                 return Ok(Some(Value::Bool(i.is_some())));
@@ -239,7 +245,11 @@ impl Machine<'_> {
             if op == "get" && unwrap {
                 if let Some(index) = i {
                     let value = self.array(&name, s)?[index];
-                    self.emit(s, Action::ArrayRead { name, index, value })?;
+                    self.emit_with_address(
+                        s,
+                        Action::ArrayRead { name, index, value },
+                        Some(address),
+                    )?;
                     return Ok(Some(Value::Int(value)));
                 }
             }

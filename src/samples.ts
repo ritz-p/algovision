@@ -1,3 +1,4 @@
+import flow from "../examples/flow.rs?raw";
 import kruskal from "../examples/kruskal.rs?raw";
 import floyd from "../examples/floyd.rs?raw";
 import kmp from "../examples/kmp.rs?raw";
@@ -76,6 +77,7 @@ export const samples = [
     file: "collections.rs",
     source: collections,
   },
+  { name: "データフロー（四則演算）", file: "flow.rs", source: flow },
   { name: "自由入力", file: "main.rs", source: "fn main() {\n    \n}\n" },
 ];
 export const scratch = samples.length - 1;

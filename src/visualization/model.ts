@@ -256,7 +256,15 @@ export function preview(events: Event[], spec?: Binding) {
       return (stops[Math.floor(stops.length / 2)] ?? first)?.step ?? 0;
     }
   }
-  return (compare ?? first)?.step ?? 0;
+  return (
+    (
+      compare ??
+      first ??
+      events.findLast(
+        (e) => e.kind === "VariableDeclared" || e.kind === "VariableChanged",
+      )
+    )?.step ?? 0
+  );
 }
 // Show reads since the preceding write. This is an access history, not data-flow inference.
 export function recentReads(

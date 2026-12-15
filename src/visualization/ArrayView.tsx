@@ -1,3 +1,5 @@
+import { Diagram } from "../inspector/Diagram";
+import { current } from "../inspector/flow";
 import { RecordView, Trie, Chain } from "./ExtraViews";
 import { Companions } from "./Companions";
 import { swapPosition, useMotion } from "./motion";
@@ -344,6 +346,8 @@ export function ArrayView({
   event?: Event;
 }) {
   const { views, source, history } = useSession();
+  const scalar =
+    !history.tree.hasArrays && !history.tree.nodes.length && vars.length > 0;
   const spec = views.primary;
   const [manualTree, showTree] = useState<boolean | undefined>();
   const tree = history.tree;
@@ -399,7 +403,9 @@ export function ArrayView({
             ? tree.recursive
               ? "再帰ツリー"
               : "呼び出しツリー"
-            : "可視化"}
+            : scalar
+              ? "データフロー"
+              : "可視化"}
         </span>
         {hasCalls && tree.hasArrays && (
           <button
@@ -482,7 +488,7 @@ export function ArrayView({
             </span>
           )
         )}
-        {!showCalls && (
+        {!showCalls && !scalar && (
           <label className="choose layout">
             <span>
               {info.segment && !override
@@ -526,10 +532,15 @@ export function ArrayView({
               event={event}
               info={info}
             />
+          ) : scalar && event ? (
+            <Diagram
+              compact
+              root={current(history, event.step, history.at(event.step))}
+            />
           ) : (
             <div className="empty">
               <ScanLine size={24} />
-              配列の作成を待っています
+              変数の作成を待っています
             </div>
           )}
           {v &&
@@ -561,7 +572,9 @@ export function ArrayView({
               )}
             </div>
             <span className="spacer" />
-            {context ? (
+            {scalar ? (
+              <span className="muted">選択して入力元へ</span>
+            ) : context ? (
               <code className="context" title={context}>
                 {context}
               </code>

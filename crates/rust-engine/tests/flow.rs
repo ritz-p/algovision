@@ -84,3 +84,47 @@ fn mutable_copyback_points_at_callee() {
     assert!(borrow.mutable);
     assert_eq!(borrow.name, "a");
 }
+
+#[test]
+fn swap_keeps_computed_indices_separate_from_values() {
+    let events =
+        execute("fn main(){let mut v=vec![9,8,7];let i=0;let j=1;v.swap(i,j+1);}").unwrap();
+    let swap = events
+        .iter()
+        .find(|e| matches!(e.action, Action::ArraySwap { .. }))
+        .unwrap();
+    let data = &swap.flow.as_ref().unwrap().data;
+    assert_eq!(
+        data.inputs.iter().map(|o| o.index).collect::<Vec<_>>(),
+        [Some(2), Some(0)]
+    );
+    assert_eq!(
+        data.indices.iter().map(|o| o.step).collect::<Vec<_>>(),
+        [named(&events, "i").step, named(&events, "j").step]
+    );
+}
+
+#[test]
+fn repeated_rows_snapshot_versions_after_removal_and_swap() {
+    let events = execute(
+        "fn main(){let mut r=vec![1,2,3,4];r.remove(0);r.swap(0,1);let m=vec![(r);2];r[2]=0;}",
+    )
+    .unwrap();
+    let created = |n: &str| {
+        events
+            .iter()
+            .find(|e| matches!(&e.action,Action::ArrayCreated{name,..} if name==n))
+            .unwrap()
+    };
+    let swap = events
+        .iter()
+        .find(|e| matches!(e.action, Action::ArraySwap { .. }))
+        .unwrap();
+    let cells = &created("m").flow.as_ref().unwrap().data.cells;
+    assert_eq!(cells.len(), 6);
+    assert_eq!(cells[..3], cells[3..]);
+    assert_eq!(cells[0][0].step, swap.step);
+    assert_eq!(cells[1][0].index, Some(1));
+    assert_eq!(cells[2][0].step, created("r").step);
+    assert_eq!(cells[2][0].index, Some(3));
+}

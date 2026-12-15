@@ -61,6 +61,9 @@ pub struct Argument {
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Inputs {
     pub inputs: Vec<Origin>,
+    /// Producers of the swap positions are shared by both output cells.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub indices: Vec<Origin>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cells: Vec<Vec<Origin>>,
     #[serde(skip_serializing_if = "Option::is_none")]

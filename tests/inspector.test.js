@@ -111,3 +111,30 @@ it("配列の初期化と論理積の比較は要素・式ごとに入力を分�
       .map((e) => e.flow.inputs.map((o) => o.step)),
   ).toEqual([[2], [4]]);
 });
+
+it("交換した要素ごとに交換前の値と両方の添字をたどる", () => {
+  const h = trace(
+    "fn main(){let mut a=vec![10,20];let i=0;let j=i+1;a.swap(i,j);}",
+  );
+  const a = h.at(h.events.length).vars[0];
+  const labels = (o) => inputs(h, o).map((input) => title(h, input));
+  expect(labels(producer(a, 0))).toEqual(["a[1] = 20", "i = 0", "j = 1"]);
+  expect(labels(producer(a, 1))).toEqual(["a[0] = 10", "i = 0", "j = 1"]);
+  expect(labels(producer(a))).toEqual([
+    "a[1] = 20",
+    "a[0] = 10",
+    "i = 0",
+    "j = 1",
+  ]);
+});
+
+it("行の一部を更新してから行列にコピーしても未更新の列の生成元を保つ", () => {
+  const h = trace(
+    "fn main(){let a=1;let b=2;let mut row=vec![a,b];row[0]=a+10;let m=vec![row];}",
+  );
+  const m = h.at(h.events.length).vars.at(-1);
+  const path = (index) =>
+    [...graph(h, producer(m, index)).nodes.values()].map((n) => n.label);
+  expect(path(1)).toEqual(["m[0][1] = 2", "row[1] = 2", "b = 2"]);
+  expect(path(0)).toEqual(["m[0][0] = 11", "row[0] ← 11", "a = 1"]);
+});

@@ -78,11 +78,12 @@ export function inputs(h: History, o: Origin): Origin[] {
   const e = h.events[o.step - 1],
     f = e?.flow;
   if (!f) return [];
-  if (e.kind === "ArraySwap" && o.index !== undefined)
-    return f.inputs.slice(
-      o.index === e.left ? 0 : 1,
-      o.index === e.left ? 1 : 2,
-    );
+  if (e.kind === "ArraySwap") {
+    const side = o.index === e.left ? 0 : 1;
+    const values =
+      o.index === undefined ? f.inputs : f.inputs.slice(side, side + 1);
+    return values.concat(f.indices ?? []);
+  }
   const args = f.args;
   const cells = o.arg === undefined ? f.cells : args?.[o.arg]?.cells;
   if (o.index !== undefined && cells?.[o.index]) return cells[o.index];

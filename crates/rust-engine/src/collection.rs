@@ -33,13 +33,32 @@ impl Machine<'_> {
         Ok((name, index))
     }
 
+    // A row copied into a matrix needs the writers at the time of the copy.
+    // Limit this expansion to array elements rather than every array read.
+    fn eval_element(&mut self, expr: &Expr) -> Result<Value> {
+        if let Expr::Paren(p) = expr {
+            return self.eval_element(&p.expr);
+        }
+        let value = self.eval(expr)?;
+        if matches!(value, Value::Array(_)) {
+            let source = match expr {
+                Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => &*u.expr,
+                _ => expr,
+            };
+            if let Expr::Path(_) = source {
+                self.capture_row(&ident(source)?);
+            }
+        }
+        Ok(value)
+    }
+
     pub fn list<'a>(&mut self, items: impl Iterator<Item = &'a Expr>, s: Span) -> Result<Value> {
         let mut values = vec![];
         let mut width = None;
         let mut cells = vec![];
         for expr in items {
             let outer = std::mem::take(&mut self.pending);
-            let value = self.eval(expr)?;
+            let value = self.eval_element(expr)?;
             let inputs = std::mem::replace(&mut self.pending, outer);
             self.merge_inputs(&inputs);
             match value {
@@ -78,7 +97,7 @@ impl Machine<'_> {
         })
     }
     pub fn repeat(&mut self, r: &syn::ExprRepeat) -> Result<Value> {
-        let v = self.eval(&r.expr)?;
+        let v = self.eval_element(&r.expr)?;
         let n = self.index(&r.len)?;
         match v {
             Value::Int(x) if n <= MAX_ARRAY => Ok(Value::Array(vec![x; n])),

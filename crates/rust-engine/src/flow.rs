@@ -3,7 +3,8 @@ use syn::BinOp;
 
 const LIMIT: usize = 24;
 pub fn input_cost(data: &Inputs) -> usize {
-    (data.inputs.len() + data.cells.iter().map(|c| c.len() + 1).sum::<usize>()) * 32
+    (data.inputs.len() + data.indices.len() + data.cells.iter().map(|c| c.len() + 1).sum::<usize>())
+        * 32
         + data.expression.as_ref().map_or(0, String::len)
 }
 
@@ -65,6 +66,11 @@ impl Machine<'_> {
             .iter_mut()
             .rev()
             .find_map(|f| f.versions.get_mut(name))
+    }
+    pub fn capture_row(&mut self, name: &str) {
+        if let Some(w) = self.writers(name) {
+            self.pending.cells = w.cells.iter().map(|&origin| vec![origin]).collect();
+        }
     }
     pub fn merge_inputs(&mut self, inputs: &Inputs) {
         for &origin in &inputs.inputs {
@@ -148,6 +154,8 @@ impl Machine<'_> {
                     };
                 }
                 w.last = here;
+                flow.data.indices = self.pending.inputs.clone();
+                flow.data.partial = self.pending.partial;
                 return Some(flow);
             }
             Action::ArrayWrite { name, index, value } => {

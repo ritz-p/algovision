@@ -4,6 +4,7 @@ export type Origin = { step: number; index?: number; arg?: number };
 export type Borrow = { name: string; scope: number; mutable: boolean };
 export type Flow = {
   inputs: Origin[];
+  indices?: Origin[];
   cells?: Origin[][];
   expression?: string;
   operator?: string;

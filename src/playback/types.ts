@@ -7,6 +7,7 @@ export type Flow = {
   indices?: Origin[];
   cells?: Origin[][];
   expression?: string;
+  direct_binding?: boolean;
   operator?: string;
   guard?: number;
   partial: boolean;

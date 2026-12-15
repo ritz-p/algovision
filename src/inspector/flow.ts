@@ -114,8 +114,10 @@ export function inputs(h: History, o: Origin): Origin[] {
           : undefined;
     if (
       name &&
-      (args?.[o.arg ?? 0]?.borrow ||
+      (f.direct_binding ||
+        args?.[o.arg ?? 0]?.borrow ||
         !f.expression ||
+        // Older traces only recorded the expression text.
         f.expression.trim() === name)
     ) {
       const v = h.at(from.step).vars.findLast((v) => v.name === name);

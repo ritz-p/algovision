@@ -138,3 +138,45 @@ it("行の一部を更新してから行列にコピーしても未更新の列�
   expect(path(1)).toEqual(["m[0][1] = 2", "row[1] = 2", "b = 2"]);
   expect(path(0)).toEqual(["m[0][0] = 11", "row[0] ← 11", "a = 1"]);
 });
+
+it("括弧付き配列コピーで各要素の生成元を保つ", () => {
+  const h = trace(
+    "fn main(){let x=1;let y=2;let mut a=vec![x,y];a[0]=x+10;let b=(a);}",
+  );
+  const b = h.at(h.events.length).vars.at(-1);
+  expect(
+    [...graph(h, producer(b, 1)).nodes.values()].map((n) => n.label),
+  ).toEqual(["b[1] = 2", "a[1] = 2", "y = 2"]);
+});
+
+it("参照外しで配列を返しても各要素の生成元を保つ", () => {
+  const h = trace(
+    "fn clone_vec(v:&Vec<i32>)->Vec<i32>{ *v }fn main(){let x=1;let y=2;let mut a=vec![x,y];a[0]=x+10;let b=clone_vec(&a);}",
+  );
+  const b = h.at(h.events.length).vars.at(-1);
+  const labels = [...graph(h, producer(b, 1)).nodes.values()].map(
+    (n) => n.label,
+  );
+  expect(labels).toContain("v[1] = 2");
+  expect(labels).toContain("y = 2");
+  expect(labels).not.toContain("x = 1");
+});
+
+it("参照先の更新後に代入・明示的な return で配列をコピーする", () => {
+  const h = trace(
+    "fn f(v:&mut Vec<i32>)->Vec<i32>{v[0]=11;let mut c=vec![0,0];c=(* /* copy */ v);return (*v);}fn main(){let x=1;let y=2;let a=vec![x,y];let mut z=a;let b=f(&mut z);}",
+  );
+  const change = h.events.find(
+    (e) => e.kind === "VariableChanged" && e.name === "c",
+  );
+  const result = h.events.find((e) => e.kind === "FunctionReturned");
+  for (const e of [change, result]) {
+    const labels = [...graph(h, { step: e.step, index: 1 }).nodes.values()].map(
+      (n) => n.label,
+    );
+    expect(labels).toContain("y = 2");
+    expect(labels).not.toContain("v[0] ← 11");
+    const [first] = inputs(h, { step: e.step, index: 0 });
+    expect(title(h, first)).toBe("v[0] ← 11");
+  }
+});

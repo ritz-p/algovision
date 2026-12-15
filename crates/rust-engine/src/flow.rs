@@ -53,7 +53,12 @@ pub fn expression(expr: &Expr) -> Inputs {
         .span()
         .source_text()
         .map(|s| s.chars().take(96).collect());
+    // Keep the displayed expression intact. A direct copy can reuse the
+    // source's existing cell history, even for a commented or long dereference.
+    let direct_binding = matches!(expr, Expr::Path(_))
+        || matches!(expr, Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) && matches!(&*u.expr, Expr::Path(_)));
     Inputs {
+        direct_binding,
         expression,
         operator,
         ..Default::default()

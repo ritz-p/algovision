@@ -68,6 +68,9 @@ pub struct Inputs {
     pub cells: Vec<Vec<Origin>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expression: Option<String>,
+    /// The expression reads one binding directly (including a dereference).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub direct_binding: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub operator: Option<&'static str>,
     pub partial: bool,

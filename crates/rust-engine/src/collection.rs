@@ -36,13 +36,26 @@ impl Machine<'_> {
     pub fn list<'a>(&mut self, items: impl Iterator<Item = &'a Expr>, s: Span) -> Result<Value> {
         let mut values = vec![];
         let mut width = None;
+        let mut cells = vec![];
         for expr in items {
-            match self.eval(expr)? {
-                Value::Int(n) if width.is_none() => values.push(n),
+            let outer = std::mem::take(&mut self.pending);
+            let value = self.eval(expr)?;
+            let inputs = std::mem::replace(&mut self.pending, outer);
+            self.merge_inputs(&inputs);
+            match value {
+                Value::Int(n) if width.is_none() => {
+                    values.push(n);
+                    cells.push(inputs.inputs)
+                }
                 Value::Array(row)
                     if !row.is_empty() && width.map_or(values.is_empty(), |w| w == row.len()) =>
                 {
                     width = Some(row.len());
+                    if inputs.cells.len() == row.len() {
+                        cells.extend(inputs.cells)
+                    } else {
+                        cells.extend(vec![inputs.inputs; row.len()])
+                    }
                     values.extend(row)
                 }
                 _ => {
@@ -56,6 +69,9 @@ impl Machine<'_> {
                 return Err(err(s, "配列は合計 1,024 要素までです"));
             }
         }
+        if cells.iter().any(|c| !c.is_empty()) {
+            self.pending.cells = cells
+        }
         Ok(match width {
             Some(cols) => Value::Matrix { data: values, cols },
             None => Value::Array(values),
@@ -67,6 +83,16 @@ impl Machine<'_> {
         match v {
             Value::Int(x) if n <= MAX_ARRAY => Ok(Value::Array(vec![x; n])),
             Value::Array(row) if !row.is_empty() && n <= MAX_ARRAY / row.len() => {
+                if self.pending.cells.len() == row.len() {
+                    self.pending.cells = self
+                        .pending
+                        .cells
+                        .iter()
+                        .cycle()
+                        .take(n * row.len())
+                        .cloned()
+                        .collect();
+                }
                 Ok(Value::Matrix {
                     data: row.repeat(n),
                     cols: row.len(),
@@ -82,11 +108,13 @@ impl Machine<'_> {
         let s = e.span();
         let n = if let Expr::Index(row) = e {
             let r = self.index(&row.index)?;
+            self.note(&ident(&row.expr)?, None);
             match &self.variable(&ident(&row.expr)?, s)?.value {
                 Value::Matrix { data, cols } if r < data.len() / cols => *cols,
                 _ => return Err(err(s, "二次元配列の行が見つかりません")),
             }
         } else {
+            self.note(&ident(e)?, None);
             match &self.variable(&ident(e)?, s)?.value {
                 Value::Array(a) => a.len(),
                 Value::Matrix { data, cols } => data.len() / cols,

@@ -33,8 +33,55 @@ pub struct ViewHint {
     pub reason: &'static str,
     pub fields: std::collections::BTreeMap<&'static str, String>,
 }
+/// A producer in this execution. An argument and a cell distinguish multiple
+/// results of the same event (function entry or swap).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Origin {
+    pub step: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub index: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arg: Option<usize>,
+}
+#[derive(Debug, Serialize)]
+pub struct Borrow {
+    pub name: String,
+    pub scope: usize,
+    pub mutable: bool,
+}
+#[derive(Debug, Default, Serialize)]
+pub struct Argument {
+    pub inputs: Vec<Origin>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cells: Vec<Vec<Origin>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub borrow: Option<Borrow>,
+    pub partial: bool,
+}
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Inputs {
+    pub inputs: Vec<Origin>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cells: Vec<Vec<Origin>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expression: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operator: Option<&'static str>,
+    pub partial: bool,
+}
+#[derive(Debug, Default, Serialize)]
+pub struct Flow {
+    #[serde(flatten)]
+    pub data: Inputs,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<Argument>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guard: Option<usize>,
+}
 #[derive(Debug, Serialize)]
 pub struct Event {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flow: Option<Flow>,
     pub step: usize,
     #[serde(flatten)]
     pub at: Location,

@@ -6,6 +6,7 @@ impl Machine<'_> {
     pub fn block(&mut self, b: &syn::Block, tail: bool) -> Result<()> {
         for (index, stmt) in b.stmts.iter().enumerate() {
             let s = stmt.span();
+            self.pending = Inputs::default();
             self.emit(s, Action::LineExecuted)?;
             match stmt {
                 Stmt::Local(l) => {
@@ -20,6 +21,7 @@ impl Machine<'_> {
                         Expr::Path(_) => self.variable(&ident(&init.expr)?, s)?.fixed,
                         _ => false,
                     };
+                    self.pending = flow::expression(&init.expr);
                     let (value, shape) = self.initializer(&init.expr)?;
                     self.declare(
                         name,
@@ -78,6 +80,12 @@ impl Machine<'_> {
     }
     fn statement(&mut self, e: &Expr, tail: bool) -> Result<()> {
         let s = e.span();
+        if !matches!(
+            e,
+            Expr::If(_) | Expr::While(_) | Expr::Block(_) | Expr::ForLoop(_)
+        ) {
+            self.pending = flow::expression(e);
+        }
         match e {
             Expr::ForLoop(f) => {
                 let Expr::Range(range) = &*f.expr else {
@@ -86,11 +94,14 @@ impl Machine<'_> {
                 let (Some(from), Some(to)) = (&range.start, &range.end) else {
                     return Err(err(s, "範囲の始点と終点が必要です"));
                 };
+                self.pending = flow::expression(&f.expr);
                 let first = self.integer(from)?;
                 let end = self.integer(to)?
                     + i64::from(matches!(range.limits, syn::RangeLimits::Closed(_)));
                 self.emit(s, Action::LoopStarted)?;
+                let range_inputs = self.pending.clone();
                 for i in first..end {
+                    self.pending = range_inputs.clone();
                     self.emit(s, Action::LoopIteration)?;
                     self.scoped(&f.body, Some((&f.pat, i)), false)?;
                     if self.returning.is_some() {
@@ -111,16 +122,23 @@ impl Machine<'_> {
                 }
                 self.emit(s, Action::LoopStarted)?;
                 loop {
+                    self.pending = flow::expression(&w.cond);
+                    self.note(&name, None);
                     let result = !self.array(&name, s)?.is_empty();
                     self.emit(w.cond.span(), Action::ConditionEvaluated { result })?;
                     if !result {
                         break;
                     }
+                    let outer = self.guard.replace(self.events.len());
+                    self.pending = Inputs::default();
                     let Some(Value::Int(value)) = self.container_method(call, true)? else {
                         return Err(err(s, "キューの値を取り出せません"));
                     };
                     self.emit(s, Action::LoopIteration)?;
                     self.scoped(&w.body, Some((pat, value)), false)?;
+                    if self.returning.is_none() {
+                        self.guard = outer;
+                    }
                     if self.returning.is_some() {
                         break;
                     }
@@ -129,18 +147,27 @@ impl Machine<'_> {
             Expr::While(w) => {
                 self.emit(s, Action::LoopStarted)?;
                 while self.condition(&w.cond)? {
+                    let outer = self.guard.replace(self.events.len());
                     self.emit(s, Action::LoopIteration)?;
                     self.scoped(&w.body, None, false)?;
+                    if self.returning.is_none() {
+                        self.guard = outer;
+                    }
                     if self.returning.is_some() {
                         break;
                     }
                 }
             }
             Expr::If(i) => {
-                if self.condition(&i.cond)? {
+                let take = self.condition(&i.cond)?;
+                let outer = self.guard.replace(self.events.len());
+                if take {
                     self.scoped(&i.then_branch, None, tail)?
                 } else if let Some((_, branch)) = &i.else_branch {
                     self.statement(branch, tail)?
+                }
+                if self.returning.is_none() {
+                    self.guard = outer;
                 }
             }
             Expr::Block(b) => self.scoped(&b.block, None, tail)?,
@@ -176,6 +203,9 @@ impl Machine<'_> {
     }
     fn assign(&mut self, left: &Expr, right: &Expr, op: Option<&BinOp>) -> Result<()> {
         let s = left.span();
+        if op.is_none() {
+            self.pending = flow::expression(right);
+        }
         let mut value = self.eval(right)?;
         if matches!(left, Expr::Index(_) | Expr::Field(_)) {
             let (name, index) = match left {
@@ -185,6 +215,9 @@ impl Machine<'_> {
             };
             if self.variable(&name, s)?.shape == Shape::Map {
                 return Err(err(s, "HashMap の更新は insert を使用してください"));
+            }
+            if op.is_some() {
+                self.note(&name, Some(index));
             }
             let (Value::Array(a) | Value::Matrix { data: a, .. }) =
                 &mut self.writable(&name, s)?.value
@@ -224,6 +257,9 @@ impl Machine<'_> {
                 }
                 n
             };
+            if op.is_some() {
+                self.note(&name, None);
+            }
             let var = self.writable(&name, s)?;
             if let Some(op) = op {
                 value = Value::Int(math(op, int(var.value.clone(), s)?, int(value, s)?, s)?)

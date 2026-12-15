@@ -141,6 +141,8 @@ impl Machine<'_> {
             ));
         }
         // Evaluate arguments in the caller, including any calls inside those expressions.
+        let outer = std::mem::take(&mut self.pending);
+        let mut sources = Vec::new();
         let mut frame = Frame::default();
         let mut args = Vec::new();
         let mut borrowed = HashMap::<String, bool>::new();
@@ -151,6 +153,7 @@ impl Machine<'_> {
                 return Err(err(s, "引数が不正です"));
             };
             let (name, mutable) = binding(&p.pat)?;
+            let mut borrow = None;
             let (value, mutable, fixed, shape) = if let Type::Reference(t) = &*p.ty {
                 let Expr::Reference(r) = e else {
                     return Err(err(
@@ -166,6 +169,18 @@ impl Machine<'_> {
                     return Err(err(e.span(), "参照の可変性または重複を確認してください"));
                 }
                 borrowed.insert(original.clone(), change);
+                self.note(&original, None);
+                if let Some(f) = self.frames[self.base..]
+                    .iter()
+                    .rev()
+                    .find(|f| f.vars.contains_key(&original))
+                {
+                    borrow = Some(algovision_trace::Borrow {
+                        name: original.clone(),
+                        scope: f.id,
+                        mutable: change,
+                    });
+                }
                 let v = if change {
                     &*self.writable(&original, s)?
                 } else {
@@ -191,6 +206,18 @@ impl Machine<'_> {
                 check(&p.ty, &v, e.span())?;
                 (v, mutable, false, Shape::Plain)
             };
+            let data = std::mem::take(&mut self.pending);
+            let cost_inputs = flow::input_cost(&data);
+            self.budget = self
+                .budget
+                .checked_sub(cost_inputs)
+                .ok_or_else(|| err(s, "引数の記録上限に達しました"))?;
+            sources.push(algovision_trace::Argument {
+                cells: data.cells,
+                inputs: data.inputs,
+                partial: data.partial,
+                borrow,
+            });
             available = available
                 .checked_sub(cost(&value))
                 .ok_or_else(|| err(s, "引数の記録上限に達しました"))?;
@@ -222,6 +249,10 @@ impl Machine<'_> {
                 args,
             },
         )?;
+        if let Some(flow) = self.events.last_mut().and_then(|e| e.flow.as_mut()) {
+            flow.args = sources;
+        }
+        let caller_guard = self.guard.take();
         let output = &f.sig.output;
         self.block(&f.block, matches!(output, ReturnType::Type(..)))?;
         let (end, result) = self
@@ -245,6 +276,11 @@ impl Machine<'_> {
             .frames
             .pop()
             .ok_or_else(|| err(s, "関数フレームがありません"))?;
+        let returned = Origin {
+            step: self.events.len(),
+            ..Default::default()
+        };
+        self.guard = caller_guard;
         self.calls.pop();
         self.base = caller_base;
         for (name, param) in write_back {
@@ -252,8 +288,14 @@ impl Machine<'_> {
             let dst = self.writable(&name, s)?;
             if dst.value != value {
                 dst.value = value.clone();
+                self.pending = Inputs::default();
+                self.add_origin(frame.versions[&param].last);
                 self.emit(s, Action::VariableChanged { name, value })?;
             }
+        }
+        self.pending = outer;
+        if result.is_some() {
+            self.add_origin(returned);
         }
         Ok(result)
     }

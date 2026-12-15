@@ -187,6 +187,12 @@ impl Machine<'_> {
         let args = &m.args;
         let op = m.method.to_string();
         let bad = || err(s, "未対応のメソッドまたは引数です");
+        if matches!(
+            op.as_str(),
+            "is_empty" | "contains_key" | "len" | "push_front" | "insert" | "remove"
+        ) {
+            self.note(&name, None);
+        }
         if op == "is_empty" && args.is_empty() && !unwrap && !matches!(shape, Shape::Record(_)) {
             return Ok(Some(Value::Bool(self.array(&name, s)?.is_empty())));
         }

@@ -1,0 +1,86 @@
+use algovision_trace::{Action, Event};
+use rust_engine::execute;
+
+fn sources(e: &Event) -> Vec<usize> {
+    e.flow
+        .as_ref()
+        .unwrap()
+        .data
+        .inputs
+        .iter()
+        .map(|i| i.step)
+        .collect()
+}
+fn named<'a>(events: &'a [Event], n: &str) -> &'a Event {
+    events
+        .iter()
+        .find(|e| matches!(&e.action, Action::VariableDeclared{name,..} if name==n))
+        .unwrap()
+}
+#[test]
+fn distinct_same_line_expressions() {
+    let events = execute("fn main(){let a=10;let b=20;let c=a+b;let d=c*2;}").unwrap();
+    let c = named(&events, "c");
+    assert_eq!(sources(c), [2, 4]);
+    assert_eq!(
+        c.flow.as_ref().unwrap().data.expression.as_deref(),
+        Some("a+b")
+    );
+    assert_eq!(sources(named(&events, "d")), [c.step]);
+}
+#[test]
+fn scopes_and_short_circuit() {
+    let events =
+        execute("fn main(){let x=1;let unused=true;if true || unused {let x=2;let y=x;}let z=x;}")
+            .unwrap();
+    let y = named(&events, "y");
+    let guard = y.flow.as_ref().unwrap().guard.unwrap();
+    assert!(sources(&events[guard - 1]).is_empty());
+    assert_ne!(sources(y), [2]);
+    assert_eq!(sources(named(&events, "z")), [2]);
+    assert_eq!(named(&events, "z").flow.as_ref().unwrap().guard, None);
+}
+#[test]
+fn cell_versions_survive_swap_and_removal() {
+    let events =
+        execute("fn main(){let mut v=vec![0,1,2];v[1]=7;v.swap(1,2);v.remove(0);let z=v[1];}")
+            .unwrap();
+    let read = &events[sources(named(&events, "z"))[0] - 1];
+    let swap = &events[sources(read)[0] - 1];
+    assert!(matches!(swap.action, Action::ArraySwap { .. }));
+    assert_eq!(swap.flow.as_ref().unwrap().data.inputs[1].step, 4);
+    assert_eq!(read.flow.as_ref().unwrap().data.inputs[0].index, Some(2));
+}
+#[test]
+fn nested_calls_and_argument_isolation() {
+    let events =
+        execute("fn f(x:i32,y:i32)->i32{x} fn main(){let a=1; let b=2;let c=a+f(f(b,a),b);}")
+            .unwrap();
+    let c = named(&events, "c");
+    let inputs = sources(c);
+    assert_eq!(inputs.len(), 2);
+    assert_eq!(inputs[0], 2);
+    let ret = &events[inputs[1] - 1];
+    let param = ret.flow.as_ref().unwrap().data.inputs[0];
+    assert_eq!(param.arg, Some(0));
+    let args = &events[param.step - 1].flow.as_ref().unwrap().args;
+    assert_eq!(args[1].inputs[0].step, 4);
+    assert!(matches!(
+        events[args[0].inputs[0].step - 1].action,
+        Action::FunctionReturned { .. }
+    ));
+}
+#[test]
+fn mutable_copyback_points_at_callee() {
+    let events =
+        execute("fn add(n:&mut i32){*n+=1;} fn main(){let mut a=4;add(&mut a);let b=a;}").unwrap();
+    let copy = &events[sources(named(&events, "b"))[0] - 1];
+    let write = &events[sources(copy)[0] - 1];
+    assert!(matches!(&write.action,Action::VariableChanged{name,..} if name=="n"));
+    let borrow = events[sources(write)[0] - 1].flow.as_ref().unwrap().args[0]
+        .borrow
+        .as_ref()
+        .unwrap();
+    assert!(borrow.mutable);
+    assert_eq!(borrow.name, "a");
+}

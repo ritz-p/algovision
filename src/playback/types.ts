@@ -1,0 +1,54 @@
+export type Value = number | boolean | number[];
+type Access = { name: string; index: number };
+type Action =
+  | {
+      kind:
+        | "LineExecuted"
+        | "LoopStarted"
+        | "LoopIteration"
+        | "ScopeExited"
+        | "ExecutionFinished";
+    }
+  | { kind: "ConditionEvaluated"; result: boolean }
+  | { kind: "VariableDeclared"; name: string; value: Value }
+  | { kind: "VariableChanged"; name: string; value: Value }
+  | { kind: "ArrayCreated"; name: string; value: number[]; fixed: boolean }
+  | { kind: "ArrayRead"; name: string; index: number; value: number }
+  | { kind: "ArrayWrite"; name: string; index: number; value: number | null }
+  | { kind: "ArraySwap"; name: string; left: number; right: number }
+  | {
+      kind: "Comparison";
+      left: Access | null;
+      right: Access | null;
+      lhs: Value;
+      rhs: Value;
+      op: string;
+      result: boolean;
+    }
+  | { kind: "Output"; text: string };
+export type Event = Action & {
+  step: number;
+  scope: number;
+  line: number;
+  column: number;
+};
+export type Diagnostic = { line: number; column: number; message: string };
+export type Variable = {
+  name: string;
+  scope: number;
+  value: Value;
+  previous?: Value;
+  type: string;
+  keys?: number[];
+  changed: number;
+};
+export type State = {
+  vars: Variable[];
+  comparisons: number;
+  swaps: number;
+  reads: number;
+  writes: number;
+  outputs: number[];
+};
+export const format = (value: Value) =>
+  Array.isArray(value) ? "[" + value.join(", ") + "]" : String(value);

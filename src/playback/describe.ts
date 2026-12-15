@@ -1,0 +1,53 @@
+import { format, type Event } from "./types";
+export const labels = {
+  ArraySwap: "交換",
+  ArrayRead: "読み取り",
+  ArrayWrite: "更新",
+  ArrayCreated: "配列を作成",
+  VariableDeclared: "変数を宣言",
+  VariableChanged: "代入",
+  Comparison: "比較",
+  LoopStarted: "ループ開始",
+  LoopIteration: "反復",
+  LineExecuted: "行を実行",
+  ConditionEvaluated: "条件判定",
+  ScopeExited: "スコープ終了",
+  Output: "出力",
+  ExecutionFinished: "実行完了",
+};
+export function detail(e: Event) {
+  switch (e.kind) {
+    case "ArraySwap":
+      return e.name + "[" + e.left + "] ↔ " + e.name + "[" + e.right + "]";
+    case "ArrayRead":
+      return e.name + "[" + e.index + "] = " + e.value;
+    case "ArrayWrite":
+      return (
+        e.name +
+        "[" +
+        e.index +
+        "] " +
+        (e.value === null ? "削除" : "← " + e.value)
+      );
+    case "Comparison":
+      return (
+        (e.left ? e.left.name + "[" + e.left.index + "]" : format(e.lhs)) +
+        " " +
+        e.op +
+        " " +
+        (e.right ? e.right.name + "[" + e.right.index + "]" : format(e.rhs)) +
+        "   →   " +
+        e.result
+      );
+    case "ConditionEvaluated":
+      return String(e.result);
+    case "ArrayCreated":
+    case "VariableDeclared":
+    case "VariableChanged":
+      return e.name + " = " + format(e.value);
+    case "Output":
+      return e.text;
+    default:
+      return "";
+  }
+}

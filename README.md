@@ -1,0 +1,75 @@
+# algovision
+
+Rust のコードを編集し、配列・変数・実行行を同期して確認できる Windows 向けデスクトップアプリです。Phase 1 では Rust の一部を独自に解釈します。入力はコンパイルせず、サンプルも編集したコードと同じ経路で評価します。
+
+## すぐに使う
+
+Windows x64 配布フォルダ内の **algovision.exe** を起動してください。ZIP の場合は全体を展開し、WebView2Loader.dll を exe と同じ場所に置いてください。Microsoft Edge WebView2 ランタイムが必要です。開発ツールや WSL は実行には不要です。
+
+1. 起動時はバブルソートの最初の比較で一時停止します。左下の再生ボタンで続きを確認できます。
+2. 左のエディタで 2 行目を変更し、**F5** または「実行」を押してください。6 行目の > を < に変えると降順になります。
+3. タイムラインを動かして履歴を移動します。棒グラフとセルはいつでも切り替えられます。可視化パネルの変数名から対象を選べます。
+4. 上部メニューから選択ソート・挿入ソートに切り替えられます。下書きはサンプル別にアプリを閉じるまで残ります。**ファイル保存は未実装です。終了前に必要なコードをコピーしてください。**
+
+|操作|キーまたはボタン|
+|---|---|
+|再評価して再生 / 停止して先頭へ|F5 / Shift + F5|
+|再生・一時停止|Space または丸い再生ボタン|
+|ステップ移動 / 行移動|← → / Shift + ← →|
+|先頭・末尾|再生ボタン列の両端|
+|速度|右下の 0.1× ～ 16×、最大（末尾へ移動）|
+|検索・置換|エディタで Ctrl + F / Ctrl + H|
+|フォント・アニメーション|右上の設定ボタン|
+|幅・高さ|各パネルの境界をドラッグ|
+
+文字編集中は矢印と空白がエディタに入力されます。グラフの背景をクリックすると再生用のキーを使えます。「比較」は配列要素を直接左右で比べた回数です。条件判定の総数ではありません。緑の読み取り表示や実行完了表示は整列済み区間を意味しません。
+
+## Windows で開発
+
+Rust stable（MSVC）、Visual Studio Build Tools の C++ デスクトップ開発と Windows SDK、Node.js 22 以上、npm、WebView2 を用意します。プロジェクト直下で実行します。
+
+~~~powershell
+npm.cmd ci
+npm.cmd run tauri -- dev
+~~~
+
+配布用バイナリだけを作る場合は次の手順です。
+
+~~~powershell
+npm.cmd run build
+cargo build --release -p algovision --features custom-protocol
+.\target\release\algovision.exe
+~~~
+
+## WSL 2 で開発
+
+Linux 側の作業ディレクトリにソースをコピーして作業すると依存物やビルド成果物を Windows と分離できます。検証環境は Ubuntu 26.04、Rust 1.98.1、Node.js 22.22.1、npm 10.9.2 です。WSL 上の Linux GUI 用 WebKitGTK は Windows 向けクロスビルドには不要です。MinGW-w64 の x86_64 用 gcc、binutils（windres と dlltool を含む）、ヘッダーを PATH から利用できる環境で実行してください。
+
+~~~bash
+rustup target add x86_64-pc-windows-gnu
+npm ci
+npm run build
+cargo build --release -p algovision --features custom-protocol --target x86_64-pc-windows-gnu
+~~~
+
+target/x86_64-pc-windows-gnu/release/ から algovision.exe と WebView2Loader.dll を同じ Windows フォルダにコピーして起動します。CARGO_TARGET_DIR を設定している場合は target をそのパスに読み替えてください。Vite 単体では Rust コマンドに接続できません。
+
+## テスト
+
+~~~bash
+cargo fmt --all -- --check
+cargo test -p rust-engine
+cargo clippy -p rust-engine --all-targets -- -D warnings
+npm test
+npm run build
+cargo clippy -p algovision --release --features custom-protocol --target x86_64-pc-windows-gnu -- -D warnings
+~~~
+
+最後のコマンドは WSL クロスビルド向けです。Windows ネイティブの場合は --target とその値を省略します。フロントのテストも Cargo を呼んで実際の Rust イベントを取得します。
+
+## 開発資料
+
+- [設計と実行方式の比較](docs/ARCHITECTURE.md)
+- [対応構文・Rust との差異・実行上限](docs/SYNTAX.md)
+- [実装状況と検証記録](docs/IMPLEMENTATION_STATUS.md)
+- [ロードマップ](docs/ROADMAP.md)

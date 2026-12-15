@@ -1,0 +1,86 @@
+use serde::Serialize;
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Value {
+    Int(i64),
+    Bool(bool),
+    Array(Vec<i64>),
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Location {
+    pub line: usize,
+    pub column: usize,
+}
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Diagnostic {
+    #[serde(flatten)]
+    pub at: Location,
+    pub message: String,
+}
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Access {
+    pub name: String,
+    pub index: usize,
+}
+#[derive(Debug, Serialize)]
+pub struct Event {
+    pub step: usize,
+    #[serde(flatten)]
+    pub at: Location,
+    pub scope: usize,
+    #[serde(flatten)]
+    pub action: Action,
+}
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind")]
+pub enum Action {
+    LineExecuted,
+    LoopStarted,
+    LoopIteration,
+    ConditionEvaluated {
+        result: bool,
+    },
+    VariableDeclared {
+        name: String,
+        value: Value,
+    },
+    ArrayCreated {
+        name: String,
+        value: Value,
+        fixed: bool,
+    },
+    VariableChanged {
+        name: String,
+        value: Value,
+    },
+    ArrayRead {
+        name: String,
+        index: usize,
+        value: i64,
+    },
+    ArrayWrite {
+        name: String,
+        index: usize,
+        value: Option<i64>,
+    },
+    ArraySwap {
+        name: String,
+        left: usize,
+        right: usize,
+    },
+    Comparison {
+        left: Option<Access>,
+        right: Option<Access>,
+        lhs: Value,
+        rhs: Value,
+        op: String,
+        result: bool,
+    },
+    ScopeExited,
+    Output {
+        text: String,
+    },
+    ExecutionFinished,
+}

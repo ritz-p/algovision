@@ -1,0 +1,165 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  Braces,
+  Terminal,
+  ScrollText,
+  ArrowLeftRight,
+  EqualNot,
+  AlertCircle,
+  Check,
+  CircleDot,
+  ChevronRight,
+} from "lucide-react";
+import { format, type State, type Variable } from "../playback/types";
+import { detail, labels } from "../playback/describe";
+import { useSession } from "../store";
+
+export function Variables({ vars, step }: { vars: Variable[]; step: number }) {
+  const [expand, set] = useState("");
+  return (
+    <section className="variables">
+      <div className="panelhead">
+        <Braces size={16} />
+        変数<span className="count">{vars.length}</span>
+        <span className="spacer" />
+        <code className="muted">main()</code>
+      </div>
+      <div className="scroll">
+        <table>
+          <thead>
+            <tr>
+              {["変数名", "型", "現在値", "直前の値"].map((t) => (
+                <th key={t}>{t}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {vars.map((v) => {
+              const a = Array.isArray(v.value);
+              const key = v.scope + ":" + v.name;
+              return (
+                <tr key={key} className={v.changed === step ? "changed" : ""}>
+                  <td title={"スコープ " + v.scope}>
+                    {a ? (
+                      <button
+                        className="plain"
+                        onClick={() => set(expand === key ? "" : key)}
+                      >
+                        <ChevronRight
+                          size={14}
+                          className={expand === key ? "down" : ""}
+                        />
+                        {v.name}
+                      </button>
+                    ) : (
+                      v.name
+                    )}
+                  </td>
+                  <td>{v.type}</td>
+                  <td title={format(v.value)}>
+                    {format(v.value)}
+                    {expand === key && Array.isArray(v.value) && (
+                      <div className="expanded">
+                        {v.value.map((n, i) => (
+                          <div key={i}>
+                            [{i}]　{n}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </td>
+                  <td
+                    title={v.previous === undefined ? "" : format(v.previous)}
+                  >
+                    {v.previous === undefined ? "—" : format(v.previous)}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {!vars.length && <p className="muted">変数はまだありません</p>}
+      </div>
+    </section>
+  );
+}
+export function Console({ state }: { state: State }) {
+  const { history, step, error, seek, busy } = useSession();
+  const [log, show] = useState(false);
+  const area = useRef<HTMLDivElement>(null);
+  const events = history.events;
+  const current = events[step - 1];
+  useEffect(() => {
+    if (area.current) area.current.scrollTop = area.current.scrollHeight;
+  }, [step, log, state.outputs.length]);
+  useEffect(() => {
+    if (error) show(false);
+  }, [error]);
+  return (
+    <section className="console">
+      <div className="tabs">
+        <button
+          className={!log ? "tab active" : "tab"}
+          onClick={() => show(false)}
+        >
+          <Terminal size={16} />
+          コンソール
+        </button>
+        <button
+          className={log ? "tab active" : "tab"}
+          onClick={() => show(true)}
+        >
+          <ScrollText size={15} />
+          実行ログ
+        </button>
+        <span className="spacer" />
+        <span title="配列要素同士の比較">
+          <EqualNot size={16} />
+          比較 <b>{state.comparisons}</b>
+        </span>
+        <span>
+          <ArrowLeftRight size={15} />
+          交換 <b>{state.swaps}</b>
+        </span>
+      </div>
+      <div className="log" ref={area}>
+        {error ? (
+          <div className="error">
+            <AlertCircle size={16} />行 {error.line} 列 {error.column}　
+            {error.message}
+          </div>
+        ) : log ? (
+          events.slice(Math.max(0, step - 150), step).map((e) => (
+            <button key={e.step} onClick={() => seek(e.step)}>
+              <code>
+                #{e.step}　L{e.line}
+              </code>
+              {labels[e.kind]}　{detail(e)}
+            </button>
+          ))
+        ) : (
+          <>
+            <div className="message">
+              <CircleDot size={13} />
+              {busy
+                ? "コードを解析中…"
+                : events.length
+                  ? "実行履歴を記録しました　" + events.length + " ステップ"
+                  : "F5 でコードを実行"}
+            </div>
+            {state.outputs.map((i) => {
+              const e = events[i];
+              return e.kind === "Output" ? <pre key={i}>{e.text}</pre> : null;
+            })}
+            {current?.kind === "ExecutionFinished" && (
+              <div className="success">
+                <Check size={14} />
+                正常に終了しました
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </section>
+  );
+}

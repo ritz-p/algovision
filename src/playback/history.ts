@@ -1,0 +1,134 @@
+import type { Event, State, Variable } from "./types";
+
+const initial = (): State => ({
+  vars: [],
+  comparisons: 0,
+  swaps: 0,
+  reads: 0,
+  writes: 0,
+  outputs: [],
+});
+const copy = (s: State): State => ({
+  ...s,
+  vars: s.vars.slice(),
+  outputs: s.outputs.slice(),
+});
+function swap<T>(a: T[], i: number, j: number) {
+  const b = a.slice();
+  [b[i], b[j]] = [b[j], b[i]];
+  return b;
+}
+// Mutate only the private working state. All values shared by checkpoints are immutable.
+export function apply(s: State, e: Event) {
+  switch (e.kind) {
+    case "VariableDeclared":
+    case "ArrayCreated": {
+      const type =
+        e.kind === "ArrayCreated"
+          ? e.fixed
+            ? "[int; " + e.value.length + "]"
+            : "Vec<int>"
+          : typeof e.value === "boolean"
+            ? "bool"
+            : "int";
+      s.vars.push({
+        scope: e.scope,
+        name: e.name,
+        value: e.value,
+        type,
+        keys: Array.isArray(e.value) ? e.value.map((_, i) => i) : undefined,
+        changed: e.step,
+      });
+      break;
+    }
+    case "ScopeExited":
+      s.vars = s.vars.filter((v) => v.scope !== e.scope);
+      break;
+    case "VariableChanged":
+    case "ArrayWrite":
+    case "ArraySwap": {
+      const idx = s.vars.map((v) => v.name).lastIndexOf(e.name);
+      const old = s.vars[idx];
+      if (!old) throw new Error("変数の宣言が履歴にありません");
+      const next: Variable = { ...old, previous: old.value, changed: e.step };
+      if (e.kind === "VariableChanged") {
+        next.value = e.value;
+        if (Array.isArray(e.value)) next.keys = e.value.map((_, i) => i);
+        s.writes++;
+      } else if (Array.isArray(old.value) && old.keys) {
+        if (e.kind === "ArraySwap") {
+          next.value = swap(old.value, e.left, e.right);
+          next.keys = swap(old.keys, e.left, e.right);
+          s.swaps++;
+        } else {
+          const a = old.value.slice(),
+            k = old.keys.slice();
+          if (e.value === null) {
+            a.pop();
+            k.pop();
+          } else {
+            a[e.index] = e.value;
+            if (e.index === k.length) k.push(1024 + e.step);
+          }
+          next.value = a;
+          next.keys = k;
+          s.writes++;
+        }
+      }
+      s.vars[idx] = next;
+      break;
+    }
+    case "ArrayRead":
+      s.reads++;
+      break;
+    case "Comparison":
+      if (e.left && e.right) s.comparisons++;
+      break;
+    case "Output":
+      s.outputs.push(e.step - 1);
+      break;
+  }
+}
+export class History {
+  private checkpoints = new Map<number, State>();
+  private interval = 128;
+  constructor(readonly events: Event[]) {
+    const state = initial();
+    this.checkpoints.set(0, copy(state));
+    events.forEach((e, i) => {
+      apply(state, e);
+      if ((i + 1) % this.interval === 0)
+        this.checkpoints.set(i + 1, copy(state));
+    });
+  }
+  at(step: number) {
+    const pos = Math.min(this.events.length, Math.max(0, Math.trunc(step)));
+    const start = pos - (pos % this.interval);
+    const state = copy(this.checkpoints.get(start) ?? initial());
+    for (let i = start; i < pos; i++) apply(state, this.events[i]);
+    return state;
+  }
+  line(step: number, dir: number) {
+    const line = this.events[step - 1]?.line;
+    let n = step + dir;
+    while (n > 0 && n <= this.events.length && this.events[n - 1].line === line)
+      n += dir;
+    if (dir < 0)
+      while (n > 1 && this.events[n - 2].line === this.events[n - 1].line) n--;
+    return Math.max(0, Math.min(n, this.events.length));
+  }
+}
+export function duration(event: Event | undefined, speed: number) {
+  if (!speed) return 0;
+  const ms =
+    event?.kind === "ArraySwap"
+      ? 620
+      : event?.kind === "Comparison"
+        ? 560
+        : event?.kind === "ArrayWrite"
+          ? 400
+          : event?.kind === "ArrayRead"
+            ? 180
+            : 85;
+  return ms / speed;
+}

@@ -1,0 +1,265 @@
+use super::*;
+use crate::eval::{args, int, math};
+use syn::{BinOp, Stmt};
+
+impl Machine {
+    pub fn block(&mut self, b: &syn::Block) -> Result<()> {
+        for stmt in &b.stmts {
+            let s = stmt.span();
+            self.emit(s, Action::LineExecuted)?;
+            match stmt {
+                Stmt::Local(l) => {
+                    let (name, mutable) = binding(&l.pat)?;
+                    let init = l
+                        .init
+                        .as_ref()
+                        .filter(|i| i.diverge.is_none())
+                        .ok_or_else(|| err(s, "未対応: let には初期値を指定してください"))?;
+                    let fixed = match &*init.expr {
+                        Expr::Array(_) | Expr::Repeat(_) => true,
+                        Expr::Path(_) => self.variable(&ident(&init.expr)?, s)?.fixed,
+                        _ => false,
+                    };
+                    let value = self.eval(&init.expr)?;
+                    self.declare(
+                        name,
+                        Variable {
+                            value,
+                            mutable,
+                            fixed,
+                        },
+                        s,
+                    )?
+                }
+                Stmt::Expr(e, _) => self.statement(e)?,
+                Stmt::Macro(m) if m.mac.path.is_ident("println") => self.print(&m.mac)?,
+                _ => return Err(err(s, "未対応の文です")),
+            }
+        }
+        Ok(())
+    }
+    fn scoped(&mut self, b: &syn::Block, counter: Option<(&Pat, i64)>) -> Result<()> {
+        self.sequence += 1;
+        self.frames.push(Frame {
+            id: self.sequence,
+            ..Default::default()
+        });
+        if let Some((p, i)) = counter {
+            let (name, mutable) = binding(p)?;
+            self.declare(
+                name,
+                Variable {
+                    value: Value::Int(i),
+                    mutable,
+                    fixed: false,
+                },
+                p.span(),
+            )?;
+        }
+        self.block(b)?;
+        let frame = self
+            .frames
+            .pop()
+            .ok_or_else(|| err(b.span(), "スコープがありません"))?;
+        if !frame.vars.is_empty() {
+            self.emit(b.brace_token.span.close(), Action::ScopeExited)?;
+            if let Some(ev) = self.events.last_mut() {
+                ev.scope = frame.id
+            }
+        }
+        Ok(())
+    }
+    fn statement(&mut self, e: &Expr) -> Result<()> {
+        let s = e.span();
+        match e {
+            Expr::ForLoop(f) => {
+                let Expr::Range(range) = &*f.expr else {
+                    return Err(err(s, "未対応: for には整数範囲を指定してください"));
+                };
+                let (Some(from), Some(to)) = (&range.start, &range.end) else {
+                    return Err(err(s, "範囲の始点と終点が必要です"));
+                };
+                let first = self.integer(from)?;
+                let end = self.integer(to)?
+                    + i64::from(matches!(range.limits, syn::RangeLimits::Closed(_)));
+                self.emit(s, Action::LoopStarted)?;
+                for i in first..end {
+                    self.emit(s, Action::LoopIteration)?;
+                    self.scoped(&f.body, Some((&f.pat, i)))?
+                }
+            }
+            Expr::While(w) => {
+                self.emit(s, Action::LoopStarted)?;
+                while self.condition(&w.cond)? {
+                    self.emit(s, Action::LoopIteration)?;
+                    self.scoped(&w.body, None)?
+                }
+            }
+            Expr::If(i) => {
+                if self.condition(&i.cond)? {
+                    self.scoped(&i.then_branch, None)?
+                } else if let Some((_, branch)) = &i.else_branch {
+                    self.statement(branch)?
+                }
+            }
+            Expr::Block(b) => self.scoped(&b.block, None)?,
+            Expr::Assign(a) => self.assign(&a.left, &a.right, None)?,
+            Expr::Binary(b)
+                if matches!(
+                    b.op,
+                    BinOp::AddAssign(_)
+                        | BinOp::SubAssign(_)
+                        | BinOp::MulAssign(_)
+                        | BinOp::DivAssign(_)
+                        | BinOp::RemAssign(_)
+                ) =>
+            {
+                self.assign(&b.left, &b.right, Some(&b.op))?
+            }
+            Expr::MethodCall(m) => self.method(m)?,
+            Expr::Macro(m) if m.mac.path.is_ident("println") => self.print(&m.mac)?,
+            _ => {
+                return Err(err(
+                    s,
+                    "未対応の構文です。関数呼び出しや loop などは実行できません",
+                ))
+            }
+        }
+        Ok(())
+    }
+    fn assign(&mut self, left: &Expr, right: &Expr, op: Option<&BinOp>) -> Result<()> {
+        let s = left.span();
+        let mut value = self.eval(right)?;
+        if let Expr::Index(i) = left {
+            let name = ident(&i.expr)?;
+            let index = self.index(&i.index)?;
+            let Value::Array(a) = &mut self.writable(&name, s)?.value else {
+                return Err(err(s, "配列が必要です"));
+            };
+            let elem = a.get_mut(index).ok_or_else(|| err(s, "配列の範囲外です"))?;
+            let mut v = int(value, s)?;
+            if let Some(op) = op {
+                v = math(op, *elem, v, s)?
+            }
+            *elem = v;
+            self.emit(
+                s,
+                Action::ArrayWrite {
+                    name,
+                    index,
+                    value: Some(v),
+                },
+            )
+        } else {
+            let name = ident(left)?;
+            let var = self.writable(&name, s)?;
+            if let Some(op) = op {
+                value = Value::Int(math(op, int(var.value.clone(), s)?, int(value, s)?, s)?)
+            }
+            if std::mem::discriminant(&var.value) != std::mem::discriminant(&value) {
+                return Err(err(s, "代入する値の型が異なります"));
+            }
+            if let (Value::Array(a), Value::Array(b)) = (&var.value, &value) {
+                if var.fixed && a.len() != b.len() {
+                    return Err(err(s, "固定長配列の長さを変更できません"));
+                }
+            }
+            var.value = value.clone();
+            self.emit(s, Action::VariableChanged { name, value })
+        }
+    }
+    fn method(&mut self, m: &syn::ExprMethodCall) -> Result<()> {
+        let s = m.span();
+        let name = ident(&m.receiver)?;
+        let mut params = vec![];
+        for arg in &m.args {
+            params.push(self.integer(arg)?)
+        }
+        let var = self.writable(&name, s)?;
+        let Value::Array(a) = &mut var.value else {
+            return Err(err(s, "配列が必要です"));
+        };
+        let action = match (m.method.to_string().as_str(), params.as_slice()) {
+            ("swap", [l, r]) => {
+                let (left, right) = (*l as usize, *r as usize);
+                if left >= a.len() || right >= a.len() {
+                    return Err(err(s, "交換位置が配列の範囲外です"));
+                }
+                a.swap(left, right);
+                Action::ArraySwap { name, left, right }
+            }
+            ("push", [v]) if !var.fixed => {
+                if a.len() >= MAX_ARRAY {
+                    return Err(err(s, "配列は 1,024 要素までです"));
+                }
+                a.push(*v);
+                Action::ArrayWrite {
+                    name,
+                    index: a.len() - 1,
+                    value: Some(*v),
+                }
+            }
+            ("pop", []) if !var.fixed => {
+                if a.pop().is_none() {
+                    return Ok(());
+                }
+                Action::ArrayWrite {
+                    name,
+                    index: a.len(),
+                    value: None,
+                }
+            }
+            _ => {
+                return Err(err(
+                    s,
+                    "未対応のメソッドまたは引数です。push / pop は Vec 専用です",
+                ))
+            }
+        };
+        self.emit(s, action)
+    }
+    fn print(&mut self, m: &syn::Macro) -> Result<()> {
+        let params = args(m)?;
+        let mut iter = params.iter();
+        let mut text = String::new();
+        if let Some(expr) = iter.next() {
+            let Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(fmt),
+                ..
+            }) = expr
+            else {
+                return Err(err(expr.span(), "println! の先頭に書式文字列が必要です"));
+            };
+            let format = fmt.value();
+            let mut rest = format.as_str();
+            while let Some(i) = rest.find('{') {
+                text.push_str(&rest[..i]);
+                rest = rest[i..]
+                    .strip_prefix("{:?}")
+                    .or_else(|| rest[i..].strip_prefix("{}"))
+                    .ok_or_else(|| {
+                        err(
+                            m.span(),
+                            "未対応の書式です。{} または {:?} を使用してください",
+                        )
+                    })?;
+                let arg = iter
+                    .next()
+                    .ok_or_else(|| err(m.span(), "println! の引数が不足しています"))?;
+                text.push_str(&match self.eval(arg)? {
+                    Value::Int(i) => i.to_string(),
+                    Value::Bool(b) => b.to_string(),
+                    Value::Array(a) => format!("{a:?}"),
+                });
+                if text.len() > 32768 {
+                    return Err(err(m.span(), "出力が長すぎます"));
+                }
+            }
+            text.push_str(rest);
+            if iter.next().is_some() {
+                return Err(err(m.span(), "println! の引数が多すぎます"));
+            }
+        }
+        self.emit(m.span(), Action::Output { text })
+    }
+}

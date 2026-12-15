@@ -1,0 +1,13 @@
+[package]
+name = "algovision"
+version = "0.1.0"
+edition = "2021"
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+[dependencies]
+tauri = { version = "2", default-features = false, features=["wry","compression"] }
+serde_json.workspace = true
+rust-engine = { path = "../crates/rust-engine" }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]

@@ -1,0 +1,71 @@
+import { describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { History, apply, duration } from "../src/playback/history";
+import { samples } from "../src/samples";
+import { detail } from "../src/playback/describe";
+
+function execute(input) {
+  const json = execFileSync(
+    "cargo",
+    ["run", "-q", "-p", "rust-engine", "--example", "trace"],
+    { input, encoding: "utf8" },
+  );
+  return JSON.parse(json);
+}
+describe("実エンジンと履歴の整合性", () => {
+  it("比較と交換の行を復元して巻き戻し後も同じ結果を返す", () => {
+    const events = execute(samples[0].source);
+    const h = new History(events);
+    const first = events.find((e) => e.kind === "Comparison");
+    expect(first.line).toBe(6);
+    expect(detail(first)).toContain("arr[0] > arr[1]");
+    const swap = events.find((e) => e.kind === "ArraySwap");
+    expect(swap.line).toBe(7);
+    expect(h.at(swap.step).vars[0].value).toEqual([3, 5, 8, 1, 2]);
+    expect(h.at(swap.step).vars[0].previous).toEqual([5, 3, 8, 1, 2]);
+    expect(h.at(swap.step).vars[0].keys).toEqual([1, 0, 2, 3, 4]);
+    expect(events[h.line(swap.step, -1) - 1].line).toBe(6);
+    const last = h.at(events.length);
+    expect(last).toMatchObject({
+      comparisons: 10,
+      swaps: 7,
+      vars: [{ name: "arr", value: [1, 2, 3, 5, 8] }],
+    });
+    expect(events[last.outputs[0]].text).toBe("[1, 2, 3, 5, 8]");
+    for (let i = events.length; i >= 0; i--) {
+      const s = h.at(i);
+      events.slice(i).forEach((e) => apply(s, e));
+      expect(s).toEqual(last);
+    }
+  }, 60000);
+  it("複数の保存地点を越えたランダムシーク", () => {
+    const events = execute(
+      samples[0].source.replace("5, 3, 8, 1, 2", "9,8,7,6,5,4,3,2,1"),
+    );
+    const h = new History(events);
+    expect(events.length).toBeGreaterThan(256);
+    for (const n of [256, 13, 130, 128, 127, 0, events.length, 253]) {
+      const s = h.at(0);
+      events.slice(0, n).forEach((e) => apply(s, e));
+      expect(h.at(n)).toEqual(s);
+    }
+  });
+  it("読み書きとスコープを復元", () => {
+    const h = new History(
+      execute(
+        "fn main(){let mut a=vec![];a.push(-2);a.push(1);a[1]=0;a.pop();if true {let b=3;}}",
+      ),
+    );
+    const s = h.at(h.events.length);
+    expect(s.vars).toMatchObject([
+      { name: "a", value: [-2], previous: [-2, 0] },
+    ]);
+    expect(s.writes).toBe(4);
+  });
+  it("再生速度を反映する", () => {
+    expect(duration({ kind: "ArraySwap" }, 2)).toBe(
+      duration({ kind: "ArraySwap" }, 1) / 2,
+    );
+    expect(duration(undefined, 0)).toBe(0);
+  });
+});

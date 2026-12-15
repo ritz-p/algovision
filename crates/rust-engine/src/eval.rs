@@ -1,0 +1,182 @@
+use super::*;
+use algovision_trace::Access;
+use syn::{parse::Parser, punctuated::Punctuated, BinOp as B, Lit, Token};
+
+pub fn args(m: &syn::Macro) -> Result<Vec<Expr>> {
+    Ok(Punctuated::<Expr, Token![,]>::parse_terminated
+        .parse2(m.tokens.clone())
+        .map_err(syntax)?
+        .into_iter()
+        .collect())
+}
+pub fn int(v: Value, s: Span) -> Result<i64> {
+    if let Value::Int(i) = v {
+        Ok(i)
+    } else {
+        Err(err(s, "整数が必要です"))
+    }
+}
+fn boolean(v: Value, s: Span) -> Result<bool> {
+    if let Value::Bool(i) = v {
+        Ok(i)
+    } else {
+        Err(err(s, "bool が必要です"))
+    }
+}
+pub fn math(op: &B, a: i64, b: i64, s: Span) -> Result<i64> {
+    let x = match op {
+        B::Add(_) | B::AddAssign(_) => a.checked_add(b),
+        B::Sub(_) | B::SubAssign(_) => a.checked_sub(b),
+        B::Mul(_) | B::MulAssign(_) => a.checked_mul(b),
+        B::Div(_) | B::DivAssign(_) => a.checked_div(b),
+        B::Rem(_) | B::RemAssign(_) => a.checked_rem(b),
+        _ => return Err(err(s, "未対応の演算子です")),
+    };
+    x.filter(|i| i.unsigned_abs() <= MAX_INT as u64)
+        .ok_or_else(|| err(s, "ゼロ除算または整数の範囲超過です"))
+}
+impl Machine {
+    pub fn integer(&mut self, e: &Expr) -> Result<i64> {
+        int(self.eval(e)?, e.span())
+    }
+    pub fn index(&mut self, e: &Expr) -> Result<usize> {
+        usize::try_from(self.integer(e)?).map_err(|_| err(e.span(), "負の添字は使用できません"))
+    }
+    pub fn condition(&mut self, e: &Expr) -> Result<bool> {
+        let result = boolean(self.eval(e)?, e.span())?;
+        self.emit(e.span(), Action::ConditionEvaluated { result })?;
+        Ok(result)
+    }
+    fn operand(&mut self, e: &Expr) -> Result<(Value, Option<Access>)> {
+        let v = self.eval(e)?;
+        let at = match self.events.last().map(|ev| &ev.action) {
+            Some(Action::ArrayRead { name, index, .. }) if matches!(e, Expr::Index(_)) => {
+                Some(Access {
+                    name: name.clone(),
+                    index: *index,
+                })
+            }
+            _ => None,
+        };
+        Ok((v, at))
+    }
+    fn binary(&mut self, b: &syn::ExprBinary) -> Result<Value> {
+        let s = b.span();
+        let (lhs, left) = self.operand(&b.left)?;
+        match b.op {
+            B::And(_) => {
+                return Ok(Value::Bool(
+                    boolean(lhs, s)? && boolean(self.eval(&b.right)?, s)?,
+                ))
+            }
+            B::Or(_) => {
+                return Ok(Value::Bool(
+                    boolean(lhs, s)? || boolean(self.eval(&b.right)?, s)?,
+                ))
+            }
+            _ => (),
+        }
+        let (rhs, right) = self.operand(&b.right)?;
+        let (a, c) = match (&lhs, &rhs) {
+            (Value::Int(a), Value::Int(c)) => (*a, *c),
+            (Value::Bool(a), Value::Bool(c)) if matches!(b.op, B::Eq(_) | B::Ne(_)) => {
+                (*a as i64, *c as i64)
+            }
+            _ => return Err(err(s, "演算できない型の組み合わせです")),
+        };
+        let (op, result) = match b.op {
+            B::Gt(_) => (">", a > c),
+            B::Lt(_) => ("<", a < c),
+            B::Ge(_) => (">=", a >= c),
+            B::Le(_) => ("<=", a <= c),
+            B::Eq(_) => ("==", a == c),
+            B::Ne(_) => ("!=", a != c),
+            _ => return Ok(Value::Int(math(&b.op, a, c, s)?)),
+        };
+        self.emit(
+            s,
+            Action::Comparison {
+                left,
+                right,
+                lhs,
+                rhs,
+                op: op.into(),
+                result,
+            },
+        )?;
+        Ok(Value::Bool(result))
+    }
+    fn list<'a>(&mut self, items: impl Iterator<Item = &'a Expr>, s: Span) -> Result<Value> {
+        let mut v = vec![];
+        for e in items {
+            if v.len() >= MAX_ARRAY {
+                return Err(err(s, "配列は 1,024 要素までです"));
+            }
+            v.push(self.integer(e)?)
+        }
+        Ok(Value::Array(v))
+    }
+    pub fn eval(&mut self, e: &Expr) -> Result<Value> {
+        let s = e.span();
+        match e {
+            Expr::Lit(l) => match &l.lit {
+                Lit::Int(i) => i
+                    .base10_parse::<i64>()
+                    .ok()
+                    .filter(|v| *v <= MAX_INT)
+                    .map(Value::Int)
+                    .ok_or_else(|| err(s, "整数の範囲超過です")),
+                Lit::Bool(b) => Ok(Value::Bool(b.value)),
+                _ => Err(err(s, "未対応のリテラルです")),
+            },
+            Expr::Paren(p) => self.eval(&p.expr),
+            Expr::Unary(u) => match u.op {
+                syn::UnOp::Neg(_) => Ok(Value::Int(-self.integer(&u.expr)?)),
+                syn::UnOp::Not(_) => Ok(Value::Bool(!boolean(self.eval(&u.expr)?, s)?)),
+                _ => Err(err(s, "未対応の単項演算です")),
+            },
+            Expr::Binary(b) => self.binary(b),
+            Expr::Path(_) => Ok(self.variable(&ident(e)?, s)?.value.clone()),
+            Expr::Array(a) => self.list(a.elems.iter(), s),
+            Expr::Call(c)
+                if c.args.is_empty()
+                    && matches!(&*c.func,Expr::Path(p) if p.path.segments.len()==2 && p.path.segments[0].ident=="Vec" && p.path.segments[1].ident=="new") =>
+            {
+                Ok(Value::Array(vec![]))
+            }
+            Expr::Macro(m) if m.mac.path.is_ident("vec") => {
+                let mut group =
+                    proc_macro2::Group::new(proc_macro2::Delimiter::Bracket, m.mac.tokens.clone());
+                group.set_span(s);
+                let array = syn::parse2::<Expr>(proc_macro2::TokenTree::Group(group).into())
+                    .map_err(syntax)?;
+                self.eval(&array)
+            }
+            Expr::Repeat(r) => {
+                let v = self.integer(&r.expr)?;
+                let count = self.index(&r.len)?;
+                if count > MAX_ARRAY {
+                    return Err(err(s, "配列は 1,024 要素までです"));
+                }
+                Ok(Value::Array(vec![v; count]))
+            }
+            Expr::Index(i) => {
+                let name = ident(&i.expr)?;
+                let index = self.index(&i.index)?;
+                let value = *self
+                    .array(&name, s)?
+                    .get(index)
+                    .ok_or_else(|| err(s, format!("添字 {index} は配列の範囲外です")))?;
+                self.emit(s, Action::ArrayRead { name, index, value })?;
+                Ok(Value::Int(value))
+            }
+            Expr::MethodCall(m) if m.method == "len" && m.args.is_empty() => {
+                Ok(Value::Int(self.array(&ident(&m.receiver)?, s)?.len() as i64))
+            }
+            _ => Err(err(
+                s,
+                "未対応の式です。整数・bool・配列・len() などを使用してください",
+            )),
+        }
+    }
+}

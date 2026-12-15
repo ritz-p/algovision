@@ -1,0 +1,223 @@
+//! Bounded evaluator. Only main is an entry point; no code generation.
+mod eval;
+mod statement;
+use algovision_trace::{Action, Diagnostic, Event, Location, Value};
+use proc_macro2::Span;
+use std::{collections::HashMap, time::Instant};
+use syn::{spanned::Spanned, Expr, Pat};
+
+pub const MAX_SOURCE: usize = 32768;
+const MAX_ARRAY: usize = 1024;
+const MAX_EVENTS: usize = 20000;
+const MAX_BYTES: usize = 4 * 1024 * 1024;
+const MAX_INT: i64 = 9007199254740991;
+type Result<T> = std::result::Result<T, Diagnostic>;
+fn location(s: Span) -> Location {
+    Location {
+        line: s.start().line,
+        column: s.start().column + 1,
+    }
+}
+fn err(s: Span, m: impl Into<String>) -> Diagnostic {
+    Diagnostic {
+        at: location(s),
+        message: m.into(),
+    }
+}
+fn syntax(e: syn::Error) -> Diagnostic {
+    err(e.span(), format!("構文エラー: {e}"))
+}
+fn ident(e: &Expr) -> Result<String> {
+    if let Expr::Path(p) = e {
+        if let Some(i) = p.path.get_ident() {
+            return Ok(i.to_string());
+        }
+    }
+    Err(err(e.span(), "未対応: 変数名を指定してください"))
+}
+fn binding(p: &Pat) -> Result<(String, bool)> {
+    match p {
+        Pat::Ident(i) if i.by_ref.is_none() && i.subpat.is_none() => {
+            Ok((i.ident.to_string(), i.mutability.is_some()))
+        }
+        Pat::Type(t) => binding(&t.pat),
+        _ => Err(err(p.span(), "未対応の変数パターンです")),
+    }
+}
+
+struct Variable {
+    value: Value,
+    mutable: bool,
+    fixed: bool,
+}
+#[derive(Default)]
+struct Frame {
+    id: usize,
+    vars: HashMap<String, Variable>,
+}
+struct Machine {
+    events: Vec<Event>,
+    frames: Vec<Frame>,
+    sequence: usize,
+    budget: usize,
+    start: Instant,
+}
+impl Machine {
+    fn emit(&mut self, s: Span, a: Action) -> Result<()> {
+        if self.events.len() >= MAX_EVENTS || self.start.elapsed().as_secs() >= 2 {
+            return Err(err(
+                s,
+                "実行上限（20,000 ステップまたは 2 秒）に達しました。ループ条件を確認してください",
+            ));
+        }
+        let cost = match &a {
+            Action::ArrayCreated {
+                value: Value::Array(v),
+                ..
+            }
+            | Action::VariableChanged {
+                value: Value::Array(v),
+                ..
+            } => v.len() * 16,
+            Action::Output { text } => text.len(),
+            _ => 0,
+        };
+        self.budget = self
+            .budget
+            .checked_sub(cost)
+            .ok_or_else(|| err(s, "メモリ使用量の上限に達しました"))?;
+        self.events.push(Event {
+            step: self.events.len() + 1,
+            at: location(s),
+            scope: self.frames.last().map_or(0, |f| f.id),
+            action: a,
+        });
+        Ok(())
+    }
+    fn variable(&self, n: &str, s: Span) -> Result<&Variable> {
+        self.frames
+            .iter()
+            .rev()
+            .find_map(|f| f.vars.get(n))
+            .ok_or_else(|| err(s, format!("変数 {n} が見つかりません")))
+    }
+    fn writable(&mut self, n: &str, s: Span) -> Result<&mut Variable> {
+        let v = self
+            .frames
+            .iter_mut()
+            .rev()
+            .find_map(|f| f.vars.get_mut(n))
+            .ok_or_else(|| err(s, format!("変数 {n} が見つかりません")))?;
+        if !v.mutable {
+            return Err(err(s, format!("{n} を変更するには let mut が必要です")));
+        }
+        Ok(v)
+    }
+    fn array(&self, n: &str, s: Span) -> Result<&Vec<i64>> {
+        match &self.variable(n, s)?.value {
+            Value::Array(a) => Ok(a),
+            _ => Err(err(s, "整数配列が必要です")),
+        }
+    }
+    fn declare(&mut self, n: String, v: Variable, s: Span) -> Result<()> {
+        if n.len() > 80 {
+            return Err(err(s, "変数名は80バイト以内にしてください"));
+        }
+        let action = match &v.value {
+            Value::Array(_) => Action::ArrayCreated {
+                name: n.clone(),
+                value: v.value.clone(),
+                fixed: v.fixed,
+            },
+            _ => Action::VariableDeclared {
+                name: n.clone(),
+                value: v.value.clone(),
+            },
+        };
+        let f = self
+            .frames
+            .last_mut()
+            .ok_or_else(|| err(s, "スコープがありません"))?;
+        if f.vars.contains_key(&n) {
+            return Err(err(s, "未対応: 同じスコープでの変数の再宣言"));
+        }
+        f.vars.insert(n, v);
+        self.emit(s, action)
+    }
+}
+
+// Bound nested groups before recursive AST parsing, including macro input.
+fn check_depth(stream: proc_macro2::TokenStream, depth: usize) -> Result<()> {
+    for token in stream {
+        if let proc_macro2::TokenTree::Group(g) = token {
+            if depth >= 32 {
+                return Err(err(g.span(), "構文の入れ子は 32 段までです"));
+            }
+            check_depth(g.stream(), depth + 1)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn execute(src: &str) -> Result<Vec<Event>> {
+    let mut vm = Machine {
+        events: vec![],
+        frames: vec![Frame::default()],
+        sequence: 0,
+        budget: MAX_BYTES,
+        start: Instant::now(),
+    };
+    if src.len() > MAX_SOURCE {
+        return Err(err(Span::call_site(), "ソースは 32 KiB 以内にしてください"));
+    }
+    if let Ok(stream) = src.parse::<proc_macro2::TokenStream>() {
+        check_depth(stream, 0)?;
+    }
+    let file = syn::parse_file(src).map_err(syntax)?;
+    let [syn::Item::Fn(main)] = file.items.as_slice() else {
+        let s = file
+            .items
+            .iter()
+            .find(|i| !matches!(i,syn::Item::Fn(f) if f.sig.ident=="main"))
+            .map_or(file.span(), Spanned::span);
+        return Err(err(s, "未対応: fn main() を 1 つだけ定義してください"));
+    };
+    let sig = &main.sig;
+    if sig.ident != "main"
+        || !sig.inputs.is_empty()
+        || sig.asyncness.is_some()
+        || sig.unsafety.is_some()
+        || sig.constness.is_some()
+        || sig.abi.is_some()
+        || !sig.generics.params.is_empty()
+        || !matches!(sig.output, syn::ReturnType::Default)
+        || !main.attrs.is_empty()
+        || !file.attrs.is_empty()
+    {
+        return Err(err(
+            sig.span(),
+            "未対応: 引数と戻り値がない fn main() のみ実行できます",
+        ));
+    }
+    vm.block(&main.block)?;
+    vm.emit(
+        main.block.brace_token.span.close(),
+        Action::ExecutionFinished,
+    )?;
+    Ok(vm.events)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn source_bound() {
+        assert!(execute(&" ".repeat(MAX_SOURCE + 1)).is_err())
+    }
+    #[test]
+    fn checked_math() {
+        for expr in ["1 / 0", "9007199254740991 + 1", "true + 1", "-1 % 0"] {
+            assert!(execute(&format!("fn main(){{let a={expr};}}")).is_err())
+        }
+    }
+}

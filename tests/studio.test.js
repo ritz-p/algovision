@@ -259,3 +259,137 @@ it("コメントと補助関数の同名行列が main の配列入力を隠さ�
     ]);
   }
 });
+import { vi } from "vitest";
+import { causalPath, phases } from "../src/playback/path";
+import { producer } from "../src/inspector/flow";
+import { dpPrograms, states } from "../src/studio/Compare";
+import { archive, verified } from "../src/studio/archive";
+import { gif } from "../src/studio/gif";
+it("名前もループも異なる自作コードの依存を追い単純コピーを除外", () => {
+  const one = run(
+    "fn add(a:i32,b:i32)->i32{a+b}fn main(){let mut g=[1,2,0,0,0];let mut t=2;while t<5{let a=g[t-1];let b=g[t-2];g[t]=add(a,b);t+=1;}}",
+  );
+  expect(one.views.primary.fields.method).toBe("twoBack");
+  const sum = run(
+    "fn main(){let src=[1,4,2];let mut acc=[0;4];for k in 0..3{let prev=acc[k];acc[k+1]=prev+src[k];}}",
+  );
+  expect(sum.views.primary.name).toBe("acc");
+  expect(sum.views.primary.fields.method).toBe("scan");
+  const copy = run(
+    "fn main(){let mut v=[1,2,3,4];for i in 1..4{v[i]=v[i-1];}}",
+  );
+  expect(copy.views.primary?.fields.method).not.toBe("scan");
+});
+it("結果要素に関わる比較と更新だけを再生し、前後移動と終端停止ができる", async () => {
+  const { events, h } = run(
+    "fn main(){let mut a=[2,3,4];a[2]=7;if a[1]>1{a[0]=a[1]+1;}a[2]=1;}",
+  );
+  const root = producer(h.at(events.length).vars[0], 0);
+  const route = causalPath(h, [root]);
+  const selected = route.points.map((i) => events[i - 1]);
+  expect(selected.some((e) => e.kind === "Comparison")).toBe(true);
+  expect(selected.some((e) => e.kind === "ArrayWrite" && e.index === 2)).toBe(
+    false,
+  );
+  expect(route.points.at(-1)).toBe(root.step);
+  vi.stubGlobal("localStorage", {});
+  const { useSession } = await import("../src/store");
+  const s = useSession.getState;
+  useSession.setState({
+    route,
+    step: route.points[0],
+    playing: true,
+    history: h,
+    focus: false,
+  });
+  s().tick();
+  expect(s().step).toBe(route.points[1]);
+  s().move(-1);
+  expect(s().step).toBe(route.points[0]);
+  s().toggle();
+  for (let i = 0; i < route.points.length; i++) s().tick();
+  expect(s().step).toBe(root.step);
+  expect(s().playing).toBe(false);
+  vi.unstubAllGlobals();
+});
+it("編集距離の復元を初期化や更新と区別し、タイムライン全体を覆う", () => {
+  const { events } = load("edit_distance");
+  const sections = phases(events, "path");
+  expect(sections.at(-1).name).toBe("復元");
+  expect(sections[0].name).toBe("初期化");
+  expect(sections.some((s) => s.name === "更新")).toBe(true);
+  expect(sections.reduce((n, s) => n + s.end - s.start + 1, 0)).toBe(
+    events.length,
+  );
+});
+it("メモ化とボトムアップの計算済み状態と再利用を比較", () => {
+  const [memo, bottom] = dpPrograms(7).map((s) => states(run(s).h).at(-1));
+  expect(memo.values).toEqual([0, 1, 1, 2, 3, 5, 8, 13]);
+  expect(bottom.values).toEqual(memo.values);
+  expect(memo.reuse).toBeGreaterThan(0);
+  expect(bottom.reuse).toBe(0);
+});
+it("JSON の復元時に版・ステップ・改変された依存・実行失敗を拒否", async () => {
+  const source = example("branches");
+  const { events } = run(source);
+  const json = archive(source, events, 12, false);
+  const verify = async () => ({ Ok: events });
+  expect((await verified(json, verify)).step).toBe(12);
+  for (const change of [
+    { step: 9999 },
+    { version: 3 },
+    { events: [] },
+    {
+      events: events.map((e) =>
+        e.step === 3 ? { ...e, flow: { inputs: [{ step: 42 }] } } : e,
+      ),
+    },
+  ]) {
+    await expect(
+      verified(JSON.stringify({ ...JSON.parse(json), ...change }), verify),
+    ).rejects.toThrow();
+  }
+  await expect(verified(json, async () => ({ Err: {} }))).rejects.toThrow();
+});
+it("GIF89a の複数フレームを作成する", async () => {
+  const g = gif(2, 2);
+  for (const v of [0, 255]) g.add(new Uint8ClampedArray(16).fill(v));
+  const data = new Uint8Array(await g.finish().arrayBuffer());
+  expect(new TextDecoder().decode(data.slice(0, 6))).toBe("GIF89a");
+  expect(data.at(-1)).toBe(59);
+});
+it("入力を変更し、負閉路・始終点一致・特異な行列・非互いに素な法を識別する", () => {
+  expect(run(example("johnson").replace("[3,0,1]", "[3,0,-8]")).text).toBe(
+    "負閉路",
+  );
+  expect(run(example("bidir").replace("goal=5", "goal=0")).text).toBe(
+    "距離 0 合流 0",
+  );
+  expect(run(example("gauss").replace("[2,1,-1,1]", "[1,1,1,6]")).text).toBe(
+    "一意な解なし",
+  );
+  expect(run(example("crt").replace("[3,5,7]", "[3,6,7]")).text).toBe(
+    "互いに素でない法",
+  );
+  expect(run(example("matrix_power").replace("exp=8", "exp=0")).text).toBe(
+    "[1, 0, 0, 1]",
+  );
+});
+it("学習の正解は直後の数値と配列操作、比較に対応する", async () => {
+  vi.stubGlobal("localStorage", {});
+  const { questions } = await import("../src/studio/Quiz");
+  const { events } = run(
+    "fn main(){let mut a=[3,1];if a[0]>a[1]{a.swap(0,1);}a[0]=a[1]+5;}",
+  );
+  const quiz = questions(events);
+  expect(quiz.map((q) => q.answer)).toEqual([
+    "読み取り",
+    "読み取り",
+    "true",
+    "交換",
+    "読み取り",
+    "8",
+  ]);
+  expect(events[quiz.at(-1).step - 1].value).toBe(8);
+  vi.unstubAllGlobals();
+});

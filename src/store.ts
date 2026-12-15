@@ -5,11 +5,18 @@ import { preview } from "./visualization/model";
 import { jump, stops, breakpoint } from "./playback/focus";
 import { create } from "zustand";
 import { execute, cancel } from "./engine";
-import { samples } from "./samples";
+import { samples, scratch } from "./samples";
 import { History } from "./playback/history";
 import type { Diagnostic } from "./playback/types";
 
 type Session = {
+  route?: { points: number[]; partial: boolean };
+  restore: (data: {
+    source: string;
+    step: number;
+    focus: boolean;
+    events: History["events"];
+  }) => void;
   studioOpen?: boolean;
   selection?: Selection;
   inspectHistory: (t: Selection) => void;
@@ -52,6 +59,7 @@ type Session = {
 const empty = new History([]);
 let generation = 0;
 const clean = {
+  route: undefined,
   hits: [] as number[],
   selection: undefined,
   views: infer("", []),
@@ -140,7 +148,13 @@ export const useSession = create<Session>((set, get) => ({
   focus: true,
   move(dir) {
     const s = get();
-    s.seek(s.focus ? jump(s.points, s.step, dir) : s.step + dir);
+    s.seek(
+      s.route
+        ? jump(s.route.points, s.step, dir)
+        : s.focus
+          ? jump(s.points, s.step, dir)
+          : s.step + dir,
+    );
   },
   animate: localStorage.motion !== "off",
   font: Number(localStorage.font) || 15,
@@ -167,6 +181,32 @@ export const useSession = create<Session>((set, get) => ({
       }, 750);
     }
   },
+  restore({ source, step, focus, events }) {
+    const history = new History(events),
+      views = infer(source, events);
+    const drafts = get().drafts.slice();
+    drafts[scratch] = source;
+    generation++;
+    set({
+      ...clean,
+      history,
+      views,
+      step,
+      focus,
+      source,
+      drafts,
+      sample: scratch,
+      breaks: get().breaks.map((b, i) => (i === scratch ? [] : b)),
+      rules: get().rules.map((r, i) => (i === scratch ? "" : r)),
+      points: stops(
+        events,
+        views.primary,
+        !views.primary?.fields.atlas &&
+          history.tree.automatic &&
+          views.primary?.origin !== "comment",
+      ),
+    });
+  },
   load(sample) {
     if (get().busy) cancel();
     generation++;
@@ -187,7 +227,8 @@ export const useSession = create<Session>((set, get) => ({
       const views = infer(get().source, result.Ok);
       const spec = views.primary;
       const tree = history.tree;
-      const useTree = tree.automatic && spec?.origin !== "comment";
+      const useTree =
+        !spec?.fields.atlas && tree.automatic && spec?.origin !== "comment";
       set({
         busy: false,
         history,
@@ -224,11 +265,17 @@ export const useSession = create<Session>((set, get) => ({
     set({
       stoppedAt: undefined,
       playing: !playing,
-      step: step === history.events.length ? 0 : step,
+      step:
+        step >= (get().route?.points.at(-1) ?? history.events.length)
+          ? 0
+          : step,
     });
   },
   seek(step) {
+    const { route } = get();
     set({
+      route:
+        route && step !== 0 && !route.points.includes(step) ? undefined : route,
       stoppedAt: undefined,
       step: Math.max(
         0,
@@ -240,6 +287,13 @@ export const useSession = create<Session>((set, get) => ({
   tick() {
     const { playing, history, step, speed } = get();
     if (!playing) return;
+    const path = get().route?.points;
+    if (path?.length) {
+      const end = path.at(-1)!;
+      const next = speed === 0 ? end : jump(path, step, 1);
+      set({ step: next, playing: next < end, stoppedAt: undefined });
+      return;
+    }
     const next =
       speed === 0
         ? history.events.length

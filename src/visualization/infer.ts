@@ -28,6 +28,7 @@ function recurrenceTables(events: Event[], all: Event[]) {
   // propagating a copy across a row also moves values between distinct cells.
   const grids = new Map<string, number>();
   const updates = new Set<number>();
+
   const recurrences = new Set<string>();
   for (const e of events) {
     if (
@@ -57,6 +58,35 @@ function recurrenceTables(events: Event[], all: Event[]) {
   return recurrences;
 }
 
+// Require a second write to consume the *written* cell, not just a
+// syntactically similar subscript. Follow helper arguments and temporaries.
+function linearChains(events: Event[], all: Event[]) {
+  const chains = new Map<number, string>(),
+    found = new Map<string, string>();
+  for (const e of events) {
+    if (e.kind !== "ArrayWrite" || e.value === null || found.has(e.name))
+      continue;
+    const deps = reads(all, e, "computed");
+    const self = deps.filter((r) => r.name === e.name);
+    if (!self.length || self.some((r) => r.index >= e.index)) continue;
+    const prev = self.find((r) => r.index === e.index - 1);
+    if (!prev) continue;
+    const external = deps.find(
+      (r) =>
+        r.name !== e.name && (r.index === e.index || r.index === e.index - 1),
+    );
+    const kind = self.some((r) => r.index === e.index - 2)
+      ? "twoBack"
+      : external
+        ? "scan"
+        : "";
+    if (!kind) continue;
+    chains.set(e.step, kind);
+    if (prev.flow?.inputs.some((o) => chains.get(o.step) === kind))
+      found.set(e.name, kind);
+  }
+  return found;
+}
 function identify(
   source: string,
   events: Event[],
@@ -67,15 +97,19 @@ function identify(
   const byName = new Map<string, Binding>();
   const declared = new Set<string>();
   let primary: Binding | undefined;
+  const chains = linearChains(events, all);
   const recurrences = recurrenceTables(events, all);
   for (const e of events) {
     if (e.kind !== "ArrayCreated") continue;
     declared.add(e.name);
-    if (!e.hint || !Object.hasOwn(modes, e.hint.mode)) continue;
+    const hint =
+      e.hint ??
+      (chains.has(e.name) ? { mode: "cells", fields: {} } : undefined);
+    if (!hint || !Object.hasOwn(modes, hint.mode)) continue;
     const view: Binding = {
-      ...e.hint,
+      ...hint,
       name: e.name,
-      mode: e.hint.mode as Mode,
+      mode: hint.mode as Mode,
       origin: "auto",
     };
     if (
@@ -88,10 +122,26 @@ function identify(
       view.reason =
         "表のセルを演算や比較で更新し、その結果を別セルの計算に再利用";
     }
+    const method = chains.get(e.name);
+    if (
+      method &&
+      Array.isArray(e.value) &&
+      ["bars", "cells"].includes(view.mode) &&
+      !view.fields.algorithm &&
+      !view.fields.method
+    ) {
+      view.mode = "cells";
+      view.fields = { ...view.fields, method };
+      view.reason =
+        method === "twoBack"
+          ? "直前の2セルを演算し、書き込んだ結果を次のセルで再利用"
+          : "別の配列の入力と直前の更新値を連続して演算";
+    }
     byName.set(e.name, view);
     if (
       !primary ||
       view.fields.algorithm ||
+      (method && !primary.fields.algorithm && primary.mode === "bars") ||
       (!primary.fields.algorithm &&
         priority[view.mode] > priority[primary.mode]) ||
       (!primary.fields.algorithm &&
@@ -201,6 +251,8 @@ export function infer(source: string, events: Event[]) {
   return { ...root, primary: root.primary ?? nested?.primary, frames };
 }
 export const methods: Record<string, string> = {
+  twoBack: "直前2項の漸化式",
+  scan: "累積計算",
   bubble: "バブルソート",
   bfs: "幅優先探索",
   dfs: "深さ優先探索",

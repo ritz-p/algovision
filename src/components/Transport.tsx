@@ -1,3 +1,5 @@
+import { phases } from "../playback/path";
+import { useMemo } from "react";
 import { useEffect } from "react";
 import {
   Pause,
@@ -26,7 +28,13 @@ export function Transport() {
     focus,
     move,
   } = useSession();
-  const total = history.events.length;
+  const { route, views } = useSession();
+  const path =
+    views.primary?.fields.atlas === "skiplist"
+      ? undefined
+      : views.primary?.fields.path;
+  const sections = useMemo(() => phases(history.events, path), [history, path]);
+  const total = route?.points.at(-1) ?? history.events.length;
   useEffect(() => {
     if (!playing) return;
     const delay = duration(history.events[step - 1], speed);
@@ -92,30 +100,69 @@ export function Transport() {
       </div>
       <button
         className="focus-toggle"
-        aria-pressed={focus}
-        title="要点再生では比較・交換・探索などに絞って進みます。クリックで全ステップに切り替え"
-        onClick={() => useSession.setState({ focus: !focus })}
+        aria-pressed={!!route || focus}
+        title={
+          route
+            ? "依存再生を解除します"
+            : "要点再生では比較・交換・探索などに絞って進みます。クリックで全ステップに切り替え"
+        }
+        onClick={() =>
+          useSession.setState(
+            route ? { route: undefined, playing: false } : { focus: !focus },
+          )
+        }
       >
-        {focus ? "要点再生" : "全ステップ"}
+        {route
+          ? (route.partial ? "一部" : "") +
+            "依存 " +
+            route.points.length +
+            "件 ×"
+          : focus
+            ? "要点再生"
+            : "全ステップ"}
       </button>
       <span className="step">
         ステップ <b>{step}</b> / {total}
       </span>
-      <input
-        type="range"
-        aria-label="タイムライン"
-        min="0"
-        max={total}
-        value={step}
-        disabled={!total}
-        onChange={(e) => seek(Number(e.target.value))}
-        style={{
-          background:
-            "linear-gradient(to right, var(--mint) " +
-            (step / (total || 1)) * 100 +
-            "%, #384358 0)",
-        }}
-      />
+      <div className="time-track">
+        <div className="phase-track" aria-label="推定フェーズ">
+          {!route ? (
+            sections.map(({ start, end, name }) => (
+              <button
+                key={start}
+                title={name + " " + start + "–" + end}
+                aria-current={step >= start && step <= end}
+                style={{ flex: Math.max(0.8, ((end - start + 1) * 9) / total) }}
+                onClick={() => seek(start)}
+              >
+                {name}
+              </button>
+            ))
+          ) : (
+            <span>関連操作のみ再生中 ・ 左の × で解除</span>
+          )}
+        </div>
+        <input
+          type="range"
+          aria-label="タイムライン"
+          min="0"
+          max={total}
+          value={step}
+          disabled={!total}
+          onChange={(e) => {
+            const at = Number(e.target.value);
+            seek(
+              route && at ? (route.points.find((x) => x >= at) ?? total) : at,
+            );
+          }}
+          style={{
+            background:
+              "linear-gradient(to right, var(--mint) " +
+              (step / (total || 1)) * 100 +
+              "%, #384358 0)",
+          }}
+        />
+      </div>{" "}
       <label className="choose speed">
         <Gauge size={16} />
         {speed ? speed + "×" : "最大"}

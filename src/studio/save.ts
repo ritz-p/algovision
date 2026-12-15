@@ -1,3 +1,5 @@
+import { record } from "./recording";
+import { archive } from "./archive";
 import { useSession } from "../store";
 export async function standalone() {
   const { source, history, step, focus } = useSession.getState();
@@ -188,12 +190,22 @@ async function imageFile(format: "png" | "svg") {
     URL.revokeObjectURL(url);
   }
 }
-export async function save(format: "png" | "svg" | "html") {
+export async function save(
+  format: "png" | "svg" | "html" | "gif" | "webm" | "json",
+  status: (msg: string) => void = () => {},
+) {
+  const { source, history, focus } = useSession.getState();
   const step = useSession.getState().step;
   const blob =
-    format === "html"
-      ? new Blob([await standalone()], { type: "text/html;charset=utf-8" })
-      : await imageFile(format);
+    format === "json"
+      ? new Blob([archive(source, history.events, step, focus)], {
+          type: "application/json",
+        })
+      : format === "gif" || format === "webm"
+        ? await record(format, picture, status)
+        : format === "html"
+          ? new Blob([await standalone()], { type: "text/html;charset=utf-8" })
+          : await imageFile(format);
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = "algovision-" + step + "." + format;

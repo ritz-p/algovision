@@ -23,7 +23,7 @@ export type Mode = keyof typeof modes;
 export type Binding = {
   mode: Mode;
   reason?: string;
-  origin?: "auto" | "comment";
+  origin?: "auto" | "comment" | "gui";
   name: string;
   fields: Record<string, string>;
 };

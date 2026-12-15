@@ -209,3 +209,66 @@ main.standalone {
   display: block;
   color: var(--mint);
 }
+.studio .studio-tabs {
+  flex-wrap: wrap;
+}
+.roles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin: 20px 0;
+}
+.roles label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.roles select {
+  width: 55%;
+}
+.studio .studio-tabs {
+  gap: 6px;
+}
+.studio .studio-tabs button:not(.run) {
+  padding: 7px 8px;
+}
+.studio input:not([type="range"], [type="checkbox"]) {
+  background: #101827;
+  color: var(--ink);
+  border: 1px solid #364967;
+  padding: 7px;
+  border-radius: 5px;
+}
+.studio pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #101827;
+  padding: 10px;
+  max-height: 26vh;
+  overflow: auto;
+}
+.race {
+  display: grid;
+  grid-template-columns: 165px 1fr;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  padding: 10px 0;
+  gap: 12px;
+}
+.race span {
+  display: inline-block;
+  padding: 4px 7px;
+  margin: 2px;
+  background: #283956;
+  border-radius: 4px;
+  min-width: 28px;
+  text-align: center;
+}
+.race span.active {
+  background: #715323;
+  color: #fff2c2;
+}
+.race small {
+  display: block;
+}

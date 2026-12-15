@@ -141,7 +141,13 @@ function Form({ field, done }: { field: Field; done: () => void }) {
 export function Edit({ done }: { done: () => void }) {
   const source = useSession((s) => s.source);
   const fields = useMemo(() => inputs(source), [source]);
-  const [index, choose] = useState(0);
+  const [index, choose] = useState(0),
+    [key, setKey] = useState("12");
+  const tree = fields.find(
+    (f) =>
+      f.matrix && f.name === "ops" && f.data.every((row) => row.length === 2),
+  );
+  const { edit, run } = useSession();
   if (!fields.length)
     return (
       <p>
@@ -165,6 +171,42 @@ export function Edit({ done }: { done: () => void }) {
           ))}
         </select>
       </label>
+      {tree && /\blet\s+avl\s*=/.test(source) && (
+        <div className="studio-row">
+          <label>
+            木のキー{" "}
+            <input
+              type="number"
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+            />
+          </label>
+          {["削除", "挿入"].map((title, op) => (
+            <button
+              key={title}
+              disabled={
+                !key ||
+                !Number.isSafeInteger(Number(key)) ||
+                tree.data.length >= 128
+              }
+              onClick={async () => {
+                const next = patchInput(source, tree, [
+                  ...tree.data,
+                  [op, Number(key)],
+                ]);
+                done();
+                edit(next);
+                await run(true);
+                const state = useSession.getState();
+                if (state.source === next && !state.busy)
+                  state.seek(state.history.events.length);
+              }}
+            >
+              {title}して再実行
+            </button>
+          ))}
+        </div>
+      )}
       <Form key={index} field={fields[index]} done={done} />
     </>
   );

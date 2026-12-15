@@ -304,3 +304,34 @@ header .compare-start {
 .complexity button:hover {
   background: #243c55;
 }
+.compare-data {
+  flex-wrap: wrap;
+}
+.compare #numbers {
+  min-width: 150px;
+}
+.compare .generator input {
+  background: #141d30;
+  color: var(--ink);
+  border: 1px solid #33425b;
+  border-radius: 4px;
+  padding: 5px;
+}
+.divergence {
+  background: #182439;
+  padding: 9px 14px;
+  border-radius: 7px;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+.divergence button {
+  display: block;
+  text-align: left;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: #bcd6ff;
+  padding: 4px;
+}
+.divergence button:hover {
+  text-decoration: underline;
+}

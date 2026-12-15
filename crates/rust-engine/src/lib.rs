@@ -4,6 +4,7 @@ mod containers;
 use containers::Shape;
 mod collection;
 mod eval;
+mod extended;
 mod extra;
 mod flow;
 mod inference;
@@ -98,6 +99,17 @@ impl Machine<'_> {
             ));
         }
         let cost = match &a {
+            Action::VariableDeclared {
+                value: value @ Value::Text(_),
+                ..
+            }
+            | Action::VariableChanged {
+                value: value @ Value::Text(_),
+                ..
+            } => calls::cost(value),
+            Action::Comparison { lhs, rhs, .. } if matches!(lhs, Value::Text(_)) => {
+                calls::cost(lhs) + calls::cost(rhs)
+            }
             Action::ArrayCreated {
                 value: Value::Array(v),
                 ..

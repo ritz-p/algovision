@@ -296,6 +296,41 @@ export function Network({
                 });
               }}
             >
+              {(relaxing || added || current) &&
+                animate &&
+                playing &&
+                speed > 0 && (
+                  <circle
+                    key={event?.step}
+                    r={5}
+                    fill="var(--yellow)"
+                    pointerEvents="none"
+                    opacity={0}
+                  >
+                    <animateMotion
+                      path={d}
+                      keyPoints={
+                        (
+                          added
+                            ? last === a
+                            : relaxing
+                              ? changed === a
+                              : info.current === b
+                        )
+                          ? "1;0"
+                          : "0;1"
+                      }
+                      keyTimes="0;1"
+                      calcMode="linear"
+                      dur={Math.min(750, 320 / speed) + "ms"}
+                    />
+                    <animate
+                      attributeName="opacity"
+                      values="0;1;1;0"
+                      dur={Math.min(750, 320 / speed) + "ms"}
+                    />
+                  </circle>
+                )}
               <path stroke="transparent" strokeWidth={13} fill="none" d={d} />
               {(added || relaxing) && t < 1 && (
                 <path d={d} fill="none" stroke="#536887" strokeWidth="1.8" />

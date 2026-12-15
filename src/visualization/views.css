@@ -495,3 +495,14 @@ footer .focus-toggle[aria-pressed="true"] {
 .dp-choice > div {
   display: flex;
 }
+.equation {
+  padding: 5px 12px;
+  color: #80ecce;
+  background: #112b32;
+  border-bottom: 1px solid #26524d;
+  font: 13px var(--mono);
+  text-align: center;
+  overflow: auto;
+  max-height: 56px;
+  flex: none;
+}

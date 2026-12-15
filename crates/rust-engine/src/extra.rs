@@ -115,7 +115,7 @@ impl Machine<'_> {
         Ok(())
     }
     // Keep the original index for ArrayRead, including reverse iteration.
-    fn iterator(&self, e: &Expr) -> Result<(String, Vec<usize>, bool)> {
+    pub(super) fn iterator(&self, e: &Expr) -> Result<(String, Vec<usize>, bool)> {
         let mut current = e;
         let mut indexed = false;
         let mut reverse = false;
@@ -157,7 +157,7 @@ impl Machine<'_> {
         }
         Ok((n, indices, indexed))
     }
-    fn iter_read(&mut self, n: &str, index: usize, s: Span) -> Result<i64> {
+    pub(super) fn iter_read(&mut self, n: &str, index: usize, s: Span) -> Result<i64> {
         let value = *self
             .array(n, s)?
             .get(index)
@@ -173,6 +173,11 @@ impl Machine<'_> {
         Ok(value)
     }
     pub(super) fn iterate(&mut self, f: &syn::ExprForLoop) -> Result<()> {
+        if let Expr::MethodCall(m) = &*f.expr {
+            if m.method == "chars" {
+                return self.character_loop(f, m);
+            }
+        }
         let (name, indices, indexed) = self.iterator(&f.expr)?;
         let s = f.span();
         self.emit(s, Action::LoopStarted { depth: 1 })?;

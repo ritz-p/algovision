@@ -29,7 +29,12 @@ export function program(index: number, values: number[]) {
     throw Error("入力配列を設定できません");
   return code;
 }
-export function replay(events: Event[], custom?: Custom, detailed = !!custom) {
+export function replay(
+  events: Event[],
+  custom?: Custom,
+  detailed = !!custom,
+  source = custom?.source ?? "",
+) {
   const history = new History(events);
   const first = events.find(
     (e) =>
@@ -69,6 +74,8 @@ export function replay(events: Event[], custom?: Custom, detailed = !!custom) {
     .join(" ");
   return {
     history,
+    source,
+    resultValue: output,
     points,
     output: Array.isArray(output) ? output : initial,
     initial,
@@ -141,13 +148,12 @@ export async function evaluatePair(
     const side = runs.length;
     const c = index === -1 ? custom[side] : undefined;
     try {
-      const result = await execute(
-        c ? customProgram(c, values) : program(index, values),
-      );
+      const source = c ? customProgram(c, values) : program(index, values);
+      const result = await execute(source);
       if (!alive()) return;
       if ("Err" in result)
         throw Error(result.Err.line + " 行目　" + result.Err.message);
-      runs.push(replay(result.Ok, c, indices.includes(-1)));
+      runs.push(replay(result.Ok, c, indices.includes(-1), source));
     } catch (e) {
       throw Error((side ? "B" : "A") + "　" + (e as Error).message);
     }

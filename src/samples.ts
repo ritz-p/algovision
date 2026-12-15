@@ -1,3 +1,21 @@
+import pipeline from "../examples/pipeline.rs?raw";
+import edmonds from "../examples/edmonds.rs?raw";
+import push_relabel from "../examples/push_relabel.rs?raw";
+import yen from "../examples/yen.rs?raw";
+import splay from "../examples/splay.rs?raw";
+import bplus from "../examples/bplus.rs?raw";
+import wavelet from "../examples/wavelet.rs?raw";
+import persistent_uf from "../examples/persistent_uf.rs?raw";
+import rabin from "../examples/rabin.rs?raw";
+import suffix_tree from "../examples/suffix_tree.rs?raw";
+import pal_tree from "../examples/pal_tree.rs?raw";
+import digit_sum from "../examples/digit_sum.rs?raw";
+import bitset from "../examples/bitset.rs?raw";
+import reroot from "../examples/reroot.rs?raw";
+import knuth from "../examples/knuth.rs?raw";
+import delaunay from "../examples/delaunay.rs?raw";
+import voronoi from "../examples/voronoi.rs?raw";
+import sweep from "../examples/sweep.rs?raw";
 import branches from "../examples/branches.rs?raw";
 import johnson from "../examples/johnson.rs?raw";
 import bidir from "../examples/bidir.rs?raw";
@@ -184,6 +202,28 @@ export const samples = [
   { name: "行列累乗", file: "matrix_power.rs", source: matrix_power },
   { name: "中国剰余定理", file: "crt.rs", source: crt },
   { name: "ガウス消去法", file: "gauss.rs", source: gauss },
+  {
+    name: "文字列・スライス・構造体配列と反復",
+    file: "pipeline.rs",
+    source: pipeline,
+  },
+  { name: "Edmonds–Karp 法", file: "edmonds.rs", source: edmonds },
+  { name: "Push–Relabel 法", file: "push_relabel.rs", source: push_relabel },
+  { name: "Yen 法（第2最短経路）", file: "yen.rs", source: yen },
+  { name: "Splay Tree", file: "splay.rs", source: splay },
+  { name: "B+ Tree（範囲検索）", file: "bplus.rs", source: bplus },
+  { name: "Wavelet Matrix", file: "wavelet.rs", source: wavelet },
+  { name: "永続 Union-Find", file: "persistent_uf.rs", source: persistent_uf },
+  { name: "Rabin–Karp 法", file: "rabin.rs", source: rabin },
+  { name: "Suffix Tree", file: "suffix_tree.rs", source: suffix_tree },
+  { name: "Palindrome Tree（回文木）", file: "pal_tree.rs", source: pal_tree },
+  { name: "桁 DP（各桁の和）", file: "digit_sum.rs", source: digit_sum },
+  { name: "ビット集合 DP（部分和）", file: "bitset.rs", source: bitset },
+  { name: "全方位木 DP", file: "reroot.rs", source: reroot },
+  { name: "区間 DP（Knuth 最適化）", file: "knuth.rs", source: knuth },
+  { name: "ドロネー三角形分割", file: "delaunay.rs", source: delaunay },
+  { name: "ボロノイ図（格子近似）", file: "voronoi.rs", source: voronoi },
+  { name: "走査線法（線分交差）", file: "sweep.rs", source: sweep },
   { name: "自由入力", file: "main.rs", source: "fn main() {\n    \n}\n" },
 ];
 export const scratch = samples.length - 1;

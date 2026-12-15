@@ -96,6 +96,8 @@ impl Machine<'_> {
         }
         let (rhs, right) = self.operand(&b.right)?;
         let (a, c) = match (&lhs, &rhs) {
+            (Value::Character(a), Value::Character(c)) if comparison => (*a as i64, *c as i64),
+            (Value::Text(a), Value::Text(c)) if comparison => (a.cmp(c) as i64, 0),
             (Value::Int(a), Value::Int(c)) => (*a, *c),
             (Value::Bool(a), Value::Bool(c)) if matches!(b.op, B::Eq(_) | B::Ne(_)) => {
                 (*a as i64, *c as i64)
@@ -109,7 +111,13 @@ impl Machine<'_> {
             B::Le(_) => ("<=", a <= c),
             B::Eq(_) => ("==", a == c),
             B::Ne(_) => ("!=", a != c),
-            _ => return Ok(Value::Int(math(&b.op, a, c, s)?)),
+            _ => {
+                let result = math(&b.op, a, c, s)?;
+                if self.pending.operator.is_some() {
+                    self.pending.operands = Some([a, c]);
+                }
+                return Ok(Value::Int(result));
+            }
         };
         self.emit(
             s,
@@ -138,9 +146,68 @@ impl Machine<'_> {
                     .filter(|v| *v <= MAX_INT)
                     .map(Value::Int)
                     .ok_or_else(|| err(s, "整数の範囲超過です")),
+                Lit::Char(c) => Ok(Value::Character(c.value())),
+                Lit::Str(t) => Ok(Value::Text(t.value())),
                 Lit::Bool(b) => Ok(Value::Bool(b.value)),
                 _ => Err(err(s, "未対応のリテラルです")),
             },
+            Expr::Reference(r)
+                if r.mutability.is_none()
+                    && matches!(&*r.expr,Expr::Index(i) if matches!(&*i.index,Expr::Range(_))) =>
+            {
+                self.eval(&r.expr)
+            }
+            Expr::Index(i) if matches!(&*i.index, Expr::Range(_)) => {
+                let Expr::Range(r) = &*i.index else {
+                    unreachable!()
+                };
+                self.slice_value(i, r)
+            }
+            Expr::Call(c) if matches!(&*c.func,Expr::Path(p) if p.path.segments.len()==2&&p.path.segments[0].ident=="String") =>
+            {
+                let Expr::Path(p) = &*c.func else {
+                    unreachable!()
+                };
+                match (p.path.segments[1].ident.to_string().as_str(), c.args.len()) {
+                    ("new", 0) => Ok(Value::Text(String::new())),
+                    ("from", 1) => match self.eval(&c.args[0])? {
+                        v @ Value::Text(_) => Ok(v),
+                        _ => Err(err(s, "文字列が必要です")),
+                    },
+                    _ => Err(err(s, "未対応の String 操作です")),
+                }
+            }
+            Expr::MethodCall(m) if m.args.is_empty() && m.method == "to_string" => {
+                match self.eval(&m.receiver)? {
+                    v @ Value::Text(_) => Ok(v),
+                    Value::Character(c) => Ok(Value::Text(c.to_string())),
+                    Value::Int(i) => Ok(Value::Text(i.to_string())),
+                    _ => Err(err(s, "文字か整数が必要です")),
+                }
+            }
+            Expr::MethodCall(m) if m.args.is_empty() && m.method == "to_vec" => {
+                match self.eval(&m.receiver)? {
+                    v @ Value::Array(_) => Ok(v),
+                    _ => Err(err(s, "配列が必要です")),
+                }
+            }
+            Expr::MethodCall(m)
+                if m.method == "count"
+                    && m.args.is_empty()
+                    && matches!(&*m.receiver,Expr::MethodCall(c) if c.method=="chars") =>
+            {
+                let Expr::MethodCall(c) = &*m.receiver else {
+                    unreachable!()
+                };
+                Ok(Value::Int(self.chars(c)?.chars().count() as i64))
+            }
+            Expr::MethodCall(m)
+                if m.method == "collect"
+                    || ((m.method == "sum" || m.method == "count")
+                        && matches!(&*m.receiver,Expr::MethodCall(c) if c.method=="map"||c.method=="filter")) =>
+            {
+                self.pipeline(m)
+            }
             Expr::Paren(p) => self.eval(&p.expr),
             Expr::Unary(u) => match u.op {
                 syn::UnOp::Deref(_) => match &*u.expr {
@@ -205,17 +272,12 @@ impl Machine<'_> {
             }
             Expr::Repeat(r) => self.repeat(r),
             Expr::Field(f) => {
-                if let (Expr::Index(row), syn::Member::Unnamed(k)) = (&*f.base, &f.member) {
-                    let name = ident(&row.expr)?;
-                    let (r, address) = self.address_inputs(|vm| vm.index(&row.index))?;
-                    let Value::Matrix { cols, data } = &self.variable(&name, s)?.value else {
-                        return Err(err(s, "タプルの配列が必要です"));
+                if let Expr::Index(row) = &*f.base {
+                    let ((name, index), address) =
+                        self.address_inputs(|vm| vm.row_field(row, &f.member))?;
+                    let Value::Matrix { data, .. } = &self.variable(&name, s)?.value else {
+                        unreachable!()
                     };
-                    let c = k.index as usize;
-                    if c >= *cols || r >= data.len() / cols {
-                        return Err(err(s, "タプル配列の範囲外です"));
-                    }
-                    let index = r * cols + c;
                     let value = data[index];
                     self.emit_with_address(
                         s,

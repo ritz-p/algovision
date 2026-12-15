@@ -41,6 +41,9 @@ impl Machine<'_> {
         if let Expr::Paren(p) = expr {
             return self.eval_element(&p.expr);
         }
+        if let Expr::Struct(_) = expr {
+            return Ok(self.initializer(expr)?.0);
+        }
         if let Expr::Tuple(t) = expr {
             return self.list(t.elems.iter(), expr.span());
         }
@@ -150,6 +153,7 @@ impl Machine<'_> {
         } else {
             self.note(&ident(e)?, None);
             match &self.variable(&ident(e)?, s)?.value {
+                Value::Text(t) => t.len(),
                 Value::Array(a) => a.len(),
                 Value::Matrix { data, cols } => data.len() / cols,
                 _ => return Err(err(s, "配列が必要です")),

@@ -1,3 +1,5 @@
+import { Generate } from "./Generate";
+import { Difference } from "./Difference";
 import { estimate } from "./estimate";
 import { useSession } from "../store";
 import type { Custom } from "./runner";
@@ -16,7 +18,6 @@ import {
   ChevronRight,
   X,
   RotateCcw,
-  Shuffle,
 } from "lucide-react";
 import { labels, metricHelp, type Metric } from "./metrics";
 import { Spark } from "./Charts";
@@ -313,25 +314,18 @@ export function Compare({ close }: { close: () => void }) {
             if (e.key === "Enter") void run();
           }}
         />
-        <button
+        <Generate
           disabled={busy}
-          onClick={() => {
+          onInput={(next) => {
             dirty();
-            edit(
-              Array.from(
-                { length: 12 },
-                () => Math.floor(Math.random() * 99) + 1,
-              ).join(", "),
-            );
+            edit(next);
           }}
-        >
-          <Shuffle size={15} />
-          乱数
-        </button>
+        />
         <button className="run" disabled={busy} onClick={() => void run()}>
           {busy ? "計測中…" : "比較を実行"}
         </button>
       </div>
+      {runs && indices.includes(-1) && <Difference runs={runs} seek={seek} />}
       {error && (
         <div className="error" role="alert">
           {error}

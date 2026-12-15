@@ -9,6 +9,7 @@ export type Flow = {
   expression?: string;
   direct_binding?: boolean;
   operator?: string;
+  operands?: [number, number];
   guard?: number;
   partial: boolean;
   args?: {

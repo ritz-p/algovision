@@ -5,6 +5,23 @@ import { samples } from "../samples";
 // Match the operation sequence, independent of spelling, layout and input literals.
 // Resolve each variable to its actual runtime binding. Fall back on any mismatch.
 const diagrams: Record<string, [string, Mode]> = {
+  edmonds: ["res", "grid"],
+  push_relabel: ["res", "grid"],
+  yen: ["edge", "graph"],
+  splay: ["key", "linked"],
+  bplus: ["leaves", "grid"],
+  wavelet: ["bits", "grid"],
+  persistent_uf: ["parent", "grid"],
+  rabin: ["text", "cells"],
+  suffix_tree: ["parent", "tree"],
+  pal_tree: ["link", "tree"],
+  digit_sum: ["dp", "grid"],
+  bitset: ["rows", "grid"],
+  reroot: ["parent", "tree"],
+  knuth: ["dp", "grid"],
+  delaunay: ["points", "grid"],
+  voronoi: ["points", "grid"],
+  sweep: ["segments", "grid"],
   johnson: ["dist", "grid"],
   bidir: ["edge", "graph"],
   hopcroft: ["edge", "grid"],
@@ -82,6 +99,10 @@ function structure(source: string) {
   }
   if (!main) return;
   const body = main
+    .replace(
+      /(\blet\s+(?:mut\s+)?\w+\s*=\s*vec\s*!\s*)\[[\d\s,\[\]-]+\]\s*;/g,
+      "$1[];",
+    )
     .replace(/(\blet\s+(?:mut\s+)?[\w]+\s*=\s*)\[[\d\s,\[\]-]+\]\s*;/g, "$1[];")
     .replace(/(\blet\s+(?:mut\s+)?\w+\s*=\s*)-?\d+\s*;/g, "$1#;");
   return { ...signature(body), helpers };

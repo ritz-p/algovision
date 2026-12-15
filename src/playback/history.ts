@@ -153,7 +153,10 @@ export function apply(s: State, e: Event) {
 }
 export class History {
   private checkpoints = new Map<number, State>();
-  private interval = 128;
+  private readonly interval: number;
+  get checkpointCount() {
+    return this.checkpoints.size;
+  }
   // Reuse a forward cursor for playback. Checkpoints remain authoritative on rewind.
   private cursor?: { pos: number; state: State };
   private lines = new Map<number, Event[]>();
@@ -162,6 +165,7 @@ export class History {
   }
   readonly tree: ReturnType<typeof indexCalls>;
   constructor(readonly events: Event[]) {
+    this.interval = Math.max(128, Math.ceil(events.length / 64));
     this.tree = indexCalls(events);
     const state = initial();
     this.checkpoints.set(0, copy(state));
@@ -221,5 +225,7 @@ export function duration(event: Event | undefined, speed: number) {
   return ms / speed;
 }
 function variantType(v: string) {
+  if (v.startsWith('"')) return "String";
+  if (v.startsWith("'")) return "char";
   return /^(Some|None)/.test(v) ? "Option<int>" : "Result<int,int>";
 }

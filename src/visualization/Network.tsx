@@ -1,8 +1,8 @@
 import { drawSegment, useMotion } from "./motion";
 import { useSession } from "../store";
-import { matrixFrom } from "./adjacency";
+import { incidentCells, matrixFrom } from "./adjacency";
 import { treeEdge } from "./structures";
-import { useState } from "react";
+import { useState, useRef } from "react";
 import {
   edgesFor,
   inPath,
@@ -12,8 +12,15 @@ import {
   type Point,
 } from "./graphLayout";
 import { knownDistance, highlights, type ViewProps } from "./model";
-export function Network({ v, mode, event, info }: ViewProps) {
-  const { animate, speed, playing, focus } = useSession();
+export function Network({
+  v,
+  mode,
+  event,
+  info,
+  remaining = false,
+}: ViewProps & { remaining?: boolean }) {
+  const { animate, speed, playing, focus, views, inspectHistory, selection } =
+    useSession();
   const moving =
     event?.kind === "ArrayWrite" ||
     event?.kind === "VariableDeclared" ||
@@ -27,10 +34,53 @@ export function Network({ v, mode, event, info }: ViewProps) {
   );
   const tree = mode === "tree";
   const cols = v.cols ?? Math.sqrt(v.value.length);
-  const matrix = tree ? v.value : matrixFrom(v.value, cols, info.neighbors);
+  const flow =
+    !!info.residual.length &&
+    !tree &&
+    !!v.cols &&
+    v.cols * v.cols === v.value.length &&
+    info.residual.length === v.value.length;
+  const matrix =
+    remaining && flow
+      ? info.residual
+      : tree
+        ? v.value
+        : matrixFrom(v.value, cols, info.neighbors);
   const n = tree ? v.value.length : Math.sqrt(matrix?.length ?? 0);
   const [moved, set] = useState<Record<number, Point>>({});
   const [drag, start] = useState<number>();
+  const down = useRef<[number, number] | undefined>(undefined);
+  const roles = views.byName.get(v.name)?.fields ?? {};
+  const vertex = tree
+    ? v.name
+    : roles.distance ||
+      (info.component.some(Boolean) ? roles.component : roles.seen) ||
+      roles.degree ||
+      roles.level;
+  function address(a: number, b: number) {
+    if (!info.neighbors) return a * n + b;
+    return v.value.findIndex((x, i) => Math.floor(i / cols) === a && x === b);
+  }
+  function inspectVertex(i: number) {
+    const source = useSession
+      .getState()
+      .history.at(event?.step ?? 0)
+      .vars.findLast((x) => x.name === vertex);
+    if (vertex && source)
+      inspectHistory({
+        name: vertex,
+        index: i,
+        scope: source.scope,
+        label: "頂点 " + i,
+      });
+    else
+      inspectHistory({
+        name: flow ? roles.residual : v.name,
+        indices: incidentCells(v.value, cols, info.neighbors, i),
+        scope: v.scope,
+        label: "頂点 " + i,
+      });
+  }
   if (matrix && !n) return <div className="empty">空の配列</div>;
   if (!matrix || !Number.isInteger(n))
     return (
@@ -38,13 +88,18 @@ export function Network({ v, mode, event, info }: ViewProps) {
     );
   const levels = Math.floor(Math.log2(n)) + 1;
   const edges = edgesFor(matrix, tree, n);
-  const layout = tree ? undefined : graphLayout(n, edges);
+  // Keep the same positions when the residual network changes.
+  const layout = tree
+    ? undefined
+    : flow
+      ? graphLayout(n, edgesFor(v.value, false, n))
+      : graphLayout(n, edges);
   const width = layout?.width ?? Math.max(520, 2 ** (levels - 1) * 56);
   const height = layout?.height ?? Math.max(225, levels * 60);
   const points = (layout?.points ?? positions(n, true, width, height)).map(
     (p, i) => moved[i] ?? p,
   );
-  const active = highlights(event, v.name).map((i) =>
+  const active = highlights(event, flow ? roles.residual : v.name).map((i) =>
     info.neighbors && !tree
       ? v.value[i] < 0
         ? -1
@@ -56,8 +111,16 @@ export function Network({ v, mode, event, info }: ViewProps) {
       ? event.index
       : undefined;
   const cost = info.distance.length > 0;
-  const labels = cost || info.degree.length > 0;
-  const oriented = info.reached.length > 0 || info.degree.length > 0;
+  const labels =
+    info.component.length > 0 ||
+    info.level.length > 0 ||
+    cost ||
+    info.degree.length > 0;
+  const oriented =
+    flow ||
+    info.algorithm === "scc" ||
+    info.reached.length > 0 ||
+    info.degree.length > 0;
   const links = oriented
     ? edges.flatMap((e) =>
         e.directed
@@ -95,6 +158,19 @@ export function Network({ v, mode, event, info }: ViewProps) {
             },
           }));
         }}
+        onPointerUp={(e) => {
+          if (
+            drag !== undefined &&
+            down.current &&
+            Math.hypot(
+              e.clientX - down.current[0],
+              e.clientY - down.current[1],
+            ) < 5
+          )
+            inspectVertex(drag);
+          down.current = undefined;
+          start(undefined);
+        }}
         onLostPointerCapture={() => start(undefined)}
       >
         <defs>
@@ -116,9 +192,19 @@ export function Network({ v, mode, event, info }: ViewProps) {
             len = Math.hypot(q.x - p.x, q.y - p.y) || 1;
           const x = (q.x - p.x) / len,
             y = (q.y - p.y) / len;
+          const reversed =
+            flow &&
+            !remaining &&
+            !matrix[b * n + a] &&
+            info.path.some((id, i) => id === b && info.path[i + 1] === a);
           const path =
+            reversed ||
             (directed
-              ? info.path.some((id, i) => id === b && info.path[i + 1] === a)
+              ? info.path.some((id, i) =>
+                  flow
+                    ? id === a && info.path[i + 1] === b
+                    : id === b && info.path[i + 1] === a,
+                )
               : inPath(info.path, a, b)) ||
             treeEdge(a, b, info.seen, info.spanning) ||
             info.chosen.includes(a * n + b) ||
@@ -146,13 +232,20 @@ export function Network({ v, mode, event, info }: ViewProps) {
             from !== null &&
             info.path.length > from &&
             ((last === b && prior === a) || (last === a && prior === b));
-          const offset = directed && matrix[b * n + a] ? 6 : 0;
+          const offset = directed && matrix[b * n + a] ? (flow ? 9 : 6) : 0;
           const bend =
             !tree && blocked(points, a, b)
               ? 65
               : labels && a !== b && Math.abs(p.x - q.x) < 20
                 ? 55
                 : 0;
+          // On diagonal crossings, label closer to the tail. Centered labels
+          // otherwise cover one another on the two crossing edges.
+          const fraction =
+            flow && !bend && Math.abs(y) > 0.2 && Math.abs(x) > 0.2 && len > 140
+              ? 0.33
+              : 0.5;
+          const labelOffset = bend ? bend * 0.56 : -offset * (flow ? 1.35 : 2);
           const cx = (p.x + q.x) / 2 + y * bend,
             cy = (p.y + q.y) / 2 - x * bend;
           const k1 = 20 / (Math.hypot(cx - p.x, cy - p.y) || 1);
@@ -181,14 +274,31 @@ export function Network({ v, mode, event, info }: ViewProps) {
                 " " +
                 (q.y - y * 22 + x * offset);
           return (
-            <g key={a + "-" + b}>
+            <g
+              key={a + "-" + b}
+              className="track-edge"
+              aria-label={"辺 " + a + " → " + b}
+              onClick={() => {
+                inspectHistory({
+                  name: flow ? roles.residual : v.name,
+                  scope: v.scope,
+                  index: tree ? b : directed ? address(a, b) : undefined,
+                  indices:
+                    directed || tree
+                      ? undefined
+                      : [address(a, b), address(b, a)],
+                  label: "辺 " + a + (directed ? " → " : " ↔ ") + b,
+                });
+              }}
+            >
+              <path stroke="transparent" strokeWidth={13} fill="none" d={d} />
               {(added || relaxing) && t < 1 && (
                 <path d={d} fill="none" stroke="#536887" strokeWidth="1.8" />
               )}
               <path
                 d={d}
                 pathLength={1}
-                strokeDasharray="1 1"
+                strokeDasharray={reversed ? "0.05 0.025" : "1 1"}
                 strokeDashoffset={
                   added || relaxing
                     ? drawSegment(0, 1, t, added ? last === a : changed === a)
@@ -197,15 +307,22 @@ export function Network({ v, mode, event, info }: ViewProps) {
                 stroke={tone}
                 fill="none"
                 strokeWidth={relaxing || path || current ? 3 : 1.8}
-                markerEnd={directed ? "url(#edgeArrow)" : undefined}
+                markerStart={reversed ? "url(#edgeArrow)" : undefined}
+                markerEnd={
+                  directed && !reversed ? "url(#edgeArrow)" : undefined
+                }
               />
-              {(weight !== 1 || cost || info.spanning.length > 0) && (
+              {(flow || weight !== 1 || cost || info.spanning.length > 0) && (
                 <text
                   className="weight"
-                  x={(p.x + q.x) / 2 + y * (bend * 0.6 - offset * 2)}
-                  y={(p.y + q.y) / 2 - x * (bend * 0.6 - offset * 2)}
+                  x={p.x + (q.x - p.x) * fraction + y * labelOffset}
+                  y={p.y + (q.y - p.y) * fraction - x * labelOffset}
                 >
-                  {weight}
+                  {flow && !remaining
+                    ? Math.max(0, weight - info.residual[a * n + b]) +
+                      "/" +
+                      weight
+                    : weight}
                 </text>
               )}
             </g>
@@ -223,8 +340,12 @@ export function Network({ v, mode, event, info }: ViewProps) {
             info.found === i || info.path.includes(i) || info.order.includes(i);
           const queued = info.frontier.includes(i),
             seen = !!info.seen[i];
-          const tone =
-            changed === i
+          const group = info.component[i];
+          const tone = group
+            ? ["#61dfbd", "#c1a0ff", "#ffbb73", "#6bafff", "#fb879f"][
+                (group - 1) % 5
+              ]
+            : changed === i
               ? "var(--purple)"
               : current && info.found !== i
                 ? "var(--yellow)"
@@ -239,9 +360,11 @@ export function Network({ v, mode, event, info }: ViewProps) {
           return (
             <g
               className="node"
+              aria-label={"頂点 " + i}
               key={i}
               transform={"translate(" + x + " " + y + ")"}
               onPointerDown={(e) => {
+                down.current = [e.clientX, e.clientY];
                 start(i);
                 e.currentTarget.ownerSVGElement?.setPointerCapture(e.pointerId);
               }}
@@ -260,8 +383,19 @@ export function Network({ v, mode, event, info }: ViewProps) {
                         : seen
                           ? "訪問済み"
                           : "") +
-                  "　ドラッグで移動"}
+                  "　選択して履歴を表示・ドラッグで移動"}
               </title>
+              {selection &&
+                "label" in selection &&
+                selection.label === "頂点 " + i && (
+                  <circle
+                    stroke="var(--mint)"
+                    fill="none"
+                    strokeWidth={1.6}
+                    r={25}
+                    strokeDasharray="2 3"
+                  />
+                )}
               {current && t < 1 && (
                 <circle
                   r={20 + t * 12}
@@ -298,12 +432,20 @@ export function Network({ v, mode, event, info }: ViewProps) {
               </text>
               {labels && (
                 <text className="cost-label" fill={tone} y={33} fontSize="12">
-                  {info.degree.length
-                    ? "入 " + info.degree[i]
-                    : knownDistance(info, i) ||
-                        (changed === i && info.reached.length)
-                      ? "g=" + info.distance[i]
-                      : "∞"}
+                  {info.component.length
+                    ? group
+                      ? "C" + group
+                      : "未所属"
+                    : info.level.length
+                      ? info.level[i] < 0
+                        ? "—"
+                        : "L" + info.level[i]
+                      : info.degree.length
+                        ? "入 " + info.degree[i]
+                        : knownDistance(info, i) ||
+                            (changed === i && info.reached.length)
+                          ? "g=" + info.distance[i]
+                          : "∞"}
                 </text>
               )}
               {seen && !current && !hit && !queued && (

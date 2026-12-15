@@ -9,3 +9,25 @@ export function matrixFrom(data: number[], cols: number, neighbors: boolean) {
   }
   return matrix;
 }
+
+// History uses offsets in the original storage, not the matrix used to draw it.
+export function incidentCells(
+  data: number[],
+  cols: number,
+  neighbors: boolean,
+  vertex: number,
+) {
+  const indices: number[] = [];
+  if (neighbors) {
+    for (const [index, to] of data.entries()) {
+      if (to >= 0 && (Math.floor(index / cols) === vertex || to === vertex))
+        indices.push(index);
+    }
+  } else {
+    for (let j = 0; j < cols; j++) {
+      indices.push(vertex * cols + j);
+      if (j !== vertex) indices.push(j * cols + vertex);
+    }
+  }
+  return indices;
+}

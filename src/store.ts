@@ -1,3 +1,5 @@
+import { matches, firstHit } from "./explore/condition";
+import type { Selection } from "./explore/activity";
 import { infer } from "./visualization/infer";
 import { preview } from "./visualization/model";
 import { jump, stops, breakpoint } from "./playback/focus";
@@ -8,6 +10,13 @@ import { History } from "./playback/history";
 import type { Diagnostic } from "./playback/types";
 
 type Session = {
+  selection?: Selection;
+  inspectHistory: (t: Selection) => void;
+  rules: string[];
+  disabledRules: boolean[];
+  enableRule: (on: boolean) => void;
+  hits: number[];
+  setRule: (text: string) => void;
   sample: number;
   breaks: number[][];
   toggleBreak: (line: number) => void;
@@ -42,6 +51,8 @@ type Session = {
 const empty = new History([]);
 let generation = 0;
 const clean = {
+  hits: [] as number[],
+  selection: undefined,
   views: infer("", []),
   points: [] as number[],
   history: empty,
@@ -71,6 +82,34 @@ export const useSession = create<Session>((set, get) => ({
     set({ auto });
     if (auto && !get().history.events.length && !get().busy)
       void get().run(true);
+  },
+  inspectHistory(selection) {
+    set({ selection, playing: false });
+  },
+  rules: samples.map(() => ""),
+  disabledRules: samples.map(() => false),
+  enableRule(on) {
+    const { sample, disabledRules } = get();
+    set({
+      disabledRules: disabledRules.map((flag, i) =>
+        i === sample ? !on : flag,
+      ),
+      stoppedAt: undefined,
+      playing: false,
+    });
+  },
+  setRule(text) {
+    const { history, rules, sample } = get();
+    const hits = matches(history, text);
+    set({
+      disabledRules: get().disabledRules.map((flag, i) =>
+        i === sample ? false : flag,
+      ),
+      rules: rules.map((r, i) => (i === sample ? text : r)),
+      hits,
+      playing: false,
+      stoppedAt: undefined,
+    });
   },
   sample: 0,
   breaks: samples.map(() => []),
@@ -152,6 +191,7 @@ export const useSession = create<Session>((set, get) => ({
         busy: false,
         history,
         views,
+        hits: matches(history, get().rules[get().sample]),
         points: stops(result.Ok, spec, useTree),
         step: previewOnly
           ? useTree
@@ -207,6 +247,16 @@ export const useSession = create<Session>((set, get) => ({
           : Math.min(history.events.length, step + 1);
     const { breaks, sample } = get();
     const hit = breakpoint(history.events, step, next, breaks[sample]);
+    const conditionHit =
+      !get().disabledRules[sample] && firstHit(get().hits, step, next);
+    if (conditionHit && (!hit || conditionHit <= hit.step)) {
+      set({
+        step: conditionHit,
+        playing: false,
+        stoppedAt: history.events[conditionHit - 1].line,
+      });
+      return;
+    }
     if (hit) {
       set({ step: hit.step, playing: false, stoppedAt: hit.line });
       return;

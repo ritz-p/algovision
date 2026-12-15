@@ -1,3 +1,5 @@
+import { ConditionButton } from "./explore/Tools";
+import { currentLine } from "./editor/CodeEditor";
 import { Inspector } from "./inspector/Inspector";
 import type { Target } from "./inspector/flow";
 import { Network } from "lucide-react";
@@ -215,6 +217,7 @@ function App() {
   } = useSession();
   const state = useMemo(() => history.at(step), [history, step]);
   const event = history.events[step - 1];
+  const selection = useSession((s) => s.selection);
   const [graph, setGraph] = useState(example),
     [exploring, explore] = useState(false);
   const { comparing, setComparing } = useSession();
@@ -300,7 +303,11 @@ function App() {
         className="work"
         style={{
           gridTemplateRows:
-            "minmax(0,1fr) 1px clamp(88px," + (1 - upper) * 100 + "%,230px)",
+            "minmax(0,1fr) 1px clamp(" +
+            (selection ? "142" : "88") +
+            "px," +
+            (1 - upper) * 100 +
+            "%,230px)",
         }}
       >
         <div
@@ -332,6 +339,16 @@ function App() {
               >
                 <Network size={15} />
                 解析ビュー
+              </button>
+              <ConditionButton />
+              <button
+                title="カーソル行の実行履歴（Alt + クリック）"
+                aria-label="行履歴"
+                onClick={() =>
+                  useSession.getState().inspectHistory({ line: currentLine() })
+                }
+              >
+                行履歴
               </button>
               <button title="検索 (Ctrl + F)" onClick={find}>
                 <Search size={16} />
@@ -383,7 +400,11 @@ function App() {
       <div className="status">
         <span className={error ? "error" : "success"}>
           <Activity size={14} />
-          {stoppedAt ? "ブレークポイントで停止" : status}
+          {stoppedAt
+            ? useSession.getState().hits.includes(step)
+              ? "条件成立で停止"
+              : "ブレークポイントで停止"
+            : status}
         </span>
         {event && <span>実行位置　{event.line} 行目</span>}
         <span className="spacer" />

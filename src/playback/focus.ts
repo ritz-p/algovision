@@ -5,6 +5,16 @@ import type { Binding } from "../visualization/model";
 export function stops(events: Event[], spec?: Binding, tree = false) {
   const roles = spec?.fields ?? {};
   const updates = [
+    roles.component,
+    roles.residual,
+    roles.level,
+    roles.z,
+    roles.lazy,
+    roles.width,
+    roles.hash,
+    roles.targetHash,
+    roles.foundList,
+    roles.delta,
     roles.seen,
     roles.terminal,
     roles.next,

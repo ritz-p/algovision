@@ -65,6 +65,7 @@ fn coordinates(row: &Expr, col: &Expr) -> Option<Coordinates> {
 
 #[derive(Default)]
 pub(super) struct Facts<'a> {
+    pub binaries: Vec<&'a syn::ExprBinary>,
     pub defs: Vec<(String, &'a Expr)>,
     pub stores: Vec<(String, String, &'a Expr)>,
     pub matrices: Vec<(String, Coordinates)>,
@@ -117,6 +118,7 @@ impl<'a> Visit<'a> for Facts<'a> {
         visit::visit_expr_method_call(self, e)
     }
     fn visit_expr_binary(&mut self, e: &'a syn::ExprBinary) {
+        self.binaries.push(e);
         if matches!(e.op, BinOp::Eq(_) | BinOp::Ne(_)) {
             if let (Some((a, i)), Some((b, j))) = (access(&e.left), access(&e.right)) {
                 self.paired.push((a, i, b, j))

@@ -1,3 +1,4 @@
+import { useSession } from "../store";
 import { highlights, type ArrayVar, type Binding } from "./model";
 import type { Event, Variable } from "../playback/types";
 const roles: Record<string, string> = {
@@ -86,7 +87,15 @@ export function Companions({
                       hot.includes(i) ? "hot" : i === cursor ? "cursor" : ""
                     }
                     key={i}
-                    title={a.name + "[" + i + "] = " + v}
+                    data-watch={i}
+                    onClick={() =>
+                      useSession.getState().inspectHistory({
+                        scope: a.scope,
+                        name: a.name,
+                        index: i,
+                      })
+                    }
+                    title={a.name + "[" + i + "] = " + v + "　更新履歴"}
                   >
                     {role === "red"
                       ? v

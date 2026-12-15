@@ -31,6 +31,9 @@ monaco.editor.defineTheme("vision", {
   },
 });
 let live: monaco.editor.IStandaloneCodeEditor | undefined;
+export function currentLine() {
+  return live?.getPosition()?.lineNumber ?? 1;
+}
 export function find() {
   void live?.getAction("actions.find")?.run();
 }
@@ -80,6 +83,11 @@ export function CodeEditor({
     markers.current = editor.createDecorationsCollection();
     editor.onMouseDown((e) => {
       const { type, position } = e.target;
+      if (position && e.event.altKey) {
+        editor.setPosition(position);
+        useSession.getState().inspectHistory({ line: position.lineNumber });
+        return;
+      }
       if (
         position &&
         (type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN ||

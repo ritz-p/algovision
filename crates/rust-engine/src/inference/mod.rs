@@ -1,5 +1,6 @@
 //! Derive renderer hints from the AST and the operations that actually ran.
 //! Uncertain or ambiguous cases are left to the standard array/matrix renderer.
+mod advanced;
 mod facts;
 mod patterns;
 mod structures;
@@ -290,6 +291,11 @@ pub fn annotate(block: &Block, events: &mut [Event]) {
     {
         return;
     }
+    let advanced = if facts.binaries.len() <= 256 {
+        facts.advanced()
+    } else {
+        None
+    };
     let mut observed = observe(events);
     for event in main_events(events.iter_mut()) {
         if let Action::ArrayCreated {
@@ -297,6 +303,17 @@ pub fn annotate(block: &Block, events: &mut [Event]) {
         } = &mut event.action
         {
             if let Some(o) = observed.remove(name) {
+                if let Some((target, mode, reason, fields)) = &advanced {
+                    if hint.is_none() && name == target && facts.declarations.get(name) == Some(&1)
+                    {
+                        *hint = Some(ViewHint {
+                            mode,
+                            reason,
+                            fields: fields.clone(),
+                        });
+                        continue;
+                    }
+                }
                 if hint.is_none() {
                     *hint = facts.infer(name, value, &o)
                 }

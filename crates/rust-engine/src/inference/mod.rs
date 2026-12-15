@@ -1,6 +1,7 @@
 //! Derive renderer hints from the AST and the operations that actually ran.
 //! Uncertain or ambiguous cases are left to the standard array/matrix renderer.
 mod facts;
+mod patterns;
 mod structures;
 mod traversal;
 use algovision_trace::{Action, Event, Value, ViewHint};
@@ -211,6 +212,11 @@ impl Facts<'_> {
             return None;
         }
         if let Value::Matrix { data, cols } = value {
+            if o.read {
+                if let Some(h) = self.table_pattern(n, data.len() / cols == *cols, o.write) {
+                    return Some(h);
+                }
+            }
             if o.read && !o.write {
                 if let Some(h) = self.neighbors(n, data, *cols) {
                     return Some(h);
@@ -223,6 +229,11 @@ impl Facts<'_> {
         }
         if o.read && o.write {
             if let Some(h) = self.dynamic_tree(n).or_else(|| self.forest(n)) {
+                return Some(h);
+            }
+        }
+        if o.read {
+            if let Some(h) = self.sequence_pattern(n) {
                 return Some(h);
             }
         }
@@ -270,7 +281,13 @@ pub fn annotate(block: &Block, events: &mut [Event]) {
     let mut facts = Facts::default();
     facts.visit_block(block);
     // Bound the work of joining structural relationships on unusually large inputs.
-    if facts.defs.len() + facts.stores.len() + facts.matrices.len() + facts.calls.len() > 384 {
+    if facts.defs.len()
+        + facts.stores.len()
+        + facts.matrices.len()
+        + facts.calls.len()
+        + facts.paired.len()
+        > 384
+    {
         return;
     }
     let mut observed = observe(events);
@@ -280,7 +297,9 @@ pub fn annotate(block: &Block, events: &mut [Event]) {
         } = &mut event.action
         {
             if let Some(o) = observed.remove(name) {
-                *hint = facts.infer(name, value, &o)
+                if hint.is_none() {
+                    *hint = facts.infer(name, value, &o)
+                }
             }
         }
     }

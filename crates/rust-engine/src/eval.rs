@@ -126,6 +126,15 @@ impl Machine<'_> {
             },
             Expr::Paren(p) => self.eval(&p.expr),
             Expr::Unary(u) => match u.op {
+                syn::UnOp::Deref(_) => match &*u.expr {
+                    Expr::Path(_)
+                        if self.variable(&ident(&u.expr)?, s)?.shape == Shape::Reference =>
+                    {
+                        self.eval(&u.expr)
+                    }
+                    Expr::MethodCall(m) if m.method == "unwrap" => self.eval(&u.expr),
+                    _ => Err(err(s, "参照引数が必要です")),
+                },
                 syn::UnOp::Neg(_) => Ok(Value::Int(-self.integer(&u.expr)?)),
                 syn::UnOp::Not(_) => Ok(Value::Bool(!boolean(self.eval(&u.expr)?, s)?)),
                 _ => Err(err(s, "未対応の単項演算です")),
@@ -151,6 +160,12 @@ impl Machine<'_> {
                 self.eval(&array)
             }
             Expr::Repeat(r) => self.repeat(r),
+            Expr::Field(f) => {
+                let (name, index) = self.field(f)?;
+                let value = self.array(&name, s)?[index];
+                self.emit(s, Action::ArrayRead { name, index, value })?;
+                Ok(Value::Int(value))
+            }
             Expr::Index(i) => {
                 let (name, index) = self.cell(i)?;
                 let data = match &self.variable(&name, s)?.value {
@@ -162,6 +177,21 @@ impl Machine<'_> {
                     .ok_or_else(|| err(s, format!("添字 {index} は配列の範囲外です")))?;
                 self.emit(s, Action::ArrayRead { name, index, value })?;
                 Ok(Value::Int(value))
+            }
+            Expr::MethodCall(m) if m.method == "unwrap" && m.args.is_empty() => {
+                let Expr::MethodCall(inner) = &*m.receiver else {
+                    return Err(err(s, "未対応の unwrap です"));
+                };
+                self.container_method(inner, true)?
+                    .ok_or_else(|| err(s, "値がありません"))
+            }
+            Expr::MethodCall(m)
+                if m.method == "is_empty"
+                    || m.method == "contains_key"
+                    || matches!(&*m.receiver,Expr::Path(_) if matches!(self.variable(&ident(&m.receiver)?,s)?.shape,Shape::Map|Shape::Record(_))) =>
+            {
+                self.container_method(m, false)?
+                    .ok_or_else(|| err(s, "値を返す操作が必要です"))
             }
             Expr::MethodCall(m) if m.method == "len" && m.args.is_empty() => {
                 self.length(&m.receiver)

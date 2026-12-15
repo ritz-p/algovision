@@ -17,6 +17,17 @@ enum Kind {
     Bool,
     Vector,
 }
+pub fn integer_type(t: &Type) -> bool {
+    matches!(kind(t), Ok(Kind::Int))
+}
+fn referenced(t: &syn::TypeReference) -> Result<Kind> {
+    if let Type::Slice(a) = t.elem.as_ref() {
+        if integer_type(&a.elem) {
+            return Ok(Kind::Vector);
+        }
+    }
+    kind(&t.elem)
+}
 fn kind(ty: &Type) -> Result<Kind> {
     if let Type::Path(p) = ty {
         if let Some(id) = p.path.get_ident() {
@@ -56,6 +67,9 @@ fn check(ty: &Type, v: &Value, s: Span) -> Result<()> {
 pub fn definitions(file: &syn::File) -> Result<HashMap<String, &ItemFn>> {
     let mut defs = HashMap::new();
     for item in &file.items {
+        if matches!(item, syn::Item::Use(_) | syn::Item::Struct(_)) {
+            continue;
+        }
         let syn::Item::Fn(f) = item else {
             return Err(err(
                 item.span(),
@@ -93,7 +107,11 @@ pub fn definitions(file: &syn::File) -> Result<HashMap<String, &ItemFn>> {
             if n.len() > 80 || !names.insert(n) {
                 return Err(err(arg.span(), "引数名が重複しているか長すぎます"));
             }
-            kind(&p.ty)?;
+            if let Type::Reference(r) = &*p.ty {
+                referenced(r)?;
+            } else {
+                kind(&p.ty)?;
+            }
         }
         if defs.insert(name, f).is_some() {
             return Err(err(sig.span(), "関数名が重複しています"));
@@ -125,14 +143,54 @@ impl Machine<'_> {
         // Evaluate arguments in the caller, including any calls inside those expressions.
         let mut frame = Frame::default();
         let mut args = Vec::new();
+        let mut borrowed = HashMap::<String, bool>::new();
+        let mut write_back = vec![];
         let mut available = self.budget;
         for (p, e) in f.sig.inputs.iter().zip(&c.args) {
             let FnArg::Typed(p) = p else {
                 return Err(err(s, "引数が不正です"));
             };
             let (name, mutable) = binding(&p.pat)?;
-            let value = self.eval(e)?;
-            check(&p.ty, &value, e.span())?;
+            let (value, mutable, fixed, shape) = if let Type::Reference(t) = &*p.ty {
+                let Expr::Reference(r) = e else {
+                    return Err(err(
+                        e.span(),
+                        "参照引数には &変数 または &mut 変数 が必要です",
+                    ));
+                };
+                let original = ident(&r.expr)?;
+                let change = t.mutability.is_some();
+                if change != r.mutability.is_some()
+                    || borrowed.get(&original).is_some_and(|old| *old || change)
+                {
+                    return Err(err(e.span(), "参照の可変性または重複を確認してください"));
+                }
+                borrowed.insert(original.clone(), change);
+                let v = if change {
+                    &*self.writable(&original, s)?
+                } else {
+                    self.variable(&original, s)?
+                };
+                if !matches!(v.shape, Shape::Plain | Shape::Reference)
+                    || !matches!(
+                        (referenced(t)?, &v.value),
+                        (Kind::Int, Value::Int(_))
+                            | (Kind::Bool, Value::Bool(_))
+                            | (Kind::Vector, Value::Array(_))
+                    )
+                {
+                    return Err(err(e.span(), "参照の型と値が異なります"));
+                }
+                let fixed = v.fixed || matches!(&*t.elem, Type::Slice(_));
+                if change {
+                    write_back.push((original, name.clone()))
+                }
+                (v.value.clone(), change, fixed, Shape::Reference)
+            } else {
+                let v = self.eval(e)?;
+                check(&p.ty, &v, e.span())?;
+                (v, mutable, false, Shape::Plain)
+            };
             available = available
                 .checked_sub(cost(&value))
                 .ok_or_else(|| err(s, "引数の記録上限に達しました"))?;
@@ -142,7 +200,8 @@ impl Machine<'_> {
                 Variable {
                     value,
                     mutable,
-                    fixed: false,
+                    fixed,
+                    shape,
                 },
             );
         }
@@ -182,9 +241,20 @@ impl Machine<'_> {
                 result: result.clone(),
             },
         )?;
-        self.frames.pop();
+        let frame = self
+            .frames
+            .pop()
+            .ok_or_else(|| err(s, "関数フレームがありません"))?;
         self.calls.pop();
         self.base = caller_base;
+        for (name, param) in write_back {
+            let value = frame.vars[&param].value.clone();
+            let dst = self.writable(&name, s)?;
+            if dst.value != value {
+                dst.value = value.clone();
+                self.emit(s, Action::VariableChanged { name, value })?;
+            }
+        }
         Ok(result)
     }
 }

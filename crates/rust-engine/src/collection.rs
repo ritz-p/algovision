@@ -17,6 +17,17 @@ impl Machine<'_> {
             return Err(err(s, "二次元配列が必要です"));
         }
         let name = ident(&i.expr)?;
+        match &self.variable(&name, s)?.shape {
+            Shape::Map => {
+                let key = self.map_key(&i.index)?;
+                let idx = self
+                    .map_index(&name, key, s)?
+                    .ok_or_else(|| err(s, "キーが見つかりません"))?;
+                return Ok((name, idx));
+            }
+            Shape::Record(_) => return Err(err(s, "フィールド名を指定してください")),
+            _ => (),
+        }
         let index = self.index(&i.index)?;
         self.array(&name, s)?;
         Ok((name, index))

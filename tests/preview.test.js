@@ -71,3 +71,33 @@ it("比較中に通常の評価を割り込ませず、閉じた後に保留し�
   expect(execute).toHaveBeenCalledWith("new");
   expect(execute).toHaveBeenCalledTimes(1);
 });
+it("要点間の行で停止し、再開するとループ内で再度停止する", async () => {
+  execute.mockResolvedValueOnce({
+    Ok: [
+      "LineExecuted",
+      "LineExecuted",
+      "LineExecuted",
+      "ExecutionFinished",
+    ].map((kind, i) => ({
+      kind,
+      scope: 0,
+      line: [2, 4, 4, 6][i],
+      step: i + 1,
+    })),
+  });
+  session().toggleBreak(4);
+  await session().run();
+  session().tick();
+  expect(session()).toMatchObject({ playing: false, stoppedAt: 4, step: 2 });
+  session().toggle();
+  session().tick();
+  expect(session()).toMatchObject({ playing: false, stoppedAt: 4, step: 3 });
+  session().clearBreaks();
+  session().toggle();
+  session().tick();
+  expect(session()).toMatchObject({
+    playing: false,
+    step: 4,
+    stoppedAt: undefined,
+  });
+});

@@ -701,3 +701,21 @@ th {
     height: 32px;
   }
 }
+.monaco-editor .break-dot:after {
+  content: "";
+  width: 11px;
+  height: 11px;
+  display: block;
+  border-radius: 50%;
+  background: #ff657c;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+.monaco-editor .break-line {
+  background: #ff657c14;
+}
+.monaco-editor .margin-view-overlays .line-numbers {
+  cursor: pointer;
+}

@@ -1,6 +1,6 @@
 import { infer } from "./visualization/infer";
 import { preview } from "./visualization/model";
-import { jump, stops } from "./playback/focus";
+import { jump, stops, breakpoint } from "./playback/focus";
 import { create } from "zustand";
 import { execute, cancel } from "./engine";
 import { samples } from "./samples";
@@ -9,6 +9,10 @@ import type { Diagnostic } from "./playback/types";
 
 type Session = {
   sample: number;
+  breaks: number[][];
+  toggleBreak: (line: number) => void;
+  clearBreaks: () => void;
+  stoppedAt?: number;
   views: ReturnType<typeof infer>;
   auto: boolean;
   comparing: boolean;
@@ -45,6 +49,7 @@ const clean = {
   playing: false,
   busy: false,
   error: undefined,
+  stoppedAt: undefined,
 };
 export const useSession = create<Session>((set, get) => ({
   ...clean,
@@ -68,6 +73,27 @@ export const useSession = create<Session>((set, get) => ({
       void get().run(true);
   },
   sample: 0,
+  breaks: samples.map(() => []),
+  toggleBreak(line) {
+    const { sample, breaks } = get();
+    const list = breaks[sample];
+    set({
+      breaks: breaks.map((b, i) =>
+        i !== sample
+          ? b
+          : list.includes(line)
+            ? list.filter((l) => l !== line)
+            : [...list, line],
+      ),
+      stoppedAt: undefined,
+    });
+  },
+  clearBreaks() {
+    set({
+      breaks: get().breaks.map((b, i) => (i === get().sample ? [] : b)),
+      stoppedAt: undefined,
+    });
+  },
   source: samples[0].source,
   drafts: samples.map((s) => s.source),
   speed: 1,
@@ -84,6 +110,8 @@ export const useSession = create<Session>((set, get) => ({
     generation++;
     const drafts = get().drafts.slice();
     drafts[get().sample] = source;
+    if (source.split("\n").length !== get().source.split("\n").length)
+      get().clearBreaks();
     set({ ...clean, source, drafts });
     // Debounce edits, leaving manual execution, sample changes and stop in control.
     if (get().auto) {
@@ -143,7 +171,7 @@ export const useSession = create<Session>((set, get) => ({
   stop() {
     generation++;
     if (get().busy) cancel();
-    set({ busy: false, playing: false, step: 0 });
+    set({ busy: false, playing: false, step: 0, stoppedAt: undefined });
   },
   toggle() {
     const { playing, history, step, busy } = get();
@@ -152,10 +180,15 @@ export const useSession = create<Session>((set, get) => ({
       void get().run();
       return;
     }
-    set({ playing: !playing, step: step === history.events.length ? 0 : step });
+    set({
+      stoppedAt: undefined,
+      playing: !playing,
+      step: step === history.events.length ? 0 : step,
+    });
   },
   seek(step) {
     set({
+      stoppedAt: undefined,
       step: Math.max(
         0,
         Math.min(get().history.events.length, Math.round(step)),
@@ -172,6 +205,16 @@ export const useSession = create<Session>((set, get) => ({
         : get().focus
           ? jump(get().points, step, 1)
           : Math.min(history.events.length, step + 1);
-    set({ step: next, playing: next < history.events.length });
+    const { breaks, sample } = get();
+    const hit = breakpoint(history.events, step, next, breaks[sample]);
+    if (hit) {
+      set({ step: hit.step, playing: false, stoppedAt: hit.line });
+      return;
+    }
+    set({
+      step: next,
+      playing: next < history.events.length,
+      stoppedAt: undefined,
+    });
   },
 }));

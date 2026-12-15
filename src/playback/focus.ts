@@ -6,6 +6,15 @@ export function stops(events: Event[], spec?: Binding, tree = false) {
   const roles = spec?.fields ?? {};
   const updates = [
     roles.seen,
+    roles.terminal,
+    roles.next,
+    roles.red,
+    roles.frontier,
+    roles.chosen,
+    roles.matched,
+    roles.prefix,
+    roles.other,
+    roles.parent,
     roles.head,
     roles.root,
     roles.left,
@@ -30,6 +39,8 @@ export function stops(events: Event[], spec?: Binding, tree = false) {
         e.kind === "ExecutionFinished"
       );
     switch (e.kind) {
+      case "ArrayRead":
+        return !!roles.segment && e.name === spec?.name;
       case "ArrayCreated":
         return !spec || e.name === spec.name;
       case "ArrayWrite":
@@ -97,4 +108,16 @@ export function jump(points: number[], step: number, dir: number) {
     else hi = mid;
   }
   return dir > 0 ? (points[lo] ?? step) : (points[lo - 1] ?? 0);
+}
+export function breakpoint(
+  events: Event[],
+  step: number,
+  next: number,
+  lines: number[],
+) {
+  if (!lines.length) return;
+  for (let i = step; i < next; i++) {
+    const e = events[i];
+    if (e.kind === "LineExecuted" && lines.includes(e.line)) return e;
+  }
 }

@@ -231,9 +231,12 @@ export function extrema(events: Event[], all: Event[]): Binding | undefined {
 export function reversal(events: Event[], all: Event[]): Binding | undefined {
   type Read = Extract<Event, { kind: "ArrayRead" }>;
   const copies = new Map<number, Read>();
+  const active = new Map<string, { id: number; scope: number }[]>();
+  const reads = new Map<number, number>();
   const arrays = new Map<
-    string,
+    number,
     {
+      name: string;
       size: number;
       done: Set<number>;
       invalid: boolean;
@@ -249,8 +252,18 @@ export function reversal(events: Event[], all: Event[]): Binding | undefined {
     return from?.length === 1 ? from[0] : undefined;
   };
   for (const e of events) {
+    if (e.kind === "ScopeExited") {
+      for (const stack of active.values())
+        while (stack.at(-1)?.scope === e.scope) stack.pop();
+    }
+    if (e.kind === "ArrayCreated" || e.kind === "VariableDeclared") {
+      const stack = active.get(e.name) ?? [];
+      stack.push({ id: e.step, scope: e.scope });
+      active.set(e.name, stack);
+    }
     if (e.kind === "ArrayCreated" && Array.isArray(e.value)) {
-      arrays.set(e.name, {
+      arrays.set(e.step, {
+        name: e.name,
         size: e.value.length,
         done: new Set(),
         invalid: false,
@@ -262,7 +275,10 @@ export function reversal(events: Event[], all: Event[]): Binding | undefined {
       if (r && e.value === r.value) copies.set(e.step, r);
     }
     if (!("name" in e)) continue;
-    const a = arrays.get(e.name);
+    const id = active.get(e.name)?.at(-1)?.id;
+    if (!id) continue;
+    if (e.kind === "ArrayRead") reads.set(e.step, id);
+    const a = arrays.get(id);
     if (!a || a.invalid) continue;
     if (e.kind === "VariableChanged" || e.kind === "ArrayRemove")
       a.invalid = true;
@@ -270,7 +286,12 @@ export function reversal(events: Event[], all: Event[]): Binding | undefined {
     let left, right;
     if (e.kind === "ArrayWrite") {
       const r = origin(e);
-      if (!r || r.name !== e.name || e.value !== r.value) {
+      if (
+        !r ||
+        reads.get(r.step) !== id ||
+        r.name !== e.name ||
+        e.value !== r.value
+      ) {
         a.invalid = true;
         continue;
       }
@@ -295,15 +316,16 @@ export function reversal(events: Event[], all: Event[]): Binding | undefined {
     if (left + right !== a.size - 1 || a.done.has(k)) a.invalid = true;
     if (left !== right) a.done.add(k);
   }
-  for (const [name, a] of arrays)
+  for (const [id, a] of arrays)
     if (
+      active.get(a.name)?.at(-1)?.id === id &&
       a.size >= 4 &&
       !a.invalid &&
       !a.pending &&
       a.done.size === Math.floor(a.size / 2)
     )
       return {
-        name,
+        name: a.name,
         mode: "cells",
         origin: "auto",
         fields: { method: "reverse" },

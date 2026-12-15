@@ -42,3 +42,25 @@ fn receiver_inside_macros() {
         .iter()
         .any(|e| matches!(&e.action,Action::Output{text} if text=="7 [7, 8]")));
 }
+#[test]
+fn enums_in_macros_and_method_chains() {
+    let src = r#"enum Mode{Keep, Double} struct Counter {value:i32}
+impl Counter{
+ fn get(&self)->i32{self.value}
+ fn twice(&self)->i32{self.get()*2}
+ fn add(&mut self){self.value+=1;}
+ fn update(&mut self){ self.add(); }
+}
+fn main(){
+ let mut c=Counter{value:6};
+ c.update();
+ let m=Mode::Double;
+ let tags=vec![Mode::Keep,Mode::Double];
+ println!("{} {} {:?}",m==Mode::Double,c.twice(),tags);
+}"#;
+    assert!(execute(src)
+        .unwrap()
+        .iter()
+        .any(|e| matches!(&e.action,Action::Output{text} if text=="true 14 [0, 1]")));
+    assert!(execute(&src.replace("update(&mut self)", "update(&self)")).is_err());
+}

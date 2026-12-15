@@ -2,6 +2,19 @@ export type Value = number | boolean | number[];
 type Access = { name: string; index: number; label?: string | null };
 type Action =
   | {
+      kind: "FunctionEntered";
+      id: number;
+      parent: number;
+      function: string;
+      args: [string, Value][];
+    }
+  | {
+      kind: "FunctionReturned";
+      id: number;
+      function: string;
+      result: Value | null;
+    }
+  | {
       kind:
         | "LineExecuted"
         | "LoopStarted"
@@ -17,6 +30,7 @@ type Action =
       name: string;
       value: number[] | { data: number[]; cols: number };
       fixed: boolean;
+      hint?: { mode: string; reason: string; fields: Record<string, string> };
     }
   | { kind: "ArrayRead"; name: string; index: number; value: number }
   | { kind: "ArrayWrite"; name: string; index: number; value: number | null }
@@ -50,6 +64,10 @@ export type Variable = {
   changed: number;
 };
 export type State = {
+  calls: {
+    entry: Extract<Event, { kind: "FunctionEntered" }>;
+    caller: Variable[];
+  }[];
   vars: Variable[];
   comparisons: number;
   swaps: number;

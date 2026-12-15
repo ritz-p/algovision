@@ -1,6 +1,8 @@
 //! Bounded evaluator. Only main is an entry point; no code generation.
+mod calls;
 mod collection;
 mod eval;
+mod inference;
 mod statement;
 use algovision_trace::{Action, Diagnostic, Event, Location, Value};
 use proc_macro2::Span;
@@ -56,14 +58,18 @@ struct Frame {
     id: usize,
     vars: HashMap<String, Variable>,
 }
-struct Machine {
+struct Machine<'a> {
+    functions: HashMap<String, &'a syn::ItemFn>,
+    calls: Vec<usize>,
+    base: usize,
+    returning: Option<(Span, Option<Value>)>,
     events: Vec<Event>,
     frames: Vec<Frame>,
     sequence: usize,
     budget: usize,
     start: Instant,
 }
-impl Machine {
+impl Machine<'_> {
     fn emit(&mut self, s: Span, a: Action) -> Result<()> {
         if self.events.len() >= MAX_EVENTS || self.start.elapsed().as_secs() >= 2 {
             return Err(err(
@@ -84,6 +90,10 @@ impl Machine {
                 value: Value::Matrix { data, .. },
                 ..
             } => data.len() * 16,
+            Action::FunctionEntered { args, .. } => args.iter().map(|(_, v)| calls::cost(v)).sum(),
+            Action::FunctionReturned {
+                result: Some(v), ..
+            } => calls::cost(v),
             Action::Output { text } => text.len(),
             _ => 0,
         };
@@ -100,15 +110,14 @@ impl Machine {
         Ok(())
     }
     fn variable(&self, n: &str, s: Span) -> Result<&Variable> {
-        self.frames
+        self.frames[self.base..]
             .iter()
             .rev()
             .find_map(|f| f.vars.get(n))
             .ok_or_else(|| err(s, format!("変数 {n} が見つかりません")))
     }
     fn writable(&mut self, n: &str, s: Span) -> Result<&mut Variable> {
-        let v = self
-            .frames
+        let v = self.frames[self.base..]
             .iter_mut()
             .rev()
             .find_map(|f| f.vars.get_mut(n))
@@ -133,6 +142,7 @@ impl Machine {
                 name: n.clone(),
                 value: v.value.clone(),
                 fixed: v.fixed,
+                hint: None,
             },
             _ => Action::VariableDeclared {
                 name: n.clone(),
@@ -165,50 +175,49 @@ fn check_depth(stream: proc_macro2::TokenStream, depth: usize) -> Result<()> {
 }
 
 pub fn execute(src: &str) -> Result<Vec<Event>> {
+    if src.len() > MAX_SOURCE {
+        return Err(err(Span::call_site(), "ソースは 32 KiB 以内にしてください"));
+    }
+    // The interpreter has nested Rust calls of its own. Keep stack space independent
+    // of the platform's default thread size, including debug builds.
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(32 * 1024 * 1024)
+            .spawn_scoped(scope, || run(src))
+            .map_err(|_| err(Span::call_site(), "評価スレッドを開始できません"))?
+            .join()
+            .map_err(|_| err(Span::call_site(), "評価中にエラーが発生しました"))?
+    })
+}
+fn run(src: &str) -> Result<Vec<Event>> {
+    if let Ok(stream) = src.parse::<proc_macro2::TokenStream>() {
+        check_depth(stream, 0)?;
+    }
+    let file = syn::parse_file(src).map_err(syntax)?;
+    let functions = calls::definitions(&file)?;
+    let main = *functions
+        .get("main")
+        .ok_or_else(|| err(file.span(), "fn main() が必要です"))?;
     let mut vm = Machine {
+        functions,
+        calls: vec![],
+        base: 0,
+        returning: None,
         events: vec![],
         frames: vec![Frame::default()],
         sequence: 0,
         budget: MAX_BYTES,
         start: Instant::now(),
     };
-    if src.len() > MAX_SOURCE {
-        return Err(err(Span::call_site(), "ソースは 32 KiB 以内にしてください"));
+    vm.block(&main.block, false)?;
+    if let Some((at, Some(_))) = vm.returning {
+        return Err(err(at, "main から値を返すことはできません"));
     }
-    if let Ok(stream) = src.parse::<proc_macro2::TokenStream>() {
-        check_depth(stream, 0)?;
-    }
-    let file = syn::parse_file(src).map_err(syntax)?;
-    let [syn::Item::Fn(main)] = file.items.as_slice() else {
-        let s = file
-            .items
-            .iter()
-            .find(|i| !matches!(i,syn::Item::Fn(f) if f.sig.ident=="main"))
-            .map_or(file.span(), Spanned::span);
-        return Err(err(s, "未対応: fn main() を 1 つだけ定義してください"));
-    };
-    let sig = &main.sig;
-    if sig.ident != "main"
-        || !sig.inputs.is_empty()
-        || sig.asyncness.is_some()
-        || sig.unsafety.is_some()
-        || sig.constness.is_some()
-        || sig.abi.is_some()
-        || !sig.generics.params.is_empty()
-        || !matches!(sig.output, syn::ReturnType::Default)
-        || !main.attrs.is_empty()
-        || !file.attrs.is_empty()
-    {
-        return Err(err(
-            sig.span(),
-            "未対応: 引数と戻り値がない fn main() のみ実行できます",
-        ));
-    }
-    vm.block(&main.block)?;
     vm.emit(
         main.block.brace_token.span.close(),
         Action::ExecutionFinished,
     )?;
+    inference::annotate(&main.block, &mut vm.events);
     Ok(vm.events)
 }
 

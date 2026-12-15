@@ -1,4 +1,3 @@
-// @viz maze wall current=u distance=dist path=path frontier=q goal=goal
 fn main() {
     let wall = [
         [0,0,0,1,0,0,0],

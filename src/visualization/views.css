@@ -239,3 +239,64 @@ footer .focus-toggle[aria-pressed="true"] {
     transform: translateY(-32px);
   }
 }
+.preview-control,
+.scratch-button,
+.inference,
+.cost-strip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+.preview-control {
+  cursor: pointer;
+  color: #b7c6df;
+  margin-right: 6px;
+}
+.scratch-button[aria-pressed="true"] {
+  color: var(--mint);
+}
+.inference {
+  color: #98c7fa;
+  cursor: help;
+  font-weight: 500;
+  border-bottom: 1px dotted #6685ad;
+  white-space: nowrap;
+}
+.cost-strip {
+  background: #151d2b;
+  border-top: 1px solid #27334a;
+  padding: 6px 14px;
+  gap: 18px;
+  white-space: nowrap;
+  color: #b8c9e4;
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+.cost-strip span:first-child {
+  color: var(--yellow);
+  margin-right: auto;
+}
+.cost-strip span.updated:first-child {
+  color: var(--purple);
+}
+.cost-strip b {
+  font: 600 14px var(--mono);
+  color: var(--mint);
+  margin-left: 4px;
+}
+.scene .cost-label {
+  paint-order: stroke;
+  stroke: #111622;
+  stroke-width: 4px;
+}
+@container (max-width:420px) {
+  .inference {
+    display: none;
+  }
+  .cost-strip {
+    gap: 9px;
+    font-size: 11px;
+    padding: 5px 8px;
+  }
+}

@@ -1,6 +1,8 @@
+import { indexCalls } from "./calls";
 import type { Event, State, Variable } from "./types";
 
 const initial = (): State => ({
+  calls: [],
   vars: [],
   comparisons: 0,
   swaps: 0,
@@ -10,6 +12,7 @@ const initial = (): State => ({
 });
 const copy = (s: State): State => ({
   ...s,
+  calls: s.calls.slice(),
   vars: s.vars.slice(),
   outputs: s.outputs.slice(),
 });
@@ -21,6 +24,28 @@ function swap<T>(a: T[], i: number, j: number) {
 // Mutate only the private working state. All values shared by checkpoints are immutable.
 export function apply(s: State, e: Event) {
   switch (e.kind) {
+    case "FunctionEntered":
+      s.calls.push({ entry: e, caller: s.vars });
+      s.vars = e.args.map(([name, value]) => ({
+        scope: e.id,
+        name,
+        value,
+        changed: e.step,
+        type: Array.isArray(value)
+          ? "Vec<int>"
+          : typeof value === "number"
+            ? "int"
+            : "bool",
+        keys: Array.isArray(value) ? value.map((_, i) => i) : undefined,
+      }));
+      break;
+    case "FunctionReturned": {
+      const saved = s.calls.pop();
+      if (!saved || saved.entry.id !== e.id)
+        throw new Error("呼び出しの対応が不正です");
+      s.vars = saved.caller.slice();
+      break;
+    }
     case "VariableDeclared":
     case "ArrayCreated": {
       const matrix =
@@ -103,7 +128,9 @@ export function apply(s: State, e: Event) {
 export class History {
   private checkpoints = new Map<number, State>();
   private interval = 128;
+  readonly tree: ReturnType<typeof indexCalls>;
   constructor(readonly events: Event[]) {
+    this.tree = indexCalls(events);
     const state = initial();
     this.checkpoints.set(0, copy(state));
     events.forEach((e, i) => {
@@ -132,14 +159,16 @@ export class History {
 export function duration(event: Event | undefined, speed: number) {
   if (!speed) return 0;
   const ms =
-    event?.kind === "ArraySwap"
-      ? 620
-      : event?.kind === "Comparison"
-        ? 560
-        : event?.kind === "ArrayWrite" || event?.kind === "ArrayRemove"
-          ? 400
-          : event?.kind === "ArrayRead"
-            ? 180
-            : 85;
+    event?.kind === "FunctionEntered" || event?.kind === "FunctionReturned"
+      ? 720
+      : event?.kind === "ArraySwap"
+        ? 620
+        : event?.kind === "Comparison"
+          ? 560
+          : event?.kind === "ArrayWrite" || event?.kind === "ArrayRemove"
+            ? 400
+            : event?.kind === "ArrayRead"
+              ? 180
+              : 85;
   return ms / speed;
 }

@@ -1,4 +1,3 @@
-// @viz cells data range=lo,hi current=mid target=key found=hit
 fn main() {
     let data = [2, 5, 8, 12, 15, 19, 24, 30, 42];
     let key = 24;

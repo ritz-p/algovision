@@ -1,3 +1,9 @@
+import quick from "../examples/quick_sort.rs?raw";
+import merge from "../examples/merge_sort.rs?raw";
+import fibonacci from "../examples/fibonacci.rs?raw";
+import dijkstra from "../examples/dijkstra.rs?raw";
+import astar from "../examples/astar.rs?raw";
+import astarMaze from "../examples/astar_maze.rs?raw";
 import linear from "../examples/linear.rs?raw";
 import binary from "../examples/binary.rs?raw";
 import stack from "../examples/stack.rs?raw";
@@ -21,6 +27,14 @@ export const samples = [
   { name: "二分探索木", file: "tree.rs", source: tree },
   { name: "幅優先探索", file: "bfs.rs", source: bfs },
   { name: "深さ優先探索", file: "dfs.rs", source: dfs },
+  { name: "ダイクストラ法", file: "dijkstra.rs", source: dijkstra },
+  { name: "A* 探索", file: "astar.rs", source: astar },
   { name: "迷路の最短経路", file: "maze.rs", source: maze },
+  { name: "迷路の A* 探索", file: "astar_maze.rs", source: astarMaze },
   { name: "ナップサック DP", file: "knapsack.rs", source: knapsack },
+  { name: "クイックソート", file: "quick_sort.rs", source: quick },
+  { name: "マージソート", file: "merge_sort.rs", source: merge },
+  { name: "フィボナッチ数列", file: "fibonacci.rs", source: fibonacci },
+  { name: "自由入力", file: "main.rs", source: "fn main() {\n    \n}\n" },
 ];
+export const scratch = samples.length - 1;

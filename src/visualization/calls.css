@@ -1,0 +1,141 @@
+.call-scroll {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  background: radial-gradient(#253146 0.7px, transparent 0.9px) 0 0/16px 16px;
+}
+.call-scroll svg {
+  display: block;
+}
+.call-node {
+  position: absolute;
+  height: 41px;
+  text-align: center;
+  border-radius: 7px;
+  background: #1b2a43;
+  border: 1px solid #45659a;
+  color: #a9c7ff;
+  overflow: hidden;
+}
+.call-node.returned {
+  background: #132d2e;
+  color: var(--mint);
+  border-color: #34766c;
+}
+.call-node.running {
+  background: #382f21;
+  color: var(--yellow);
+  border-color: var(--yellow);
+}
+.call-node.selected {
+  box-shadow:
+    0 0 0 2px #f5bd5160,
+    0 0 15px #f5bd5122;
+}
+.call-node button,
+.call-node span {
+  display: block;
+  border: none;
+  background: transparent;
+  width: 100%;
+  height: 19px;
+  font: 12px/19px var(--mono);
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: inherit;
+  padding: 0 3px;
+}
+.call-node button:first-child {
+  font-weight: bold;
+  color: var(--ink);
+}
+.call-node button:hover {
+  background: #ffffff15;
+  text-decoration: underline;
+}
+.call-node span {
+  font:
+    11px/18px "Yu Gothic UI",
+    sans-serif;
+}
+.call-metrics,
+.frame-path {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--muted);
+}
+.call-metrics {
+  gap: 14px;
+  padding: 0 16px;
+  min-height: 30px;
+  border-bottom: 1px solid #212d40;
+}
+.call-metrics b {
+  color: #aecbff;
+  font: 600 13px var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.call-metrics strong {
+  color: var(--ink);
+}
+.tree-key {
+  color: var(--yellow);
+}
+.tree-key:last-child {
+  color: var(--mint);
+}
+.tree-help {
+  font-size: 11px;
+}
+.frame-path {
+  gap: 6px;
+  overflow-x: auto;
+}
+.frame-path::-webkit-scrollbar {
+  height: 3px;
+}
+.frame-path button {
+  padding: 0 2px;
+  height: 24px;
+  color: var(--muted);
+  flex: none;
+}
+.frame-path button:last-child {
+  color: var(--yellow);
+}
+.visual button.tree-switch {
+  height: 25px;
+  font-size: 12px;
+  padding: 0 8px;
+  border: 1px solid #3c516e;
+  color: #accaff;
+}
+@container (max-width:530px) {
+  .tree-key,
+  .tree-help {
+    display: none;
+  }
+  .call-metrics {
+    gap: 8px;
+  }
+}
+.call-scroll.compact .call-node {
+  height: 34px;
+}
+.call-scroll.compact .call-node button,
+.call-scroll.compact .call-node span {
+  height: 16px;
+  line-height: 16px;
+}
+.call-node.returned.selected {
+  box-shadow:
+    0 0 0 2px #5be2be75,
+    0 0 13px #5be2be20;
+}

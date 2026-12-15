@@ -1,4 +1,3 @@
-// @viz tree tree current=i path=path target=key found=hit
 fn main() {
     let tree = [8, 4, 12, 2, 6, 10, 14, 1, 3, 5, 7];
     let key = 5;

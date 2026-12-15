@@ -1,4 +1,3 @@
-// @viz grid dp
 fn main() {
     let weight = [2, 3, 4, 5];
     let value = [3, 4, 5, 8];

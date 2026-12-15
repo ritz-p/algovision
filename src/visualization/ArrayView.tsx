@@ -1,3 +1,5 @@
+import { CallTree } from "./CallTree";
+import type { State } from "../playback/types";
 import { useEffect, useRef, useState } from "react";
 import {
   ChartColumn,
@@ -12,7 +14,6 @@ import { detail, labels } from "../playback/describe";
 import { useSession } from "../store";
 import {
   arrayFocus,
-  binding,
   colors,
   highlights,
   modes,
@@ -22,6 +23,7 @@ import {
   type ViewProps,
 } from "./model";
 import { Sequence } from "./Sequence";
+import { CostStrip } from "./CostStrip";
 import { Network } from "./Network";
 import { Grid } from "./Grid";
 import "./views.css";
@@ -264,6 +266,13 @@ function summary({ v, event, info, mode }: ViewProps) {
       notes.push("距離 " + info.distance[info.goal]);
     if (info.frontier.length && !info.path.length)
       notes.push("待機 [" + info.frontier.join(", ") + "]");
+    if (
+      mode === "graph" &&
+      info.distance.length > 0 &&
+      info.goal !== undefined &&
+      info.distance[info.goal] >= 0
+    )
+      notes.unshift("ゴールまで " + info.distance[info.goal]);
     if (mode === "maze" && info.path.length)
       notes.push("経路 " + info.path.length + " マス");
     else if (info.path.length)
@@ -289,17 +298,29 @@ function summary({ v, event, info, mode }: ViewProps) {
   return notes.join("　·　");
 }
 export function ArrayView({
+  calls,
   vars,
   event,
 }: {
+  calls: State["calls"];
   vars: Variable[];
   event?: Event;
 }) {
-  const { source } = useSession();
-  const spec = binding(source);
+  const { views, source, history } = useSession();
+  const spec = views.primary;
+  const [manualTree, showTree] = useState<boolean | undefined>();
+  const tree = history.tree;
+  const hasCalls = tree.nodes.length > 0;
+  const showCalls =
+    hasCalls && (manualTree ?? (tree.automatic && spec?.origin !== "comment"));
   const [choice, select] = useState("");
   const [override, setMode] = useState<Mode | "">("");
   const [expanded, expand] = useState(false);
+  useEffect(() => {
+    showTree(undefined);
+    select("");
+    setMode("");
+  }, [source]);
   const arrays = vars.filter(
     (v, i): v is ArrayVar =>
       Array.isArray(v.value) &&
@@ -310,7 +331,7 @@ export function ArrayView({
     arrays.find((v) => v.name === spec?.name) ??
     arrays.find((v) => highlights(event, v.name).length) ??
     arrays[0];
-  const bound = spec && spec.name === v?.name ? spec : undefined;
+  const bound = v ? views.byName.get(v.name) : undefined;
   const mode = override || bound?.mode || (v?.cols ? "grid" : "bars");
   const info = overlay(vars, bound);
   const context = v ? summary({ v, event, mode, info }) : "";
@@ -335,8 +356,24 @@ export function ArrayView({
     <section className={"visual" + (expanded ? " expanded-view" : "")}>
       <div className="panelhead">
         <ChartColumn size={17} />
-        <span className="view-title">可視化</span>
-        {v && (
+        <span className="view-title">
+          {showCalls
+            ? tree.recursive
+              ? "再帰ツリー"
+              : "呼び出しツリー"
+            : "可視化"}
+        </span>
+        {hasCalls && tree.hasArrays && (
+          <button
+            className="tree-switch"
+            aria-pressed={showCalls}
+            onClick={() => showTree(!showCalls)}
+            title="関数の呼び出しと配列の表示を切り替え"
+          >
+            {showCalls ? "配列を表示" : "ツリーを表示"}
+          </button>
+        )}
+        {!showCalls && v && (
           <label className="choose">
             <span>{v.name}</span>
             <ChevronDown size={14} />
@@ -359,23 +396,56 @@ export function ArrayView({
           </label>
         )}
         <span className="spacer" />
-        <label className="choose layout">
-          <span>{modes[mode]}</span>
-          <ChevronDown size={14} />
-          <select
-            aria-label="表示方法"
-            title="表示方法"
-            value={override}
-            onChange={(e) => setMode(e.target.value as Mode | "")}
+        {showCalls ? (
+          <span
+            className="inference"
+            title={
+              tree.recursive
+                ? "同じ関数が復帰する前に再び呼び出されました"
+                : "ユーザー定義関数の呼び出しを表示"
+            }
           >
-            <option value="">自動選択</option>
-            {Object.entries(modes).map(([key, label]) => (
-              <option key={key} value={key}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
+            {manualTree === undefined ? "自動判定" : "手動"}
+          </span>
+        ) : (
+          v && (
+            <span
+              className="inference"
+              title={
+                override
+                  ? "表示を手動で固定しています"
+                  : (bound?.reason ?? "構造を特定できないため配列の形で表示")
+              }
+            >
+              {override
+                ? "手動"
+                : bound?.origin === "comment"
+                  ? "@viz"
+                  : bound
+                    ? "自動判定"
+                    : "配列表示"}
+            </span>
+          )
+        )}
+        {!showCalls && (
+          <label className="choose layout">
+            <span>{modes[mode]}</span>
+            <ChevronDown size={14} />
+            <select
+              aria-label="表示方法"
+              title="表示方法"
+              value={override}
+              onChange={(e) => setMode(e.target.value as Mode | "")}
+            >
+              <option value="">自動選択</option>
+              {Object.entries(modes).map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <button
           title={expanded ? "元のサイズに戻す" : "可視化を拡大"}
           onClick={() => expand(!expanded)}
@@ -383,49 +453,58 @@ export function ArrayView({
           {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
         </button>
       </div>
-      {v ? (
-        <Drawing
-          key={v.name + v.scope + mode}
-          v={v}
-          mode={mode}
-          event={event}
-          info={info}
-        />
+      {showCalls ? (
+        <CallTree calls={calls} />
       ) : (
-        <div className="empty">
-          <ScanLine size={24} />
-          配列の作成を待っています
-        </div>
-      )}
-      <div className="legend">
-        <div className="instruction" style={{ color }}>
-          {event ? (
-            <>
-              <strong>{labels[event.kind]}</strong>
-              <code title={text}>{text}</code>
-            </>
+        <>
+          {v ? (
+            <Drawing
+              key={v.name + v.scope + mode}
+              v={v}
+              mode={mode}
+              event={event}
+              info={info}
+            />
           ) : (
-            "実行待ち"
+            <div className="empty">
+              <ScanLine size={24} />
+              配列の作成を待っています
+            </div>
           )}
-        </div>
-        <span className="spacer" />
-        {context ? (
-          <code className="context" title={context}>
-            {context}
-          </code>
-        ) : (
-          <span className="key">
-            <i />
-            通常
-            <i className="yellow" />
-            比較
-            <i className="red" />
-            交換
-            <i className="purple" />
-            更新
-          </span>
-        )}
-      </div>
+          {v &&
+            (mode === "graph" || mode === "maze") &&
+            info.distance.length > 0 && <CostStrip info={info} event={event} />}
+          <div className="legend">
+            <div className="instruction" style={{ color }}>
+              {event ? (
+                <>
+                  <strong>{labels[event.kind]}</strong>
+                  <code title={text}>{text}</code>
+                </>
+              ) : (
+                "実行待ち"
+              )}
+            </div>
+            <span className="spacer" />
+            {context ? (
+              <code className="context" title={context}>
+                {context}
+              </code>
+            ) : (
+              <span className="key">
+                <i />
+                通常
+                <i className="yellow" />
+                比較
+                <i className="red" />
+                交換
+                <i className="purple" />
+                更新
+              </span>
+            )}
+          </div>
+        </>
+      )}
     </section>
   );
 }

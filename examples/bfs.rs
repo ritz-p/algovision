@@ -1,4 +1,3 @@
-// @viz graph edges current=u seen=seen frontier=q path=path
 fn main() {
     let edges = [
         [0,1,1,0,0,0,0],

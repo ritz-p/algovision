@@ -14,12 +14,12 @@ import {
   overlay,
   recentReads,
   preview,
-  binding,
   changes,
   arrayFocus,
 } from "../src/visualization/model";
+import { infer } from "../src/visualization/infer";
 function trace(name) {
-  const sample = samples.find((s) => s.source.includes("@viz " + name + " "));
+  const sample = samples.find((s) => s.file === name + ".rs");
   const events = JSON.parse(
     execFileSync(
       "cargo",
@@ -28,7 +28,7 @@ function trace(name) {
     ),
   );
   const h = new History(events),
-    spec = binding(sample.source);
+    spec = infer(sample.source, events).primary;
   return {
     h,
     events,
@@ -38,6 +38,58 @@ function trace(name) {
   };
 }
 describe("可視化と履歴", () => {
+  it("全サンプルで表示指定なしに主対象を推定する", () => {
+    const expected = {
+      bubble_sort: "bars",
+      selection_sort: "bars",
+      insertion_sort: "bars",
+      linear: "cells",
+      binary: "cells",
+      stack: "stack",
+      queue: "queue",
+      tree: "tree",
+      bfs: "graph",
+      dfs: "graph",
+      dijkstra: "graph",
+      astar: "graph",
+      maze: "maze",
+      astar_maze: "maze",
+      knapsack: "grid",
+      quick_sort: "calls",
+      merge_sort: "calls",
+      fibonacci: "calls",
+    };
+    for (const sample of samples.filter((s) => s.file !== "main.rs")) {
+      const id = sample.file.slice(0, -3);
+      expect(sample.source).not.toContain("@viz");
+      const { spec, h } = trace(id);
+      if (expected[id] === "calls") {
+        expect(h.tree.recursive, id).toBe(true);
+        continue;
+      }
+      expect(spec, id).toMatchObject({ origin: "auto", mode: expected[id] });
+    }
+  }, 60000);
+  it("明示指定は実在する変数に限り自動判定よりも優先する", () => {
+    const { events, spec } = trace("astar");
+    expect(infer("// @viz heat unknown", events).primary).toEqual(spec);
+    const manual = infer("// @viz cells dist current=u", events);
+    expect(manual.primary).toMatchObject({
+      name: "dist",
+      mode: "cells",
+      origin: "comment",
+      fields: { current: "u" },
+    });
+    expect(manual.byName.get("edges")).toEqual(spec);
+  });
+  it("A* の候補の評価値と経路を履歴から再生する", () => {
+    const { events, at, spec } = trace("astar");
+    const middle = at(preview(events, spec));
+    expect(middle.current).toBe(4);
+    expect(middle.distance[4] + middle.estimate[4]).toBe(7);
+    expect(middle.path).toEqual([]);
+    expect(at(events.length).path).toEqual([6, 4, 2, 0]);
+  });
   it("直線上に別のノードがある場合だけ迂回する", () => {
     const points = [
       { x: 50, y: 30 },
@@ -48,7 +100,7 @@ describe("可視化と履歴", () => {
     expect(blocked(points, 0, 1)).toBe(false);
   });
   it("検索範囲を実行履歴から復元", () => {
-    const { events, at } = trace("cells data range=lo,hi");
+    const { events, at } = trace("binary");
     const e = events.find((e) => e.kind === "Comparison" && e.left);
     expect(e.left.label).toBe("mid");
     expect(at(e.step)).toMatchObject({ lo: 0, hi: 9, current: 4, target: 24 });
@@ -77,7 +129,7 @@ describe("可視化と履歴", () => {
     }
   });
   it("探索経路と辺はプログラムの変数から決まる", () => {
-    const { at, events, target } = trace("graph");
+    const { at, events, target } = trace("bfs");
     const path = at(events.length).path;
     expect(path).toEqual([6, 4, 1, 0]);
     expect(inPath(path, 1, 4)).toBe(true);
@@ -106,7 +158,7 @@ describe("可視化と履歴", () => {
     expect(points.at(-1)).toBe(events.length);
   });
   it("DP 表の個別セルを復元", () => {
-    const { events, target } = trace("grid");
+    const { events, target } = trace("knapsack");
     const last = target(events.length);
     expect(last.cols).toBe(9);
     expect(last.value[44]).toBe(12);

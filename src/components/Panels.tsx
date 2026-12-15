@@ -14,7 +14,20 @@ import { format, type State, type Variable } from "../playback/types";
 import { detail, labels } from "../playback/describe";
 import { useSession } from "../store";
 
-export function Variables({ vars, step }: { vars: Variable[]; step: number }) {
+export function Variables({
+  vars,
+  step,
+  calls,
+}: {
+  vars: Variable[];
+  step: number;
+  calls: State["calls"];
+}) {
+  const seek = useSession((s) => s.seek);
+  const stack = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (stack.current) stack.current.scrollLeft = stack.current.scrollWidth;
+  }, [calls.length]);
   const [expand, set] = useState("");
   return (
     <section className="variables">
@@ -22,7 +35,27 @@ export function Variables({ vars, step }: { vars: Variable[]; step: number }) {
         <Braces size={16} />
         変数<span className="count">{vars.length}</span>
         <span className="spacer" />
-        <code className="muted">main()</code>
+        <div className="frame-path" ref={stack} aria-label="コールスタック">
+          <code className="muted">main()</code>
+          {calls.map(({ entry }) => (
+            <button
+              key={entry.id}
+              onClick={() => seek(entry.step)}
+              title={detail(entry) + "　呼び出しへ移動"}
+            >
+              ›{" "}
+              <code>
+                {entry.function}(
+                {entry.args
+                  .map(([, v]) =>
+                    Array.isArray(v) ? v.length + "件" : String(v),
+                  )
+                  .join(", ")}
+                )
+              </code>
+            </button>
+          ))}
+        </div>
       </div>
       <div className="scroll">
         <table>

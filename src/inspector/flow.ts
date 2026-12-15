@@ -85,7 +85,8 @@ export function inputs(h: History, o: Origin): Origin[] {
     return values.concat(f.indices ?? []);
   }
   const args = f.args;
-  const cells = o.arg === undefined ? f.cells : args?.[o.arg]?.cells;
+  const argument = o.arg === undefined ? undefined : args?.[o.arg];
+  const cells = o.arg === undefined ? f.cells : argument?.cells;
   if (o.index !== undefined && cells?.[o.index]) return cells[o.index];
   const values = args
     ? o.arg === undefined
@@ -112,14 +113,15 @@ export function inputs(h: History, o: Origin): Origin[] {
         : "name" in source
           ? source.name
           : undefined;
-    if (
-      name &&
-      (f.direct_binding ||
-        args?.[o.arg ?? 0]?.borrow ||
-        !f.expression ||
-        // Older traces only recorded the expression text.
-        f.expression.trim() === name)
-    ) {
+    // Constructed arguments can have just one input (e.g. vec![a[1]; 2]).
+    // Only a direct binding or a borrow preserves the caller's cell index.
+    const direct = argument
+      ? argument.direct_binding || argument.borrow
+      : f.direct_binding ||
+        // Older traces only recorded the expression text for ordinary copies.
+        f.expression?.trim() === name ||
+        (e.kind === "VariableChanged" && !f.expression);
+    if (name && direct) {
       const v = h.at(from.step).vars.findLast((v) => v.name === name);
       if (v?.cells?.[o.index]) return [v.cells[o.index]];
     }

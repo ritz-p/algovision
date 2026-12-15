@@ -12,6 +12,7 @@ export type Flow = {
   guard?: number;
   partial: boolean;
   args?: {
+    direct_binding?: boolean;
     inputs: Origin[];
     cells?: Origin[][];
     borrow?: Borrow;

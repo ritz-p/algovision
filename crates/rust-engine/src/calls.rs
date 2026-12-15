@@ -213,6 +213,7 @@ impl Machine<'_> {
                 .checked_sub(cost_inputs)
                 .ok_or_else(|| err(s, "引数の記録上限に達しました"))?;
             sources.push(algovision_trace::Argument {
+                direct_binding: flow::binding_source(e).is_some(),
                 cells: data.cells,
                 inputs: data.inputs,
                 partial: data.partial,
@@ -288,7 +289,10 @@ impl Machine<'_> {
             let dst = self.writable(&name, s)?;
             if dst.value != value {
                 dst.value = value.clone();
-                self.pending = Inputs::default();
+                self.pending = Inputs {
+                    direct_binding: true,
+                    ..Default::default()
+                };
                 self.add_origin(frame.versions[&param].last);
                 self.emit(s, Action::VariableChanged { name, value })?;
             }

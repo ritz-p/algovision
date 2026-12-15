@@ -128,3 +128,27 @@ fn repeated_rows_snapshot_versions_after_removal_and_swap() {
     assert_eq!(cells[2][0].step, created("r").step);
     assert_eq!(cells[2][0].index, Some(3));
 }
+
+#[test]
+fn repeated_returned_row_uses_return_step_before_writeback() {
+    let events=execute("fn row(x:&mut i32)->Vec<i32>{*x+=1;vec![*x,7]} fn main(){let mut n=1;let m=vec![(row(&mut n));2];}").unwrap();
+    let ret = events
+        .iter()
+        .find(|e| matches!(e.action, Action::FunctionReturned { .. }))
+        .unwrap();
+    assert!(matches!(
+        events[ret.step].action,
+        Action::VariableChanged { .. }
+    ));
+    let matrix = events
+        .iter()
+        .find(|e| matches!(&e.action,Action::ArrayCreated{name,..} if name=="m"))
+        .unwrap();
+    let cells = &matrix.flow.as_ref().unwrap().data.cells;
+    assert_eq!(cells.len(), 4);
+    for (i, cell) in cells.iter().enumerate() {
+        assert_eq!(cell.len(), 1);
+        assert_eq!(cell[0].step, ret.step);
+        assert_eq!(cell[0].index, Some(i % 2));
+    }
+}

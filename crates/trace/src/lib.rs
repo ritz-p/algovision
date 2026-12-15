@@ -51,6 +51,8 @@ pub struct Borrow {
 }
 #[derive(Debug, Default, Serialize)]
 pub struct Argument {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub direct_binding: bool,
     pub inputs: Vec<Origin>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cells: Vec<Vec<Origin>>,

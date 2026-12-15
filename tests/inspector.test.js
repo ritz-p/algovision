@@ -180,3 +180,57 @@ it("参照先の更新後に代入・明示的な return で配列をコピー�
     expect(title(h, first)).toBe("v[0] ← 11");
   }
 });
+
+it("関数から返された行の各列を対応する引数までたどる", () => {
+  const h = trace(
+    "fn row(x:i32,y:i32)->Vec<i32>{let mut r=vec![x,y];r[0]=x+10;r} fn main(){let a=1;let b=2;let m=vec![row(a,b)];}",
+  );
+  const m = h.at(h.events.length).vars.at(-1);
+  const path = (index) =>
+    [...graph(h, producer(m, index)).nodes.values()].map((n) => n.label);
+  expect(path(1)).toEqual([
+    "m[0][1] = 2",
+    "row → [11, 2]",
+    "r[1] = 2",
+    "y = 2",
+    "b = 2",
+  ]);
+  expect(path(0)).toEqual([
+    "m[0][0] = 11",
+    "row → [11, 2]",
+    "r[0] ← 11",
+    "x = 1",
+    "a = 1",
+  ]);
+});
+
+it("反復で作った配列引数の各要素を元の読み取り位置までたどる", () => {
+  const h = trace(
+    "fn f(v:Vec<i32>){let z=v[0];} fn main(){let left=10;let right=20;let a=vec![left,right];f(vec![a[1];2]);}",
+  );
+  const entry = h.events.find((e) => e.kind === "FunctionEntered");
+  const v = h.at(entry.step).vars[0];
+  for (const index of [0, 1]) {
+    const [input] = inputs(h, producer(v, index));
+    expect(title(h, input)).toBe("a[1] = 20");
+    expect(h.events[input.step - 1].kind).toBe("ArrayRead");
+    const labels = [...graph(h, producer(v, index)).nodes.values()].map(
+      (n) => n.label,
+    );
+    expect(labels).toContain("right = 20");
+    expect(labels).not.toContain("left = 10");
+  }
+});
+
+it("同じ関数に渡した直接コピー・反復・借用の入力を引数ごとに区別する", () => {
+  const h = trace(
+    "fn f(c:Vec<i32>,r:Vec<i32>,s:&[i32]){} fn main(){let a=1;let b=2;let mut v=vec![a,b];v[0]=9;f((v),vec![v[1];2],&v);}",
+  );
+  const entry = h.events.find((e) => e.kind === "FunctionEntered");
+  const [c, r, s] = h.at(entry.step).vars;
+  for (const v of [c, s]) {
+    expect(title(h, inputs(h, producer(v, 0))[0])).toBe("v[0] ← 9");
+    expect(title(h, inputs(h, producer(v, 1))[0])).toBe("v[1] = 2");
+  }
+  expect(title(h, inputs(h, producer(r, 0))[0])).toBe("v[1] = 2");
+});

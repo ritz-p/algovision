@@ -39,14 +39,24 @@ impl Machine<'_> {
         if let Expr::Paren(p) = expr {
             return self.eval_element(&p.expr);
         }
+        let before = self.events.len();
         let value = self.eval(expr)?;
-        if matches!(value, Value::Array(_)) {
-            let source = match expr {
-                Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => &*u.expr,
-                _ => expr,
-            };
-            if let Expr::Path(_) = source {
+        if let Value::Array(row) = &value {
+            if let Some(source) = flow::binding_source(expr) {
                 self.capture_row(&ident(source)?);
+            } else if matches!(expr, Expr::Call(_)) {
+                // A return may be followed by mutable argument write-backs.
+                // The call records the actual return in the caller's inputs.
+                if let Some(&returned) = self.pending.inputs.last().filter(|o| o.step > before) {
+                    self.pending.cells = (0..row.len())
+                        .map(|index| {
+                            vec![Origin {
+                                index: Some(index),
+                                ..returned
+                            }]
+                        })
+                        .collect();
+                }
             }
         }
         Ok(value)

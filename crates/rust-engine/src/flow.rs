@@ -30,6 +30,20 @@ impl Writers {
     }
 }
 
+/// A direct copy preserves indices. Array constructors and element reads do not.
+pub fn binding_source(expr: &Expr) -> Option<&Expr> {
+    match expr {
+        Expr::Path(_) => Some(expr),
+        Expr::Paren(p) => binding_source(&p.expr),
+        Expr::Unary(u)
+            if matches!(u.op, syn::UnOp::Deref(_)) && matches!(&*u.expr, Expr::Path(_)) =>
+        {
+            Some(&u.expr)
+        }
+        _ => None,
+    }
+}
+
 pub fn expression(expr: &Expr) -> Inputs {
     let operator = match expr {
         Expr::Binary(b) => match b.op {
@@ -55,10 +69,8 @@ pub fn expression(expr: &Expr) -> Inputs {
         .map(|s| s.chars().take(96).collect());
     // Keep the displayed expression intact. A direct copy can reuse the
     // source's existing cell history, even for a commented or long dereference.
-    let direct_binding = matches!(expr, Expr::Path(_))
-        || matches!(expr, Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) && matches!(&*u.expr, Expr::Path(_)));
     Inputs {
-        direct_binding,
+        direct_binding: binding_source(expr).is_some(),
         expression,
         operator,
         ..Default::default()

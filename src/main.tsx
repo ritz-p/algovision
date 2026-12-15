@@ -1,3 +1,6 @@
+import { Explorer } from "./graph/Explorer";
+import { example } from "./graph/search";
+import { Waypoints } from "lucide-react";
 import { Compare } from "./comparison/Compare";
 import { Columns2 } from "lucide-react";
 import { createRoot } from "react-dom/client";
@@ -24,7 +27,7 @@ import { Transport } from "./components/Transport";
 import { Divider } from "./components/Divider";
 import "./style.css";
 
-function Header({ compare }: { compare: () => void }) {
+function Header({ compare }: { compare: (graph: boolean) => void }) {
   const {
     sample,
     auto,
@@ -93,9 +96,21 @@ function Header({ compare }: { compare: () => void }) {
         自由入力
       </button>
       <span className="spacer" />
-      <button className="compare-start" disabled={busy} onClick={compare}>
+      <button
+        className="compare-start"
+        disabled={busy}
+        onClick={() => compare(false)}
+      >
         <Columns2 size={16} />
-        比較
+        ソート比較
+      </button>
+      <button
+        className="compare-start"
+        disabled={busy}
+        onClick={() => compare(true)}
+      >
+        <Waypoints size={16} />
+        グラフ比較
       </button>
       <label
         className="preview-control"
@@ -184,6 +199,8 @@ function App() {
   const { sample, source, history, step, playing, busy, error } = useSession();
   const state = useMemo(() => history.at(step), [history, step]);
   const event = history.events[step - 1];
+  const [graph, setGraph] = useState(example),
+    [exploring, explore] = useState(false);
   const { comparing, setComparing } = useSession();
   const [cursor, position] = useState("行 1  列 1");
   const [left, width] = useState(0.49),
@@ -248,11 +265,19 @@ function App() {
       }}
     >
       <Header
-        compare={() => {
+        compare={(graph) => {
+          explore(graph);
           setComparing(true);
         }}
       />
-      {comparing && <Compare close={() => setComparing(false)} />}
+      {comparing && exploring && (
+        <Explorer
+          graph={graph}
+          setGraph={setGraph}
+          close={() => setComparing(false)}
+        />
+      )}
+      {comparing && !exploring && <Compare close={() => setComparing(false)} />}
       <div
         className="work"
         style={{

@@ -1,0 +1,127 @@
+import { edgesFor, blocked } from "../visualization/graphLayout";
+import type { Frame, Graph } from "./search";
+
+export function Diagram({
+  graph,
+  frame,
+  id,
+}: {
+  graph: Graph;
+  frame: Frame;
+  id: string;
+}) {
+  const { points, weights, start, goal } = graph,
+    n = points.length;
+  const { order, frontier, path, parent } = frame,
+    current = order.at(-1);
+  return (
+    <svg
+      className="route-map"
+      viewBox="0 0 500 270"
+      aria-label={id + "の探索グラフ"}
+    >
+      <defs>
+        <marker
+          id={id}
+          viewBox="0 0 10 10"
+          refX="9"
+          refY="5"
+          markerWidth="5"
+          markerHeight="5"
+          orient="auto"
+        >
+          <path d="M0 0L10 5L0 10Z" fill="#aab9d2" />
+        </marker>
+      </defs>
+      {edgesFor(weights, false, n).map(({ a, b, directed, weight }) => {
+        const p = points[a],
+          q = points[b],
+          len = Math.hypot(q.x - p.x, q.y - p.y);
+        const bend =
+          (directed && weights[b * n + a] ? 37 : 0) +
+          (blocked(points, a, b) ? 60 : 0);
+        const mx = (p.x + q.x) / 2,
+          my = (p.y + q.y) / 2,
+          cx = mx + ((q.y - p.y) * bend) / len,
+          cy = my - ((q.x - p.x) * bend) / len;
+        const trim = (t: typeof p, r: number) => {
+          const k = r / Math.hypot(cx - t.x, cy - t.y);
+          return [t.x + (cx - t.x) * k, t.y + (cy - t.y) * k].join(" ");
+        };
+        const d = "M" + trim(p, 17) + " Q" + cx + " " + cy + " " + trim(q, 19);
+        const final = path.some(
+          (v, i) =>
+            (v === a && path[i + 1] === b) ||
+            (!directed && v === b && path[i + 1] === a),
+        );
+        const active =
+          (current === b && parent[b] === a) ||
+          (!directed && current === a && parent[a] === b);
+        const visited =
+          (order.includes(b) && parent[b] === a) ||
+          (!directed && order.includes(a) && parent[a] === b);
+        const tone = final
+          ? "var(--mint)"
+          : active
+            ? "var(--yellow)"
+            : visited
+              ? "var(--blue)"
+              : "#516581";
+        return (
+          <g key={a + "-" + b}>
+            <path
+              d={d}
+              fill="none"
+              stroke={tone}
+              strokeWidth={final || active ? 3 : 1.8}
+              markerEnd={directed ? "url(#" + id + ")" : undefined}
+            />
+            <g
+              transform={
+                "translate(" + (mx + cx) / 2 + " " + (my + cy) / 2 + ")"
+              }
+            >
+              <rect
+                x="-12"
+                y="-9"
+                width="24"
+                height="18"
+                rx="6"
+                fill="#172131"
+                stroke={tone}
+              />
+              <text fill="#e3e9f5" fontSize="12">
+                {weight}
+              </text>
+            </g>
+          </g>
+        );
+      })}
+      {points.map(({ x, y }, i) => {
+        const tone = path.includes(i)
+          ? "var(--mint)"
+          : i === current
+            ? "var(--yellow)"
+            : order.includes(i)
+              ? "var(--blue)"
+              : frontier.includes(i)
+                ? "var(--purple)"
+                : "#6781a6";
+        return (
+          <g key={i} transform={"translate(" + x + " " + y + ")"}>
+            <circle r="17" fill="#121827" stroke={tone} strokeWidth="2.4" />
+            <circle r="16" fill={tone} opacity=".17" />
+            <text fill="white" fontSize="16">
+              {i}
+            </text>
+            {(i === start || i === goal) && (
+              <text y={y < 34 ? 29 : -28} fill="var(--mint)" fontSize="12">
+                {start === goal ? "始・終" : i === start ? "始点" : "終点"}
+              </text>
+            )}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}

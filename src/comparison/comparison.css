@@ -132,7 +132,7 @@ header .compare-start {
 }
 .compare-stats {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(9, 1fr);
   gap: 3px;
   margin: 5px 0;
 }
@@ -273,4 +273,34 @@ header .compare-start {
   .compare-stats button {
     font-size: 10px;
   }
+}
+.complexity {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  overflow: auto;
+  padding: 6px 16px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  flex: 1;
+}
+.complexity strong {
+  font-size: 16px;
+  color: var(--mint);
+}
+.complexity button {
+  flex: none;
+  background: #1c293d;
+  color: #9fc6ff;
+  flex-direction: column;
+  gap: 4px;
+}
+.complexity small {
+  display: block;
+  font-size: 11px;
+  color: #aab8ce;
+}
+.complexity button:hover {
+  background: #243c55;
 }

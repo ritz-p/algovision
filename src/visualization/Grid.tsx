@@ -1,3 +1,4 @@
+import { transition } from "../explore/transition";
 import { colors, highlights, recentReads, type ViewProps } from "./model";
 import { useSession } from "../store";
 export function Grid({ v, info, event, mode }: ViewProps) {
@@ -20,6 +21,7 @@ export function Grid({ v, info, event, mode }: ViewProps) {
     mode === "grid" && event?.kind === "ArrayWrite" && event.name === v.name
       ? event
       : undefined;
+  const choice = write ? transition(history.events, write, cols) : undefined;
   const xy = (i: number) => ({
     x: 28 + w * (i % cols) + w / 2 - 2,
     y: 22 + h * Math.floor(i / cols) + h / 2 - 2,
@@ -250,33 +252,60 @@ export function Grid({ v, info, event, mode }: ViewProps) {
             })}
         </svg>
       </div>
-      {mode === "grid" && (write || info.path.length > 0) && (
-        <div className="dp-step">
-          {write ? (
-            <>
-              <span>
-                参照　
-                {[...reads]
-                  .map(
-                    (i) =>
-                      cell(i) +
-                      " = " +
-                      (i === write.index && Array.isArray(v.previous)
-                        ? v.previous[i]
-                        : v.value[i]),
-                  )
-                  .join("　") || "なし"}
-              </span>
-              <b>
-                更新　{cell(write.index)}　
-                {Array.isArray(v.previous) ? v.previous[write.index] : "—"} →{" "}
-                {write.value}
-              </b>
-            </>
-          ) : (
-            <b>解の復元　{info.path.map(cell).join(" → ")}</b>
-          )}
+      {choice ? (
+        <div className="dp-choice">
+          <div>
+            {choice.pair.map((t, i) => (
+              <button
+                key={i}
+                onClick={() => seek(t.step)}
+                className={choice.decision === i ? "chosen" : ""}
+              >
+                {choice.decision < 0
+                  ? "比較"
+                  : choice.decision === i
+                    ? "採用"
+                    : "不採用"}
+                　{t.formula}
+              </button>
+            ))}
+          </div>
+          <span>
+            {choice.comparison}　→　{choice.target} に{" "}
+            {choice.decision < 0 ? choice.chosen.formula : choice.chosen.value}{" "}
+            を記録
+          </span>
         </div>
+      ) : (
+        mode === "grid" &&
+        (write || info.path.length > 0) && (
+          <div className="dp-step">
+            {write ? (
+              <>
+                <span>
+                  参照　
+                  {[...reads]
+                    .map(
+                      (i) =>
+                        cell(i) +
+                        " = " +
+                        (i === write.index && Array.isArray(v.previous)
+                          ? v.previous[i]
+                          : v.value[i]),
+                    )
+                    .join("　") || "なし"}
+                </span>
+                <b>
+                  更新　{cell(write.index)}　
+                  {Array.isArray(v.previous) ? v.previous[write.index] : "—"} →{" "}
+                  {write.value}
+                </b>
+              </>
+            ) : (
+              <b>解の復元　{info.path.map(cell).join(" → ")}</b>
+            )}
+          </div>
+        )
       )}
     </>
   );

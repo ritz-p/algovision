@@ -1,3 +1,4 @@
+import { methods } from "./infer";
 import { Advanced, algorithms } from "./Advanced";
 import { AccessMap } from "../explore/Tools";
 import { Diagram } from "../inspector/Diagram";
@@ -67,10 +68,26 @@ function Plot({ v, event, info, mode }: ViewProps) {
   const zero = top + (max === 0 && min === 0 ? bottom - top : max * scale);
   const bw = Math.min(gap * (cells ? 0.86 : 0.67), cells ? 70 : 68);
   const time =
-    animate && playing && event?.kind === "ArraySwap" && event.name === v.name
-      ? duration(event, speed) * 0.78
+    animate &&
+    playing &&
+    (event?.kind === "ArraySwap" ||
+      event?.kind === "ArrayWrite" ||
+      event?.kind === "ArrayRemove") &&
+    event.name === v.name
+      ? Math.min(duration(event, speed) * 0.78, speed ? 390 / speed : 0)
       : 0;
   const { t } = useMotion(null, event?.step ?? 0, time);
+  const transfer =
+    time && event?.kind === "ArrayWrite"
+      ? event.flow?.inputs
+          .map((o) => useSession.getState().history.events[o.step - 1])
+          .find(
+            (e) =>
+              e?.kind === "ArrayRead" &&
+              e.name === v.name &&
+              e.value === event.value,
+          )
+      : undefined;
   useEffect(() => {
     const el = host.current;
     if (!el || !high.length || !playing) return;
@@ -150,7 +167,19 @@ function Plot({ v, event, info, mode }: ViewProps) {
                     t,
                     cells ? Math.min(36, height / 5) : 15,
                   )
-                : { offset: 0, rise: 0 };
+                : time && event?.kind === "ArrayRemove" && index >= event.index
+                  ? { offset: gap * (1 - t), rise: 0 }
+                  : time &&
+                      event?.kind === "ArrayWrite" &&
+                      event.index === index
+                    ? {
+                        offset:
+                          transfer?.kind === "ArrayRead"
+                            ? (transfer.index - index) * gap * (1 - t)
+                            : 0,
+                        rise: -14 * Math.sin(Math.PI * t),
+                      }
+                    : { offset: 0, rise: 0 };
             return (
               <g
                 key={v.keys?.[index] ?? index}
@@ -358,7 +387,8 @@ export function ArrayView({
   const { views, source, history, selection } = useSession();
   const scalar =
     !history.tree.hasArrays && !history.tree.nodes.length && vars.length > 0;
-  const spec = views.primary;
+  const frame = views.frames.get(calls.at(-1)?.entry.function ?? "main");
+  const spec = frame?.primary;
   const [manualTree, showTree] = useState<boolean | undefined>();
   const tree = history.tree;
   const hasCalls = tree.nodes.length > 0;
@@ -367,8 +397,10 @@ export function ArrayView({
   const [choice, select] = useState("");
   const [override, setMode] = useState<Mode | "">("");
   const [multi, setMulti] = useState<"auto" | "all" | "off">("auto");
+  const [evidence, explain] = useState(false);
   const [expanded, expand] = useState(false);
   useEffect(() => {
+    explain(false);
     showTree(undefined);
     select("");
     setMode("");
@@ -386,7 +418,7 @@ export function ArrayView({
     arrays.find((v) => v.name === spec?.name) ??
     arrays.find((v) => highlights(event, v.name).length) ??
     arrays[0];
-  const bound = v ? views.byName.get(v.name) : undefined;
+  const bound = v ? frame?.byName.get(v.name) : undefined;
   const mode = override || bound?.mode || (v?.cols ? "grid" : "bars");
   const info = overlay(vars, bound);
   const algo =
@@ -489,7 +521,10 @@ export function ArrayView({
           </span>
         ) : (
           v && (
-            <span
+            <button
+              aria-label="判定根拠"
+              aria-expanded={evidence}
+              onClick={() => explain(!evidence)}
               className="inference"
               title={
                 override
@@ -502,9 +537,9 @@ export function ArrayView({
                 : bound?.origin === "comment"
                   ? "@viz"
                   : bound
-                    ? "自動判定"
+                    ? (methods[bound.fields.method] ?? "自動判定")
                     : "配列表示"}
-            </span>
+            </button>
           )
         )}
         {!showCalls && !scalar && (
@@ -541,6 +576,21 @@ export function ArrayView({
           {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
         </button>
       </div>
+      {!showCalls && v && evidence && (
+        <div className="view-evidence">
+          <b>
+            {override
+              ? "手動"
+              : algo
+                ? algorithms[algo]
+                : (methods[bound?.fields.method ?? ""] ?? modes[mode])}
+          </b>
+          　
+          {override
+            ? "表示方法を手動で指定しています"
+            : (bound?.reason ?? "専用表示の根拠が不足しています")}
+        </div>
+      )}
       {showCalls ? (
         <CallTree calls={calls} />
       ) : (

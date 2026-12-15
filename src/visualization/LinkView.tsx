@@ -1,4 +1,4 @@
-import { mix, useMotion } from "./motion";
+import { arc, useMotion } from "./motion";
 import { useSession } from "../store";
 import { Network } from "./Network";
 import { highlights, type ViewProps } from "./model";
@@ -66,10 +66,13 @@ function Links(props: ViewProps) {
       ? (focus ? 370 : changed ? 330 : 70) / speed
       : 0,
   );
-  const x = (b: Branch) =>
-    mix((from?.get(b.id)?.x ?? coords.get(b.id)!.x) * width, targetX(b), t);
-  const y = (b: Branch) =>
-    mix((from?.get(b.id)?.y ?? coords.get(b.id)!.y) * height, targetY(b), t);
+  const position = (b: Branch) => {
+    const old = from?.get(b.id),
+      end = { x: targetX(b), y: targetY(b) };
+    return old ? arc({ x: old.x * width, y: old.y * height }, end, t) : end;
+  };
+  const x = (b: Branch) => position(b).x,
+    y = (b: Branch) => position(b).y;
   const update =
     changed?.name === v.name
       ? parentChange(v.value, v.previous, changed.index)
@@ -126,6 +129,43 @@ function Links(props: ViewProps) {
                 <path d="M0 0L6 3L0 6Z" fill="#9fbddd" />
               </marker>
             </defs>
+            {from &&
+              binary &&
+              points.map((b) => {
+                const old = from.get(b.id);
+                if (
+                  !old ||
+                  Math.hypot(
+                    old.x * width - targetX(b),
+                    old.y * height - targetY(b),
+                  ) < 20
+                )
+                  return null;
+                const mid = arc(
+                  { x: old.x * width, y: old.y * height },
+                  { x: targetX(b), y: targetY(b) },
+                  0.5,
+                );
+                return (
+                  <path
+                    key={"trail" + b.id}
+                    d={[
+                      "M",
+                      old.x * width,
+                      old.y * height,
+                      "Q",
+                      2 * mid.x - (old.x * width + targetX(b)) / 2,
+                      2 * mid.y - (old.y * height + targetY(b)) / 2,
+                      targetX(b),
+                      targetY(b),
+                    ].join(" ")}
+                    stroke="var(--mint)"
+                    strokeDasharray="3 5"
+                    opacity={0.75 * (1 - t)}
+                    fill="none"
+                  />
+                );
+              })}
             {points.map((b) => {
               const p =
                 b.parent === undefined ? undefined : nodes.get(b.parent);

@@ -40,6 +40,16 @@ function trace(name) {
 describe("可視化と履歴", () => {
   it("全サンプルで表示指定なしに主対象を推定する", () => {
     const expected = {
+      mincost: "graph",
+      matching: "graph",
+      lca: "grid",
+      bitdp: "cells",
+      hull: "grid",
+      intersection: "grid",
+      closest: "grid",
+      manacher: "cells",
+      suffix: "cells",
+      aho: "grid",
       scc: "graph",
       ford: "graph",
       dinic: "graph",

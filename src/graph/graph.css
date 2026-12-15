@@ -265,3 +265,18 @@
     display: none;
   }
 }
+.flow-compare .scene {
+  height: clamp(205px, 37vh, 360px);
+  background: #101622;
+  border-block: 1px solid #2a3445;
+}
+.flow-compare .track-edge {
+  pointer-events: none;
+}
+.flow-compare .g-row code {
+  white-space: nowrap;
+  overflow: auto;
+}
+.flow-compare .empty {
+  height: 260px;
+}

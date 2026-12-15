@@ -5,7 +5,7 @@ import type { Binding } from "../visualization/model";
 type Read = Extract<Event, { kind: "ArrayRead" }>;
 type Write = Extract<Event, { kind: "ArrayWrite" }>;
 // Follow only inputs of the value. Index producers are kept on the read event.
-function reads(events: Event[], write: Write) {
+export function reads(events: Event[], write: Write) {
   const queue = [write as Event],
     visited = new Set<number>(),
     result: Read[] = [];
@@ -19,12 +19,18 @@ function reads(events: Event[], write: Write) {
     if (
       e !== write &&
       e.kind !== "VariableDeclared" &&
-      e.kind !== "VariableChanged"
+      e.kind !== "VariableChanged" &&
+      e.kind !== "FunctionReturned" &&
+      e.kind !== "FunctionEntered"
     )
       continue;
     for (const input of e.flow?.inputs ?? []) {
       const src = events[input.step - 1];
-      if (src && src.step < e.step) queue.push(src);
+      if (src?.kind === "FunctionEntered" && input.arg !== undefined) {
+        for (const origin of src.flow?.args?.[input.arg]?.inputs ?? []) {
+          if (origin.step < src.step) queue.push(events[origin.step - 1]);
+        }
+      } else if (src && src.step < e.step) queue.push(src);
     }
   }
   return result;

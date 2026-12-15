@@ -1,3 +1,4 @@
+import { Complexity } from "../comparison/Complexity";
 import { Changes } from "../explore/Tools";
 import { History as HistoryIcon } from "lucide-react";
 import type { Target } from "../inspector/flow";
@@ -152,9 +153,9 @@ export function Variables({
 }
 export function Console({ state }: { state: State }) {
   const { history, step, error, seek, busy, selection } = useSession();
-  const [log, show] = useState<"console" | "events" | "metrics" | "changes">(
-    "console",
-  );
+  const [log, show] = useState<
+    "console" | "events" | "metrics" | "changes" | "complexity"
+  >("console");
   useEffect(() => {
     if (selection) show("changes");
     else show((old) => (old === "changes" ? "console" : old));
@@ -192,6 +193,12 @@ export function Console({ state }: { state: State }) {
           計測グラフ
         </button>
         <button
+          className={log === "complexity" ? "tab active" : "tab"}
+          onClick={() => show("complexity")}
+        >
+          計算量
+        </button>
+        <button
           className={log === "changes" ? "tab active" : "tab"}
           onClick={() => show("changes")}
         >
@@ -208,7 +215,9 @@ export function Console({ state }: { state: State }) {
           交換 <b>{state.swaps}</b>
         </span>
       </div>
-      {log === "changes" ? (
+      {log === "complexity" ? (
+        <Complexity />
+      ) : log === "changes" ? (
         <Changes state={state} />
       ) : log === "metrics" ? (
         <Metrics />

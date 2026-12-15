@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { drawSegment, useMotion } from "./motion";
 import { useSession } from "../store";
 import { incidentCells, matrixFrom } from "./adjacency";
@@ -18,8 +19,10 @@ export function Network({
   event,
   info,
   remaining = false,
-}: ViewProps & { remaining?: boolean }) {
-  const { animate, speed, playing, focus, views, inspectHistory, selection } =
+  comparison = false,
+}: ViewProps & { remaining?: boolean; comparison?: boolean }) {
+  const arrow = useId();
+  const { animate, speed, playing, focus, inspectHistory, selection } =
     useSession();
   const moving =
     event?.kind === "ArrayWrite" ||
@@ -50,7 +53,7 @@ export function Network({
   const [moved, set] = useState<Record<number, Point>>({});
   const [drag, start] = useState<number>();
   const down = useRef<[number, number] | undefined>(undefined);
-  const roles = views.byName.get(v.name)?.fields ?? {};
+  const roles = info.fields;
   const vertex = tree
     ? v.name
     : roles.distance ||
@@ -160,6 +163,7 @@ export function Network({
         }}
         onPointerUp={(e) => {
           if (
+            !comparison &&
             drag !== undefined &&
             down.current &&
             Math.hypot(
@@ -175,7 +179,7 @@ export function Network({
       >
         <defs>
           <marker
-            id="edgeArrow"
+            id={arrow}
             viewBox="0 0 10 10"
             refX="9"
             refY="5"
@@ -279,6 +283,7 @@ export function Network({
               className="track-edge"
               aria-label={"辺 " + a + " → " + b}
               onClick={() => {
+                if (comparison) return;
                 inspectHistory({
                   name: flow ? roles.residual : v.name,
                   scope: v.scope,
@@ -307,9 +312,9 @@ export function Network({
                 stroke={tone}
                 fill="none"
                 strokeWidth={relaxing || path || current ? 3 : 1.8}
-                markerStart={reversed ? "url(#edgeArrow)" : undefined}
+                markerStart={reversed ? "url(#" + arrow + ")" : undefined}
                 markerEnd={
-                  directed && !reversed ? "url(#edgeArrow)" : undefined
+                  directed && !reversed ? "url(#" + arrow + ")" : undefined
                 }
               />
               {(flow || weight !== 1 || cost || info.spanning.length > 0) && (
@@ -383,9 +388,12 @@ export function Network({
                         : seen
                           ? "訪問済み"
                           : "") +
-                  "　選択して履歴を表示・ドラッグで移動"}
+                  (comparison
+                    ? "　ドラッグで移動"
+                    : "　選択して履歴を表示・ドラッグで移動")}
               </title>
-              {selection &&
+              {!comparison &&
+                selection &&
                 "label" in selection &&
                 selection.label === "頂点 " + i && (
                   <circle

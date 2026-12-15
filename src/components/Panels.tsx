@@ -1,3 +1,5 @@
+import { Changes } from "../explore/Tools";
+import { History as HistoryIcon } from "lucide-react";
 import type { Target } from "../inspector/flow";
 import { Metrics } from "../comparison/Charts";
 import { useEffect, useRef, useState } from "react";
@@ -92,7 +94,20 @@ export function Variables({
                       v.name
                     )}
                   </td>
-                  <td>{v.type}</td>
+                  <td>
+                    <button
+                      className="var-log"
+                      title={v.name + " の更新履歴"}
+                      onClick={() =>
+                        useSession
+                          .getState()
+                          .inspectHistory({ scope: v.scope, name: v.name })
+                      }
+                    >
+                      <HistoryIcon size={12} />
+                      {v.type}
+                    </button>
+                  </td>
                   <td title={format(v.value)}>
                     <button
                       className="trace-value"
@@ -136,8 +151,14 @@ export function Variables({
   );
 }
 export function Console({ state }: { state: State }) {
-  const { history, step, error, seek, busy } = useSession();
-  const [log, show] = useState<"console" | "events" | "metrics">("console");
+  const { history, step, error, seek, busy, selection } = useSession();
+  const [log, show] = useState<"console" | "events" | "metrics" | "changes">(
+    "console",
+  );
+  useEffect(() => {
+    if (selection) show("changes");
+    else show((old) => (old === "changes" ? "console" : old));
+  }, [selection]);
   const area = useRef<HTMLDivElement>(null);
   const events = history.events;
   const current = events[step - 1];
@@ -170,6 +191,13 @@ export function Console({ state }: { state: State }) {
         >
           計測グラフ
         </button>
+        <button
+          className={log === "changes" ? "tab active" : "tab"}
+          onClick={() => show("changes")}
+        >
+          <HistoryIcon size={15} />
+          更新履歴
+        </button>
         <span className="spacer" />
         <span title="配列要素を含む比較">
           <EqualNot size={16} />
@@ -180,7 +208,9 @@ export function Console({ state }: { state: State }) {
           交換 <b>{state.swaps}</b>
         </span>
       </div>
-      {log === "metrics" ? (
+      {log === "changes" ? (
+        <Changes state={state} />
+      ) : log === "metrics" ? (
         <Metrics />
       ) : (
         <div className="log" ref={area}>

@@ -1,3 +1,4 @@
+import { reason } from "../explore/explain";
 import { useState, type ReactNode, type PointerEvent } from "react";
 import {
   GripVertical,
@@ -268,7 +269,10 @@ export function Inspector({
                     L{event.line}　{code}
                   </code>
                 </div>
-                <p>{explain(history, event)}</p>
+                <p>
+                  {reason(history, event, views.primary) ??
+                    explain(history, event)}
+                </p>
                 <div className="inspect-reason">
                   {focus && focus.step !== step && (
                     <button onClick={() => seek(focus.step)}>

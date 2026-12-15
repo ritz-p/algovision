@@ -1,7 +1,7 @@
 import { indexCalls } from "./calls";
 import type { Event, State, Variable } from "./types";
 
-const initial = (): State => ({
+export const initial = (): State => ({
   calls: [],
   vars: [],
   comparisons: 0,

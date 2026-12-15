@@ -14,7 +14,8 @@ export const modes = {
   linked: "動的な木",
   graph: "グラフ",
   grid: "グリッド",
-  heat: "ヒートマップ",
+  heat: "値のヒートマップ",
+  access: "アクセス頻度",
   maze: "迷路",
 };
 export type Mode = keyof typeof modes;
@@ -76,6 +77,11 @@ export function overlay(vars: Variable[], spec?: Binding) {
   const [lo, hi] = (fields.range ?? "").split(",").map(number);
   return {
     lo,
+    algorithm: fields.algorithm,
+    component: array("component"),
+    residual: array("residual"),
+    level: array("level"),
+    delta: scalar("delta"),
     kind: fields.kind,
     labels: (fields.labels ?? "").split(","),
     red: array("red"),
@@ -171,6 +177,18 @@ export function preview(events: Event[], spec?: Binding) {
       (e.left || e.right) &&
       (!spec || highlights(e, spec.name).length),
   );
+  if (spec?.fields.algorithm) {
+    const f = spec.fields;
+    const moments = events.filter((e) =>
+      e.kind === "ArrayWrite"
+        ? [f.component, f.z, f.lazy, f.foundList].includes(e.name) && !!e.value
+        : e.kind === "VariableChanged" &&
+          e.name === f.total &&
+          !f.component &&
+          !f.lazy,
+    );
+    if (moments.length) return moments[Math.floor(moments.length * 0.57)].step;
+  }
   if (spec) {
     const changed = events.filter(
       (e) => e.kind === "ArrayWrite" && e.name === spec.name,

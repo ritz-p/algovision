@@ -49,6 +49,14 @@ export function Sequence({ v, mode, event, info }: ViewProps) {
               return (
                 <div
                   key={v.keys?.[i] ?? i}
+                  data-watch={i}
+                  onClick={() =>
+                    useSession.getState().inspectHistory({
+                      scope: v.scope,
+                      name: v.name,
+                      index: i,
+                    })
+                  }
                   className={"item " + (high.includes(i) ? "hot" : "")}
                   style={{ animationDuration: duration }}
                 >

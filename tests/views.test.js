@@ -24,7 +24,7 @@ function trace(name) {
     execFileSync(
       "cargo",
       ["run", "-q", "-p", "rust-engine", "--example", "trace"],
-      { input: sample.source, encoding: "utf8" },
+      { input: sample.source, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 },
     ),
   );
   const h = new History(events),
@@ -40,6 +40,13 @@ function trace(name) {
 describe("可視化と履歴", () => {
   it("全サンプルで表示指定なしに主対象を推定する", () => {
     const expected = {
+      scc: "graph",
+      ford: "graph",
+      dinic: "graph",
+      fenwick: "heap",
+      lazy: "heap",
+      z_algorithm: "cells",
+      rolling: "cells",
       flow: "flow",
       bubble_sort: "bars",
       selection_sort: "bars",

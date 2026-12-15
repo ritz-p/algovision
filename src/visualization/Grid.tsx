@@ -35,13 +35,18 @@ export function Grid({ v, info, event, mode }: ViewProps) {
             .map((i) => [i, write.index])
         : info.path.slice(1).map((to, i) => [info.path[i], to]);
   function inspect(index: number) {
+    useSession
+      .getState()
+      .inspectHistory({ name: v.name, scope: v.scope, index });
     if (maze || !event) return;
     const e = history.events.findLast(
       (e) =>
         e.step <= event.step &&
         e.kind === "ArrayWrite" &&
         e.name === v.name &&
-        e.index === index,
+        e.index === index &&
+        history.at(e.step).vars.findLast((item) => item.name === v.name)
+          ?.scope === v.scope,
     );
     if (e) seek(e.step);
   }
@@ -124,7 +129,7 @@ export function Grid({ v, info, event, mode }: ViewProps) {
               <g
                 key={i}
                 onClick={() => inspect(i)}
-                style={{ cursor: maze ? "default" : "pointer" }}
+                style={{ cursor: "pointer" }}
                 transform={
                   "translate(" + (28 + w * c) + " " + (22 + h * r) + ")"
                 }

@@ -1,0 +1,232 @@
+.source .filename {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.source .tabs button {
+  font-size: 12px;
+  gap: 4px;
+}
+.source .tabs .armed {
+  color: var(--yellow);
+  background: #47371c;
+}
+.var-log {
+  font: inherit;
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  justify-content: start;
+}
+[data-watch],
+.track-edge {
+  cursor: pointer;
+}
+[data-watch]:hover rect,
+.track-edge:hover path:last-of-type {
+  stroke: var(--mint);
+  stroke-width: 3;
+}
+.aux-row [data-watch]:hover,
+.item[data-watch]:hover {
+  outline: 1px solid var(--mint);
+}
+.condition-box {
+  position: fixed;
+  z-index: 52;
+  top: 112px;
+  left: clamp(12px, 18vw, 260px);
+  width: 355px;
+  background: #192232;
+  border: 1px solid #40506d;
+  border-radius: 10px;
+  padding: 15px;
+  box-shadow: 0 20px 70px #0009;
+  white-space: normal;
+}
+.condition-box > div,
+.access-view > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.condition-box p,
+.condition-box small {
+  display: block;
+  margin: 10px 0;
+  font-weight: 400;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.condition-box .error {
+  color: var(--red);
+}
+.condition-box input {
+  width: 100%;
+  background: #0d131f;
+  color: var(--ink);
+  border: 1px solid #415676;
+  border-radius: 6px;
+  padding: 10px;
+  font: 15px var(--mono);
+}
+.cond-hits {
+  overflow-x: auto;
+  max-height: 70px;
+  margin-bottom: 10px;
+}
+.condition-box .apply-rule {
+  background: var(--mint);
+  color: #102321;
+  font-weight: 700;
+  padding: 8px 12px;
+}
+.change-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 14px;
+  padding: 9px 15px;
+  overflow: auto;
+}
+.change-options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 128px;
+}
+.change-options select {
+  background: #1a2333;
+  border: 1px solid #36445e;
+  border-radius: 5px;
+  color: var(--ink);
+  padding: 3px 5px;
+  max-width: 180px;
+  font: 12px var(--mono);
+}
+.change-options label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.change-list {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  gap: 9px;
+  align-items: center;
+  color: var(--muted);
+  min-height: 80px;
+}
+.change-list button {
+  border: 1px solid #34435a;
+  border-radius: 7px;
+  padding: 6px 12px;
+  align-items: start;
+  flex-direction: column;
+  gap: 4px;
+  background: #161f2e;
+  text-align: left;
+}
+.change-list button small {
+  color: var(--blue);
+  font-size: 11px;
+}
+.change-list button code {
+  color: var(--ink);
+  font-weight: bold;
+  font-size: 14px;
+}
+.change-list button span,
+.change-list button code {
+  display: block;
+  max-width: 374px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.change-list button span {
+  color: #bac7dc;
+  font-size: 12px;
+}
+.change-list button.here,
+.change-list button:hover {
+  background: #173330;
+  border-color: #4ccbb2;
+}
+.change-list button.here small {
+  color: var(--mint);
+}
+.change-list button.later:not(:hover) {
+  border-style: dashed;
+  opacity: 0.75;
+}
+.access-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 10px 15px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.access-view button[aria-pressed="true"] {
+  background: #233751;
+  color: var(--mint);
+}
+.access-view i {
+  width: 85px;
+  height: 7px;
+  background: linear-gradient(to right, #1b2433, #256c94, #76edd2);
+}
+.access-scroll {
+  overflow: auto;
+}
+.access-scroll > div {
+  display: grid;
+  gap: 4px;
+}
+.access-scroll button {
+  flex-direction: column;
+  gap: 2px;
+}
+.access-scroll button:hover {
+  outline: 1px solid var(--ink);
+  outline-offset: -2px;
+}
+.access-scroll b {
+  font: 600 17px var(--mono);
+}
+@media (max-width: 1100px) {
+  .console .tabs .tab {
+    padding: 0 10px;
+  }
+  .source .tabs .tab {
+    padding: 0 7px;
+  }
+  .source .tabs button {
+    padding: 5px;
+  }
+  .source .tabs .cond-button svg {
+    display: none;
+  }
+}
+@media (max-height: 700px) {
+  .visual:has(.scene) .cost-strip {
+    display: none;
+  }
+  .visual:has(.scene) .scene svg {
+    min-height: 100% !important;
+  }
+  .visual:has(.scene) .legend {
+    min-height: 25px;
+    height: 25px;
+  }
+}
+.change-list button {
+  flex: none;
+}

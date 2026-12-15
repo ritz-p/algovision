@@ -1,3 +1,10 @@
+import scc from "../examples/scc.rs?raw";
+import ford from "../examples/ford.rs?raw";
+import dinic from "../examples/dinic.rs?raw";
+import fenwick from "../examples/fenwick.rs?raw";
+import lazy from "../examples/lazy.rs?raw";
+import z_algorithm from "../examples/z_algorithm.rs?raw";
+import rolling from "../examples/rolling.rs?raw";
 import flow from "../examples/flow.rs?raw";
 import kruskal from "../examples/kruskal.rs?raw";
 import floyd from "../examples/floyd.rs?raw";
@@ -78,6 +85,13 @@ export const samples = [
     source: collections,
   },
   { name: "データフロー（四則演算）", file: "flow.rs", source: flow },
+  { name: "強連結成分分解（Kosaraju）", file: "scc.rs", source: scc },
+  { name: "最大流（Ford-Fulkerson）", file: "ford.rs", source: ford },
+  { name: "最大流（Dinic）", file: "dinic.rs", source: dinic },
+  { name: "Fenwick Tree（BIT）", file: "fenwick.rs", source: fenwick },
+  { name: "遅延セグメント木", file: "lazy.rs", source: lazy },
+  { name: "Z-algorithm", file: "z_algorithm.rs", source: z_algorithm },
+  { name: "ローリングハッシュ", file: "rolling.rs", source: rolling },
   { name: "自由入力", file: "main.rs", source: "fn main() {\n    \n}\n" },
 ];
 export const scratch = samples.length - 1;

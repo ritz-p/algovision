@@ -1,3 +1,5 @@
+import { Advanced, algorithms } from "./Advanced";
+import { AccessMap } from "../explore/Tools";
 import { Diagram } from "../inspector/Diagram";
 import { current } from "../inspector/flow";
 import { RecordView, Trie, Chain } from "./ExtraViews";
@@ -152,6 +154,12 @@ function Plot({ v, event, info, mode }: ViewProps) {
             return (
               <g
                 key={v.keys?.[index] ?? index}
+                data-watch={index}
+                onClick={() =>
+                  useSession
+                    .getState()
+                    .inspectHistory({ name: v.name, scope: v.scope, index })
+                }
                 style={{
                   opacity: outside && !active ? 0.42 : 1,
                   transform: "translate(" + (x + offset) + "px," + rise + "px)",
@@ -233,6 +241,8 @@ function Plot({ v, event, info, mode }: ViewProps) {
 
 function Drawing(props: ViewProps) {
   switch (props.mode) {
+    case "access":
+      return <AccessMap v={props.v} />;
     case "record":
       return <RecordView {...props} />;
     case "trie":
@@ -345,7 +355,7 @@ export function ArrayView({
   vars: Variable[];
   event?: Event;
 }) {
-  const { views, source, history } = useSession();
+  const { views, source, history, selection } = useSession();
   const scalar =
     !history.tree.hasArrays && !history.tree.nodes.length && vars.length > 0;
   const spec = views.primary;
@@ -363,6 +373,9 @@ export function ArrayView({
     select("");
     setMode("");
   }, [source]);
+  useEffect(() => {
+    if (selection) expand(false);
+  }, [selection]);
   const arrays = vars.filter(
     (v, i): v is ArrayVar =>
       Array.isArray(v.value) &&
@@ -376,7 +389,13 @@ export function ArrayView({
   const bound = v ? views.byName.get(v.name) : undefined;
   const mode = override || bound?.mode || (v?.cols ? "grid" : "bars");
   const info = overlay(vars, bound);
-  const context = v ? summary({ v, event, mode, info }) : "";
+  const algo =
+    !override &&
+    bound?.origin === "auto" &&
+    Object.hasOwn(algorithms, bound.fields.algorithm)
+      ? bound.fields.algorithm
+      : undefined;
+  const context = v && !algo ? summary({ v, event, mode, info }) : "";
   const color = event ? (colors[event.kind] ?? "var(--muted)") : "var(--muted)";
   const text =
     event &&
@@ -491,11 +510,13 @@ export function ArrayView({
         {!showCalls && !scalar && (
           <label className="choose layout">
             <span>
-              {info.segment && !override
-                ? "セグメント木"
-                : info.red.length && !override
-                  ? "赤黒木"
-                  : modes[mode]}
+              {algo
+                ? algorithms[algo]
+                : info.segment && !override
+                  ? "セグメント木"
+                  : info.red.length && !override
+                    ? "赤黒木"
+                    : modes[mode]}
             </span>
             <ChevronDown size={14} />
             <select
@@ -524,7 +545,17 @@ export function ArrayView({
         <CallTree calls={calls} />
       ) : (
         <>
-          {v ? (
+          {v && algo && bound ? (
+            <Advanced
+              key={algo}
+              v={v}
+              vars={vars}
+              fields={bound.fields}
+              mode={mode}
+              event={event}
+              info={info}
+            />
+          ) : v ? (
             <Drawing
               key={v.name + v.scope + mode}
               v={v}
@@ -546,20 +577,23 @@ export function ArrayView({
           {v &&
             (mode === "graph" || mode === "maze") &&
             info.distance.length > 0 && <CostStrip info={info} event={event} />}
-          {v && multi !== "off" && arrays.length > 1 && (
-            <Companions
-              arrays={arrays}
-              main={v}
-              vars={vars}
-              event={event}
-              binding={bound}
-              all={multi === "all"}
-              select={(name) => {
-                select(name);
-                setMode("");
-              }}
-            />
-          )}
+          {v &&
+            (!algo || multi === "all") &&
+            multi !== "off" &&
+            arrays.length > 1 && (
+              <Companions
+                arrays={arrays}
+                main={v}
+                vars={vars}
+                event={event}
+                binding={bound}
+                all={multi === "all"}
+                select={(name) => {
+                  select(name);
+                  setMode("");
+                }}
+              />
+            )}
           <div className="legend">
             <div className="instruction" style={{ color }}>
               {event ? (

@@ -1,0 +1,89 @@
+.algorithm-state {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  overflow: auto;
+  flex: none;
+  padding: 8px 12px 5px;
+  color: #a9b8d1;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.algorithm-state button {
+  font-size: 12px;
+  color: #c0cde4;
+  background: #1c283c;
+  padding: 6px 9px;
+}
+.algorithm-state b {
+  color: var(--mint);
+}
+.algorithm-state .flow-switch {
+  margin-left: auto;
+  border: 1px solid #3f5882;
+  color: #b1caff;
+}
+.algorithm-state .flow-switch[aria-pressed="true"] {
+  border-color: var(--mint);
+  color: var(--mint);
+}
+.match-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  padding: 14px;
+}
+.match-scroll > div {
+  margin: auto;
+  padding: 24px 0;
+}
+.match-row {
+  display: flex;
+  gap: 0;
+  align-items: center;
+  padding: 7px 0;
+}
+.match-row strong {
+  color: #9caecc;
+  font: 13px var(--mono);
+  min-width: 62px;
+}
+.match-row button {
+  position: relative;
+  width: 41px;
+  height: 47px;
+  margin: 0 2px;
+  font: 600 16px var(--mono);
+  background: #17253a;
+  border: 1px solid #435f8d;
+  color: #d6e3fc;
+}
+.match-row small,
+.match-row i {
+  position: absolute;
+  top: -21px;
+  color: #9dacc8;
+  font-size: 12px;
+}
+.match-row i {
+  color: var(--mint);
+  right: 0;
+}
+.match-row .matching {
+  background: #153630;
+  color: var(--mint);
+  border-color: var(--mint);
+}
+.match-row .comparing {
+  background: #463927;
+  color: var(--yellow);
+  border-color: var(--yellow);
+}
+.match-row .prefix {
+  border-color: var(--purple);
+  color: var(--purple);
+}
+.match-row button:hover {
+  border-color: white;
+}

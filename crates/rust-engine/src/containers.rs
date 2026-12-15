@@ -222,7 +222,7 @@ impl Machine<'_> {
             if args.len() != 1 {
                 return Err(bad());
             }
-            let key = self.map_key(&args[0])?;
+            let (key, address) = self.address_inputs(|vm| vm.map_key(&args[0]))?;
             let i = self.map_index(&name, key, s)?;
             if op == "contains_key" && !unwrap {
                 return Ok(Some(Value::Bool(i.is_some())));
@@ -245,7 +245,11 @@ impl Machine<'_> {
             if op == "get" && unwrap {
                 if let Some(index) = i {
                     let value = self.array(&name, s)?[index];
-                    self.emit(s, Action::ArrayRead { name, index, value })?;
+                    self.emit_with_address(
+                        s,
+                        Action::ArrayRead { name, index, value },
+                        Some(address),
+                    )?;
                     return Ok(Some(Value::Int(value)));
                 }
             }

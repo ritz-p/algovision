@@ -158,7 +158,7 @@ impl Machine<'_> {
         if m.args.len() != 1 {
             return Err(err(s, "remove には添字を 1 つ指定してください"));
         }
-        let index = self.index(&m.args[0])?;
+        let (index, address) = self.address_inputs(|vm| vm.index(&m.args[0]))?;
         let var = self.writable(&name, s)?;
         match &mut var.value {
             Value::Array(a) if !var.fixed => {
@@ -166,7 +166,11 @@ impl Machine<'_> {
                     return Err(err(s, "削除位置が配列の範囲外です"));
                 }
                 let value = a.remove(index);
-                self.emit(s, Action::ArrayRemove { name, index, value })?;
+                self.emit_with_address(
+                    s,
+                    Action::ArrayRemove { name, index, value },
+                    Some(address),
+                )?;
                 Ok(Value::Int(value))
             }
             _ => Err(err(s, "remove は一次元 Vec 専用です")),

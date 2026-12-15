@@ -182,7 +182,7 @@ impl Machine<'_> {
                 Ok(Value::Int(value))
             }
             Expr::Index(i) => {
-                let (name, index) = self.cell(i)?;
+                let ((name, index), address) = self.address_inputs(|vm| vm.cell(i))?;
                 let data = match &self.variable(&name, s)?.value {
                     Value::Array(data) | Value::Matrix { data, .. } => data,
                     _ => return Err(err(s, "配列が必要です")),
@@ -190,7 +190,7 @@ impl Machine<'_> {
                 let value = *data
                     .get(index)
                     .ok_or_else(|| err(s, format!("添字 {index} は配列の範囲外です")))?;
-                self.emit(s, Action::ArrayRead { name, index, value })?;
+                self.emit_with_address(s, Action::ArrayRead { name, index, value }, Some(address))?;
                 Ok(Value::Int(value))
             }
             Expr::MethodCall(m) if m.method == "unwrap" && m.args.is_empty() => {

@@ -152,3 +152,53 @@ fn repeated_returned_row_uses_return_step_before_writeback() {
         assert_eq!(cell[0].index, Some(i % 2));
     }
 }
+
+#[test]
+fn nested_matrix_indices_are_local_to_each_read() {
+    let events=execute("fn main(){let a=vec![vec![2,3],vec![5,7]];let p=vec![1,0];let i=0;let j=1;let x=j+a[p[i]][j];}").unwrap();
+    let reads: Vec<_> = events
+        .iter()
+        .filter(|e| matches!(e.action, Action::ArrayRead { .. }))
+        .collect();
+    let indices = |e: &Event| {
+        e.flow
+            .as_ref()
+            .unwrap()
+            .data
+            .indices
+            .iter()
+            .map(|o| o.step)
+            .collect::<Vec<_>>()
+    };
+    let i = named(&events, "i").step;
+    let j = named(&events, "j").step;
+    assert_eq!(indices(reads[0]), [i]);
+    assert_eq!(indices(reads[1]), [i, reads[0].step, j]);
+    assert_eq!(
+        sources(named(&events, "x")),
+        [j, i, reads[0].step, reads[1].step]
+    );
+    assert_eq!(
+        reads[1].flow.as_ref().unwrap().data.inputs[0].index,
+        Some(3)
+    );
+}
+#[test]
+fn map_lookup_and_removal_keep_only_their_own_addresses() {
+    let events=execute("fn main(){let mut m=HashMap::new();m.insert(1,9);let mut a=vec![4,8];let k=1;let i=0;let x=3+m[&k]+*m.get(&k).unwrap()+a.remove(i);}").unwrap();
+    let reads: Vec<_> = events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.action,
+                Action::ArrayRead { .. } | Action::ArrayRemove { .. }
+            )
+        })
+        .collect();
+    assert_eq!(reads.len(), 3);
+    for (e, name) in reads.iter().zip(["k", "k", "i"]) {
+        let data = &e.flow.as_ref().unwrap().data;
+        assert_eq!(data.indices.len(), 1);
+        assert_eq!(data.indices[0].step, named(&events, name).step);
+    }
+}

@@ -80,6 +80,9 @@ struct Machine<'a> {
 }
 impl Machine<'_> {
     fn emit(&mut self, s: Span, a: Action) -> Result<()> {
+        self.emit_with_address(s, a, None)
+    }
+    fn emit_with_address(&mut self, s: Span, a: Action, address: Option<Inputs>) -> Result<()> {
         if self.events.len() >= MAX_EVENTS || self.start.elapsed().as_secs() >= 2 {
             return Err(err(
                 s,
@@ -107,7 +110,11 @@ impl Machine<'_> {
             _ => 0,
         };
         let step = self.events.len() + 1;
-        let flow = self.provenance(&a, step);
+        let mut flow = self.provenance(&a, step);
+        if let (Some(flow), Some(address)) = (&mut flow, address) {
+            flow.data.indices = address.inputs;
+            flow.data.partial |= address.partial;
+        }
         let cost = cost + flow.as_ref().map_or(0, |f| flow::input_cost(&f.data));
         self.budget = self
             .budget

@@ -89,6 +89,19 @@ impl Machine<'_> {
             self.pending.cells = w.cells.iter().map(|&origin| vec![origin]).collect();
         }
     }
+    // Isolate the address even if this expression already used the same
+    // variable. Restore the enclosing inputs before emitting the read itself.
+    pub fn address_inputs<T>(
+        &mut self,
+        evaluate: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<(T, Inputs)> {
+        let outer = std::mem::take(&mut self.pending);
+        let result = evaluate(self);
+        let address = std::mem::replace(&mut self.pending, outer);
+        let value = result?;
+        self.merge_inputs(&address);
+        Ok((value, address))
+    }
     pub fn merge_inputs(&mut self, inputs: &Inputs) {
         for &origin in &inputs.inputs {
             self.add_origin(origin)

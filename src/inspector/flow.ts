@@ -78,6 +78,9 @@ export function inputs(h: History, o: Origin): Origin[] {
   const e = h.events[o.step - 1],
     f = e?.flow;
   if (!f) return [];
+  if (e.kind === "ArrayRead" || e.kind === "ArrayRemove") {
+    return f.inputs.concat(f.indices ?? []);
+  }
   if (e.kind === "ArraySwap") {
     const side = o.index === e.left ? 0 : 1;
     const values =

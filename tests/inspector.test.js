@@ -234,3 +234,29 @@ it("同じ関数に渡した直接コピー・反復・借用の入力を引数�
   }
   expect(title(h, inputs(h, producer(r, 0))[0])).toBe("v[1] = 2");
 });
+
+it("配列の読み取りステップから値と添字の両方をたどる", () => {
+  const h = trace("fn main(){let a=vec![10,20];let i=1;let x=a[i];}");
+  const read = h.events.find((e) => e.kind === "ArrayRead");
+  const labels = (e) =>
+    [...graph(h, { step: e.step }).nodes.values()].map((n) => n.label);
+  expect(labels(read)).toContain("i = 1");
+  expect(labels(h.events.find((e) => e.name === "x"))).toContain("i = 1");
+  expect(inputs(h, read).map((o) => title(h, o))).toEqual([
+    "a[1] = 20",
+    "i = 1",
+  ]);
+});
+
+it("同じ式の別の読み取りや演算の入力を添字に混ぜない", () => {
+  const h = trace(
+    "fn main(){let a=vec![10,20];let i=0;let j=1;let n=7;let x=n+a[i]+a[j]+a[i]+a[0];}",
+  );
+  const reads = h.events.filter((e) => e.kind === "ArrayRead");
+  expect(reads.map((e) => inputs(h, e).map((o) => title(h, o)))).toEqual([
+    ["a[0] = 10", "i = 0"],
+    ["a[1] = 20", "j = 1"],
+    ["a[0] = 10", "i = 0"],
+    ["a[0] = 10"],
+  ]);
+});

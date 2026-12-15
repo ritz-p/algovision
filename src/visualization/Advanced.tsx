@@ -1,3 +1,4 @@
+import { titles } from "./patterns";
 import { Lab } from "./Lab";
 import { useState } from "react";
 import { useSession } from "../store";
@@ -7,6 +8,7 @@ import { Network } from "./Network";
 import "./advanced.css";
 
 export const algorithms: Record<string, string> = {
+  ...titles,
   mincost: "最小費用流",
   matching: "二部マッチング",
   lca: "最近共通祖先",

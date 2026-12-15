@@ -179,6 +179,34 @@ export function preview(events: Event[], spec?: Binding) {
       (e.left || e.right) &&
       (!spec || highlights(e, spec.name).length),
   );
+  if (spec?.fields.kind === "BinaryHeap") {
+    return events
+      .filter(
+        (e) =>
+          e.kind === "VariableChanged" &&
+          e.name === spec.name &&
+          Array.isArray(e.value),
+      )
+      .reduce(
+        (best, e) =>
+          e.kind === "VariableChanged" &&
+          Array.isArray(e.value) &&
+          e.value.length > best.length
+            ? { step: e.step, length: e.value.length }
+            : best,
+        { step: first?.step ?? 0, length: 0 },
+      ).step;
+  }
+  if (spec?.fields.atlas) {
+    const changes = events.filter(
+      (e) =>
+        e.kind === "ArrayWrite" ||
+        e.kind === "ArraySwap" ||
+        e.kind === "ArrayRemove",
+    );
+    const ratio = spec.fields.atlas === "sudoku" ? 0.9 : 0.65;
+    return changes[Math.floor(changes.length * ratio)]?.step ?? events.length;
+  }
   if (spec?.fields.algorithm) {
     const f = spec.fields;
     const key: Record<string, string> = {

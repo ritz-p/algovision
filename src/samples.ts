@@ -1,3 +1,24 @@
+import priority from "../examples/priority.rs?raw";
+import cuts from "../examples/cuts.rs?raw";
+import euler from "../examples/euler.rs?raw";
+import zero_one from "../examples/zero_one.rs?raw";
+import treap from "../examples/treap.rs?raw";
+import hld from "../examples/hld.rs?raw";
+import btree from "../examples/btree.rs?raw";
+import interval from "../examples/interval.rs?raw";
+import digits from "../examples/digits.rs?raw";
+import treedp from "../examples/treedp.rs?raw";
+import gcd from "../examples/gcd.rs?raw";
+import sieve from "../examples/sieve.rs?raw";
+import power from "../examples/power.rs?raw";
+import fft from "../examples/fft.rs?raw";
+import subset from "../examples/subset.rs?raw";
+import queens from "../examples/queens.rs?raw";
+import sudoku from "../examples/sudoku.rs?raw";
+import radix from "../examples/radix.rs?raw";
+import counting from "../examples/counting.rs?raw";
+import shell from "../examples/shell.rs?raw";
+import memo from "../examples/memo.rs?raw";
 import mincost from "../examples/mincost.rs?raw";
 import matching from "../examples/matching.rs?raw";
 import lca from "../examples/lca.rs?raw";
@@ -112,6 +133,27 @@ export const samples = [
   { name: "Manacher 法", file: "manacher.rs", source: manacher },
   { name: "接尾辞配列", file: "suffix.rs", source: suffix },
   { name: "Aho-Corasick 法", file: "aho.rs", source: aho },
+  { name: "橋と関節点", file: "cuts.rs", source: cuts },
+  { name: "オイラー路", file: "euler.rs", source: euler },
+  { name: "0-1 BFS", file: "zero_one.rs", source: zero_one },
+  { name: "Treap", file: "treap.rs", source: treap },
+  { name: "Heavy-Light 分解", file: "hld.rs", source: hld },
+  { name: "B 木（2-3-4 木）", file: "btree.rs", source: btree },
+  { name: "区間 DP（行列積の順序）", file: "interval.rs", source: interval },
+  { name: "桁 DP（禁止数字）", file: "digits.rs", source: digits },
+  { name: "木 DP（最大独立集合）", file: "treedp.rs", source: treedp },
+  { name: "ユークリッド互除法", file: "gcd.rs", source: gcd },
+  { name: "エラトステネスの篩", file: "sieve.rs", source: sieve },
+  { name: "繰り返し二乗法", file: "power.rs", source: power },
+  { name: "高速フーリエ変換（FFT）", file: "fft.rs", source: fft },
+  { name: "バックトラッキング（部分和）", file: "subset.rs", source: subset },
+  { name: "N クイーン", file: "queens.rs", source: queens },
+  { name: "数独", file: "sudoku.rs", source: sudoku },
+  { name: "基数ソート", file: "radix.rs", source: radix },
+  { name: "計数ソート", file: "counting.rs", source: counting },
+  { name: "シェルソート", file: "shell.rs", source: shell },
+  { name: "フィボナッチ数列（メモ化）", file: "memo.rs", source: memo },
+  { name: "優先度付きキューと集合", file: "priority.rs", source: priority },
   { name: "自由入力", file: "main.rs", source: "fn main() {\n    \n}\n" },
 ];
 export const scratch = samples.length - 1;

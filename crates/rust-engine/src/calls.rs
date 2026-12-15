@@ -155,16 +155,22 @@ impl Machine<'_> {
             let (name, mutable) = binding(&p.pat)?;
             let mut borrow = None;
             let (value, mutable, fixed, shape) = if let Type::Reference(t) = &*p.ty {
-                let Expr::Reference(r) = e else {
-                    return Err(err(
-                        e.span(),
-                        "参照引数には &変数 または &mut 変数 が必要です",
-                    ));
-                };
-                let original = ident(&r.expr)?;
                 let change = t.mutability.is_some();
-                if change != r.mutability.is_some()
-                    || borrowed.get(&original).is_some_and(|old| *old || change)
+                let (original, requested) = match e {
+                    Expr::Reference(r) => (ident(&r.expr)?, r.mutability.is_some()),
+                    Expr::Path(_)
+                        if self.variable(&ident(e)?, e.span())?.shape == Shape::Reference =>
+                    {
+                        (ident(e)?, change)
+                    }
+                    _ => {
+                        return Err(err(
+                            e.span(),
+                            "参照引数には &変数 または &mut 変数 が必要です",
+                        ))
+                    }
+                };
+                if change != requested || borrowed.get(&original).is_some_and(|old| *old || change)
                 {
                     return Err(err(e.span(), "参照の可変性または重複を確認してください"));
                 }

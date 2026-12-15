@@ -1,0 +1,117 @@
+import type { Binding } from "../visualization/model";
+import type { Event } from "../playback/types";
+import type { History } from "../playback/history";
+import { detail, labels } from "../playback/describe";
+import { reason } from "../explore/explain";
+
+const purpose: Record<string, string> = {
+  cuts: "子から親を経ずに戻れる最小の発見順を low に残し、橋と関節点を調べます。",
+  euler: "未使用の辺を消しながら進み、行き止まりから順に経路を確定します。",
+  zero_one:
+    "コスト 0 は先頭、1 は末尾に置くことで、距離の小さい頂点から調べます。",
+  btree: "満杯の子は先に分割し、中央値を親に移して挿入先を確保します。",
+  treap: "キーの順序を保ちつつ、優先度が親より高い頂点を回転で上げます。",
+  hld: "最大の部分木へ進む辺を重い辺とし、同じ道では先頭を引き継ぎます。",
+  treedp:
+    "親を採用したら子は見送ります。下から最適値を求め、根から採用を復元します。",
+  interval: "短い区間から分割を試し、最小コストを与える切れ目を保存します。",
+  digits: "上限と同じ接頭辞か、すでに小さいかを区別し、4 と 9 を除きます。",
+  subset: "採用して合計を調べ、目標を超えたら選択を戻して除外を試します。",
+  queens: "列と対角線の衝突を避け、置けなければ前の行からやり直します。",
+  sudoku:
+    "行・列・ブロックで未使用の数字を試し、候補が尽きたら前の空欄へ戻ります。",
+  fft: "偶数側と奇数側の結果を回転因子と組み合わせ、和と差で 2 成分を得ます。",
+  power:
+    "指数の下位ビットが 1 のときだけ積に含め、底を二乗して次の桁へ進みます。",
+  gcd: "共通の約数を保ったまま、除数と余りの組に置き換えます。",
+  sieve: "小さい素因数の倍数は処理済みなので、基準の二乗から倍数を消します。",
+  radix: "下の桁から順に、同じ桁の値同士の順序を保って並べます。",
+  counting: "値ごとの出現回数を数え、小さい値からその回数だけ書き戻します。",
+  shell: "離れた要素を先に整列し、間隔を縮めて最後は隣接要素を比較します。",
+  bfs: "先に発見した頂点から取り出し、辺の本数が少ない順に調べます。",
+  dfs: "最後に積んだ頂点から先へ進み、行き止まりで戻ります。",
+  bubble: "逆順の隣接要素を交換し、走査の端に値を確定します。",
+  dp: "小さな部分問題の結果を再利用して次のセルを決めます。",
+  dijkstra: "未確定で最小の距離から、より短い経路を探します。",
+  astar: "始点からの距離と残りの推定値を足して探索順を決めます。",
+};
+export function guide(h: History, e: Event | undefined, spec?: Binding) {
+  if (!e) return "再生すると、現在の操作とその目的が表示されます。";
+  const f = spec?.fields;
+  const actual =
+    e.kind === "ArrayWrite" || e.kind === "VariableChanged"
+      ? e.name
+      : undefined;
+  const role = actual && Object.keys(f ?? {}).find((k) => f?.[k] === actual);
+  const local: Record<string, string> = {
+    "queens.pos":
+      e.kind === "ArrayWrite" && e.value === -1
+        ? "直前の配置を外し、この行の次の候補を探します。"
+        : "衝突がなかった列に置き、次の行を試します。",
+    "sudoku.board":
+      e.kind === "ArrayWrite" && e.value === 0
+        ? "候補を使い切ったので空欄に戻し、ひとつ前の選択をやり直します。"
+        : "行・列・ブロックの制約を満たした数字を仮置きします。",
+    "cuts.bridges":
+      "子から親より前の頂点に戻れないので、この辺を取り除くと分断されます。",
+    "cuts.cut":
+      "この頂点を取り除くと、残った部分が互いに到達できなくなります。",
+    "btree.root": "根が満杯なので、新しい根を作り木を 1 段高くします。",
+    "interval.split":
+      "これまでで最も少ない乗算回数を与えた分割位置を記録します。",
+    "treedp.chosen": "親が選ばれていないため、この頂点を採用できます。",
+    "zero_one.dist":
+      "これまでの距離より短いか、初めて到達したため距離を記録します。",
+    "digits.path": "保存した最大の候補から下位の桁を 1 つずつ取り出します。",
+    "radix.output": "後ろから配置して、同じ桁を持つ要素の元の順序を保ちます。",
+  };
+  const hint =
+    local[f?.atlas + "." + role] ??
+    purpose[f?.algorithm ?? f?.method ?? ""] ??
+    "";
+  const now = detail(e) || labels[e.kind];
+  let why = hint;
+  if (e.kind === "Comparison")
+    return (
+      e.lhs +
+      " " +
+      e.op +
+      " " +
+      e.rhs +
+      " は" +
+      (e.result ? "成立" : "不成立") +
+      "。" +
+      (hint || "この真偽値を使って次の処理を決めます。")
+    );
+  if (e.kind === "FunctionEntered")
+    why = "呼び出し元の変数を退避して、引数を新しいスコープに渡します。";
+  if (e.kind === "FunctionReturned")
+    why = h.tree.hits.some((n) => n.exit === e)
+      ? "保存済みの値を返し、この先の再帰を省きました。"
+      : "呼び出し元に戻り、結果を渡します。";
+  if (e.kind === "ArrayWrite" || e.kind === "ArraySwap") {
+    const msg = !f?.atlas && reason(h, e, spec);
+    if (msg) return msg;
+  }
+  if (e.kind === "ExecutionFinished")
+    return "実行完了。コンソールで結果を確認できます。";
+  const fallback: Partial<Record<Event["kind"], string>> = {
+    ArrayRead: "この要素を式の評価に使います。",
+    ArrayWrite: "計算した値を記録し、以降の読み取りに使います。",
+    ArrayCreated: "処理に使う領域と初期値を用意します。",
+    ConditionEvaluated:
+      e.kind === "ConditionEvaluated" && e.result
+        ? "条件を満たすため本体へ進みます。"
+        : "条件を満たさないため本体を飛ばします。",
+    ArraySwap: "要素の並び順を変えます。",
+    LoopIteration: "次の対象に同じ手順を適用します。",
+    ScopeExited: "ブロック内の一時変数を破棄します。",
+    VariableChanged: "次の処理で使う値を更新します。",
+    Output: "計算した結果をコンソールに示します。",
+  };
+  return (
+    now.slice(0, 62) +
+    "　" +
+    (why || fallback[e.kind] || e.flow?.expression || "")
+  );
+}

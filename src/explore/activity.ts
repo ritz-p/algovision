@@ -26,13 +26,11 @@ function short(v: Value | undefined) {
 
 export function rows(h: History, t: Selection): Row[] {
   if ("line" in t)
-    return h.events
-      .filter((e) => e.line === t.line && e.kind !== "LineExecuted")
-      .map((e) => ({
-        event: e,
-        change: detail(e) || labels[e.kind],
-        read: e.kind === "ArrayRead",
-      }));
+    return h.onLine(t.line).map((e) => ({
+      event: e,
+      change: detail(e) || labels[e.kind],
+      read: e.kind === "ArrayRead",
+    }));
   const s = initial(),
     out: Row[] = [];
   // An isolated vertex has an empty group, distinct from selecting the whole array.

@@ -161,16 +161,33 @@ export function Changes({ state }: { state: State }) {
     [visible, history, views],
   );
   const host = useRef<HTMLDivElement>(null);
-  const current = visible.findLastIndex((r) => r.event.step <= step);
+  let lo = 0,
+    hi = visible.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (visible[mid].event.step <= step) lo = mid + 1;
+    else hi = mid;
+  }
+  const current = lo - 1;
+  const virtual = visible.length > 180,
+    pitch = 285;
+  const [first, scroll] = useState(0);
+  const start = virtual ? Math.min(first, Math.max(visible.length - 24, 0)) : 0;
+  const shown = virtual ? visible.slice(start, start + 24) : visible;
   useEffect(() => {
     const el = host.current;
+    if (el && virtual) {
+      el.scrollLeft = Math.max(0, current * pitch - 18);
+      scroll(Math.max(0, current - 6));
+      return;
+    }
     if (el)
       el.scrollLeft =
         Math.max(
           0,
           (el.children[current] as HTMLElement | undefined)?.offsetLeft ?? 0,
         ) - 18;
-  }, [current, t, include]);
+  }, [current, t, include, virtual]);
   const v =
     t && "name" in t
       ? state.vars.find((v) => keyOf(v) === keyOf(t))
@@ -239,7 +256,17 @@ export function Changes({ state }: { state: State }) {
           </label>
         )}
       </div>
-      <div className="change-list" ref={host} aria-label="時系列">
+      <div
+        className="change-list"
+        ref={host}
+        aria-label="時系列"
+        onScroll={(e) => {
+          if (virtual)
+            scroll(
+              Math.max(0, Math.floor(e.currentTarget.scrollLeft / pitch) - 6),
+            );
+        }}
+      >
         {!visible.length && (
           <span>
             {t
@@ -247,10 +274,18 @@ export function Changes({ state }: { state: State }) {
               : "図の要素を選ぶか、エディタで Alt + クリックして行の実行履歴を表示"}
           </span>
         )}
-        {visible.map(({ event: e, change, read }, i) => (
+        {virtual && start > 0 && (
+          <div style={{ flex: "none", width: start * pitch - 9 }} />
+        )}
+        {shown.map(({ event: e, change, read }, i) => (
           <button
             key={e.step}
-            className={i === current ? "here" : e.step > step ? "later" : ""}
+            style={
+              virtual ? { width: pitch - 9, overflow: "hidden" } : undefined
+            }
+            className={
+              i + start === current ? "here" : e.step > step ? "later" : ""
+            }
             onClick={() => seek(e.step)}
             title={lines[e.line - 1]?.trim()}
           >
@@ -263,12 +298,20 @@ export function Changes({ state }: { state: State }) {
             <span>
               {(descriptions.length
                 ? descriptions[i]
-                : i === current
+                : i + start === current
                   ? reason(history, e, views.primary)
                   : undefined) ?? lines[e.line - 1]?.trim()}
             </span>
           </button>
         ))}
+        {virtual && visible.length > start + shown.length && (
+          <div
+            style={{
+              flex: "none",
+              width: (visible.length - start - shown.length) * pitch - 9,
+            }}
+          />
+        )}
       </div>
     </div>
   );

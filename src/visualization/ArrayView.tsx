@@ -1,3 +1,5 @@
+import { guide } from "../studio/guide";
+import { Atlas } from "./Atlas";
 import { methods } from "./infer";
 import { Advanced, algorithms } from "./Advanced";
 import { AccessMap } from "../explore/Tools";
@@ -398,6 +400,7 @@ export function ArrayView({
   const [override, setMode] = useState<Mode | "">("");
   const [multi, setMulti] = useState<"auto" | "all" | "off">("auto");
   const [evidence, explain] = useState(false);
+  const [tips, setTips] = useState(false);
   const [expanded, expand] = useState(false);
   useEffect(() => {
     explain(false);
@@ -509,16 +512,15 @@ export function ArrayView({
           </button>
         )}
         {showCalls ? (
-          <span
+          <button
             className="inference"
-            title={
-              tree.recursive
-                ? "同じ関数が復帰する前に再び呼び出されました"
-                : "ユーザー定義関数の呼び出しを表示"
-            }
+            aria-label="判定根拠"
+            aria-expanded={evidence}
+            onClick={() => explain(!evidence)}
+            title={tree.evidence}
           >
-            {manualTree === undefined ? "自動判定" : "手動"}
-          </span>
+            {tree.pattern}
+          </button>
         ) : (
           v && (
             <button
@@ -570,12 +572,28 @@ export function ArrayView({
           </label>
         )}
         <button
+          className="coach"
+          title="操作と目的の解説"
+          aria-pressed={tips}
+          onClick={() => setTips(!tips)}
+        >
+          解説
+        </button>
+        <button
           title={expanded ? "元のサイズに戻す" : "可視化を拡大"}
           onClick={() => expand(!expanded)}
         >
           {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
         </button>
       </div>
+      {tips && (
+        <div className="coach-note">
+          <b>{event?.line ?? 1} 行</b>　{guide(history, event, bound ?? spec)}
+        </div>
+      )}
+      {showCalls && evidence && (
+        <div className="view-evidence">{tree.evidence}</div>
+      )}
       {!showCalls && v && evidence && (
         <div className="view-evidence">
           <b>
@@ -595,7 +613,9 @@ export function ArrayView({
         <CallTree calls={calls} />
       ) : (
         <>
-          {v && algo && bound ? (
+          {v && algo && bound?.fields.atlas ? (
+            <Atlas {...{ v, vars, mode, event, info, fields: bound.fields }} />
+          ) : v && algo && bound ? (
             <Advanced
               key={algo}
               v={v}

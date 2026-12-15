@@ -10,12 +10,25 @@ impl Machine<'_> {
             self.emit(s, Action::LineExecuted)?;
             match stmt {
                 Stmt::Local(l) => {
-                    let (name, mutable) = binding(&l.pat)?;
                     let init = l
                         .init
                         .as_ref()
                         .filter(|i| i.diverge.is_none())
                         .ok_or_else(|| err(s, "未対応: let には初期値を指定してください"))?;
+                    if let Pat::Tuple(pattern) = &l.pat {
+                        self.pending = flow::expression(&init.expr);
+                        let (Value::Array(values), Shape::Tuple(_)) =
+                            self.initializer(&init.expr)?
+                        else {
+                            return Err(err(s, "タプルが必要です"));
+                        };
+                        if let Some(path) = flow::binding_source(&init.expr) {
+                            self.capture_row(&ident(path)?);
+                        }
+                        self.unpack(pattern, &values)?;
+                        continue;
+                    }
+                    let (name, mutable) = binding(&l.pat)?;
                     let fixed = match &*init.expr {
                         Expr::Array(_) | Expr::Repeat(_) => true,
                         Expr::Path(_) => self.variable(&ident(&init.expr)?, s)?.fixed,
@@ -46,24 +59,41 @@ impl Machine<'_> {
         }
         Ok(())
     }
-    fn scoped(&mut self, b: &syn::Block, counter: Option<(&Pat, i64)>, tail: bool) -> Result<()> {
+    pub(super) fn scoped(
+        &mut self,
+        b: &syn::Block,
+        counter: Option<(&Pat, i64, Option<usize>)>,
+        tail: bool,
+    ) -> Result<()> {
         self.sequence += 1;
         self.frames.push(Frame {
             id: self.sequence,
             ..Default::default()
         });
-        if let Some((p, i)) = counter {
-            let (name, mutable) = binding(p)?;
-            self.declare(
-                name,
-                Variable {
-                    value: Value::Int(i),
-                    mutable,
-                    fixed: false,
-                    shape: Shape::Plain,
-                },
-                p.span(),
-            )?;
+        if let Some((p, i, ordinal)) = counter {
+            if let Some(k) = ordinal {
+                let Pat::Tuple(t) = p else {
+                    return Err(err(p.span(), "enumerate には (位置, 値) が必要です"));
+                };
+                self.unpack(t, &[k as i64, i])?;
+            } else {
+                let p = if let Pat::Reference(r) = p {
+                    &*r.pat
+                } else {
+                    p
+                };
+                let (name, mutable) = binding(p)?;
+                self.declare(
+                    name,
+                    Variable {
+                        value: Value::Int(i),
+                        mutable,
+                        fixed: false,
+                        shape: Shape::Plain,
+                    },
+                    p.span(),
+                )?;
+            }
         }
         self.block(b, tail)?;
         let frame = self
@@ -89,7 +119,7 @@ impl Machine<'_> {
         match e {
             Expr::ForLoop(f) => {
                 let Expr::Range(range) = &*f.expr else {
-                    return Err(err(s, "未対応: for には整数範囲を指定してください"));
+                    return self.iterate(f);
                 };
                 let (Some(from), Some(to)) = (&range.start, &range.end) else {
                     return Err(err(s, "範囲の始点と終点が必要です"));
@@ -103,7 +133,7 @@ impl Machine<'_> {
                 for i in first..end {
                     self.pending = range_inputs.clone();
                     self.emit(s, Action::LoopIteration)?;
-                    self.scoped(&f.body, Some((&f.pat, i)), false)?;
+                    self.scoped(&f.body, Some((&f.pat, i, None)), false)?;
                     if self.returning.is_some() {
                         break;
                     }
@@ -113,12 +143,15 @@ impl Machine<'_> {
                 let (pat, call) = super::containers::queue_loop(w).ok_or_else(|| {
                     err(
                         s,
-                        "while let は Some(x) = queue.pop_front() / pop_back() に対応しています",
+                        "while let は Some(x) = queue.pop_front() / pop_back() / heap.pop() に対応しています",
                     )
                 })?;
                 let name = ident(&call.receiver)?;
-                if self.writable(&name, s)?.shape != Shape::Deque {
-                    return Err(err(s, "VecDeque が必要です"));
+                let shape = &self.writable(&name, s)?.shape;
+                if !(call.method == "pop" && *shape == Shape::Heap
+                    || call.method != "pop" && *shape == Shape::Deque)
+                {
+                    return Err(err(s, "VecDeque または BinaryHeap の取り出しが必要です"));
                 }
                 self.emit(s, Action::LoopStarted { depth: 1 })?;
                 loop {
@@ -135,7 +168,7 @@ impl Machine<'_> {
                         return Err(err(s, "キューの値を取り出せません"));
                     };
                     self.emit(s, Action::LoopIteration)?;
-                    self.scoped(&w.body, Some((pat, value)), false)?;
+                    self.scoped(&w.body, Some((pat, value, None)), false)?;
                     if self.returning.is_none() {
                         self.guard = outer;
                     }

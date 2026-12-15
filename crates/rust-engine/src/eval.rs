@@ -149,6 +149,7 @@ impl Machine<'_> {
                     {
                         self.eval(&u.expr)
                     }
+
                     Expr::MethodCall(m) if m.method == "unwrap" => self.eval(&u.expr),
                     _ => Err(err(s, "参照引数が必要です")),
                 },
@@ -199,6 +200,11 @@ impl Machine<'_> {
                 self.emit_with_address(s, Action::ArrayRead { name, index, value }, Some(address))?;
                 Ok(Value::Int(value))
             }
+            Expr::MethodCall(m)
+                if (m.method == "sum" || m.method == "count") && m.args.is_empty() =>
+            {
+                self.reduce(m)
+            }
             Expr::MethodCall(m) if m.method == "unwrap" && m.args.is_empty() => {
                 let Expr::MethodCall(inner) = &*m.receiver else {
                     return Err(err(s, "未対応の unwrap です"));
@@ -209,7 +215,7 @@ impl Machine<'_> {
             Expr::MethodCall(m)
                 if m.method == "is_empty"
                     || m.method == "contains_key"
-                    || matches!(&*m.receiver,Expr::Path(_) if matches!(self.variable(&ident(&m.receiver)?,s)?.shape,Shape::Map|Shape::Record(_))) =>
+                    || matches!(&*m.receiver,Expr::Path(_) if matches!(self.variable(&ident(&m.receiver)?,s)?.shape,Shape::Map|Shape::Heap|Shape::Set|Shape::Record(_))) =>
             {
                 self.container_method(m, false)?
                     .ok_or_else(|| err(s, "値を返す操作が必要です"))

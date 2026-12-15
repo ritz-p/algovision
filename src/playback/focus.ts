@@ -67,6 +67,28 @@ export function stops(events: Event[], spec?: Binding, tree = false) {
         e.kind === "Output" ||
         e.kind === "ExecutionFinished"
       );
+    if (
+      roles.kind === "BinaryHeap" &&
+      e.kind === "VariableChanged" &&
+      e.name === spec?.name
+    )
+      return true;
+    if (
+      roles.atlas &&
+      (e.kind === "ArrayWrite" ||
+        e.kind === "ArraySwap" ||
+        e.kind === "ArrayRemove" ||
+        (e.kind === "VariableChanged" &&
+          [
+            roles.row,
+            roles.gap,
+            roles.place,
+            roles.width,
+            roles.root,
+            roles.result,
+          ].includes(e.name)))
+    )
+      return true;
     switch (e.kind) {
       case "ArrayRead":
         return !!roles.segment && e.name === spec?.name;

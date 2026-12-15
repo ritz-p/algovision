@@ -1,3 +1,4 @@
+import { Studio } from "./studio/Studio";
 import { ConditionButton } from "./explore/Tools";
 import { currentLine } from "./editor/CodeEditor";
 import { Inspector } from "./inspector/Inspector";
@@ -101,6 +102,7 @@ function Header({ compare }: { compare: (graph: boolean) => void }) {
         自由入力
       </button>
       <span className="spacer" />
+      <Studio />
       <button
         className="compare-start"
         disabled={busy}
@@ -220,7 +222,7 @@ function App() {
   const selection = useSession((s) => s.selection);
   const [graph, setGraph] = useState(example),
     [exploring, explore] = useState(false);
-  const { comparing, setComparing } = useSession();
+  const { comparing, setComparing, studioOpen } = useSession();
   const [inspect, openInspector] = useState<{ initial?: Target }>();
   useEffect(() => openInspector(undefined), [history, comparing]);
   const [cursor, position] = useState("行 1  列 1");
@@ -230,7 +232,11 @@ function App() {
   useEffect(() => {
     void useSession.getState().run(true);
     function handle(e: KeyboardEvent) {
-      if (useSession.getState().comparing) return;
+      if (
+        useSession.getState().comparing ||
+        document.querySelector("dialog[open]")
+      )
+        return;
       const s = useSession.getState();
       if (e.key === "F5") {
         e.preventDefault();
@@ -291,14 +297,16 @@ function App() {
           setComparing(true);
         }}
       />
-      {comparing && exploring && (
+      {comparing && !studioOpen && exploring && (
         <Explorer
           graph={graph}
           setGraph={setGraph}
           close={() => setComparing(false)}
         />
       )}
-      {comparing && !exploring && <Compare close={() => setComparing(false)} />}
+      {comparing && !studioOpen && !exploring && (
+        <Compare close={() => setComparing(false)} />
+      )}
       <div
         className="work"
         style={{

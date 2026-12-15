@@ -150,12 +150,26 @@ export function apply(s: State, e: Event) {
 export class History {
   private checkpoints = new Map<number, State>();
   private interval = 128;
+  // Reuse a forward cursor for playback. Checkpoints remain authoritative on rewind.
+  private cursor?: { pos: number; state: State };
+  private lines = new Map<number, Event[]>();
+  onLine(line: number) {
+    return this.lines.get(line) ?? [];
+  }
   readonly tree: ReturnType<typeof indexCalls>;
   constructor(readonly events: Event[]) {
     this.tree = indexCalls(events);
     const state = initial();
     this.checkpoints.set(0, copy(state));
     events.forEach((e, i) => {
+      if (e.kind !== "LineExecuted") {
+        let group = this.lines.get(e.line);
+        if (!group) {
+          group = [];
+          this.lines.set(e.line, group);
+        }
+        group.push(e);
+      }
       apply(state, e);
       if ((i + 1) % this.interval === 0)
         this.checkpoints.set(i + 1, copy(state));
@@ -164,9 +178,17 @@ export class History {
   at(step: number) {
     const pos = Math.min(this.events.length, Math.max(0, Math.trunc(step)));
     const start = pos - (pos % this.interval);
-    const state = copy(this.checkpoints.get(start) ?? initial());
-    for (let i = start; i < pos; i++) apply(state, this.events[i]);
-    return state;
+    const prior =
+      this.cursor && this.cursor.pos >= start && this.cursor.pos <= pos
+        ? this.cursor
+        : undefined;
+    const state = copy(
+      prior?.state ?? this.checkpoints.get(start) ?? initial(),
+    );
+    for (let i = prior?.pos ?? start; i < pos; i++)
+      apply(state, this.events[i]);
+    this.cursor = { pos, state };
+    return copy(state);
   }
   line(step: number, dir: number) {
     const line = this.events[step - 1]?.line;

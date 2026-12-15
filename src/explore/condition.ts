@@ -88,6 +88,13 @@ export function matches(h: History, text: string) {
   return points;
 }
 export function firstHit(points: number[], step: number, next: number) {
-  const hit = points.find((p) => p > step);
+  let lo = 0,
+    hi = points.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (points[mid] <= step) lo = mid + 1;
+    else hi = mid;
+  }
+  const hit = points[lo];
   return hit !== undefined && hit <= next ? hit : undefined;
 }

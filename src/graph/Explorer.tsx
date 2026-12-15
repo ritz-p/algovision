@@ -31,6 +31,7 @@ export function Explorer({
   graph: Graph;
   setGraph: (g: Graph) => void;
 }) {
+  const animate = useSession((s) => s.animate);
   const modal = useRef<HTMLDialogElement>(null);
   const [pair, choose] = useState<Algorithm[]>(["bfs", "dijkstra"]);
   const [tick, setTick] = useState(0),
@@ -55,11 +56,10 @@ export function Explorer({
   }, []);
   useEffect(() => {
     if (!playing) return;
-    if (tick >= end) {
-      play(false);
-      return;
-    }
-    const timer = setTimeout(() => setTick(tick + 1), 850 / speed);
+    const timer = setTimeout(
+      () => (tick === end ? play(false) : setTick(tick + 1)),
+      850 / speed,
+    );
     return () => clearTimeout(timer);
   }, [playing, tick, speed, end]);
   function read() {
@@ -163,6 +163,7 @@ export function Explorer({
                 </span>
               </div>
               <Diagram
+                ms={animate && playing ? 700 / speed : 0}
                 editor={editor}
                 graph={graph}
                 frame={f}
@@ -216,7 +217,7 @@ export function Explorer({
         <button
           className="play"
           onClick={() => {
-            if (tick === end) setTick(0);
+            if (!playing && tick === end) setTick(0);
             play(!playing);
           }}
         >

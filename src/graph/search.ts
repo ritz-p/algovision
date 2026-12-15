@@ -1,5 +1,5 @@
 import type { Point } from "../visualization/graphLayout";
-import { positions } from "../visualization/graphLayout";
+import { positions, edgesFor, graphLayout } from "../visualization/graphLayout";
 import { matrixFrom } from "../visualization/adjacency";
 import type { Binding } from "../visualization/model";
 import type { Event } from "../playback/types";
@@ -69,9 +69,17 @@ export function fromCode(events: Event[], spec?: Binding): Graph {
     )
   )
     throw Error("自己ループなし、辺の重み 1～99 のグラフを使用してください");
+  const layout = graphLayout(n, edgesFor(weights, false, n));
+  const scaled = layout.points.map((p) => ({
+    x: (500 * p.x) / layout.width,
+    y: (270 * p.y) / layout.height,
+  }));
+  const crowded = scaled.some((p, i) =>
+    scaled.some((q, j) => i !== j && Math.hypot(p.x - q.x, p.y - q.y) < 60),
+  );
   return {
     weights: [...weights],
-    points: positions(n, false, 500, 270),
+    points: crowded ? positions(n, false, 500, 270) : scaled,
     start: 0,
     goal: n - 1,
   };

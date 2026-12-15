@@ -1,3 +1,4 @@
+import { swapPosition, useMotion } from "./motion";
 import { Structures } from "./LinkView";
 import { knownDistance } from "./model";
 import { CallTree } from "./CallTree";
@@ -60,9 +61,10 @@ function Plot({ v, event, info, mode }: ViewProps) {
   const zero = top + (max === 0 && min === 0 ? bottom - top : max * scale);
   const bw = Math.min(gap * (cells ? 0.86 : 0.67), cells ? 70 : 68);
   const time =
-    animate && playing && event?.kind === "ArraySwap"
+    animate && playing && event?.kind === "ArraySwap" && event.name === v.name
       ? duration(event, speed) * 0.78
       : 0;
+  const { t } = useMotion(null, event?.step ?? 0, time);
   useEffect(() => {
     const el = host.current;
     if (!el || !high.length || !playing) return;
@@ -132,15 +134,23 @@ function Plot({ v, event, info, mode }: ViewProps) {
               : Math.max(3, Math.abs(value) * scale);
             const y = cells ? (height - h) / 2 : value >= 0 ? zero - h : zero;
             const x = start + gap * (index + 0.5);
+            const { offset, rise } =
+              time && event?.kind === "ArraySwap"
+                ? swapPosition(
+                    index,
+                    event.left,
+                    event.right,
+                    gap,
+                    t,
+                    cells ? Math.min(36, height / 5) : 15,
+                  )
+                : { offset: 0, rise: 0 };
             return (
               <g
                 key={v.keys?.[index] ?? index}
                 style={{
                   opacity: outside && !active ? 0.42 : 1,
-                  transform: "translateX(" + x + "px)",
-                  transition: time
-                    ? "transform " + time + "ms cubic-bezier(.22,.72,.25,1)"
-                    : "none",
+                  transform: "translate(" + (x + offset) + "px," + rise + "px)",
                 }}
               >
                 <title>

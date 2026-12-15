@@ -1,3 +1,5 @@
+import { stops } from "../src/playback/focus";
+import { swapPosition, drawSegment } from "../src/visualization/motion";
 import { describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { samples } from "../src/samples";
@@ -239,3 +241,41 @@ it("全ソートを比較入力の上限で評価し、値と操作の順序を�
     expect(run.points.at(-1).step).toBe(run.history.events.length);
   }
 }, 60000);
+it("AVL の要点再生では再接続後の木を表示し、個別の書き込みも履歴に保持する", () => {
+  const { events, spec, at } = sample("avl");
+  const visible = stops(events, spec);
+  const rotations = events.filter(
+    (e) => e.kind === "Output" && e.text.includes("回転"),
+  );
+  expect(rotations.length).toBeGreaterThan(0);
+  for (const rotation of rotations) {
+    const links = events
+      .filter(
+        (e) =>
+          e.step < rotation.step &&
+          ((e.kind === "ArrayWrite" &&
+            [spec.fields.left, spec.fields.right].includes(e.name)) ||
+            (e.kind === "VariableChanged" && e.name === spec.fields.root)),
+      )
+      .slice(-3);
+    expect(links.map((e) => visible.includes(e.step))).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    const tree = at(links[2].step),
+      before = at(links[0].step - 1);
+    expect(layoutLinks(tree.data, tree.info).nodes.size).toBe(
+      layoutLinks(before.data, before.info).nodes.size,
+    );
+  }
+});
+it("交換時の軌道と経路描画は開始位置と終了位置に一致する", () => {
+  expect(swapPosition(1, 1, 4, 50, 0, 12).offset).toBe(150);
+  expect(swapPosition(1, 1, 4, 50, 0.5, 12).rise).toBe(12);
+  expect(swapPosition(4, 1, 4, 50, 0.5, 12).rise).toBe(-12);
+  expect(swapPosition(1, 1, 4, 50, 1, 12).offset).toBe(0);
+  expect(drawSegment(0, 2, 0.5, false)).toBe(0);
+  expect(drawSegment(1, 2, 0.5, true)).toBe(-1);
+  expect(drawSegment(1, 2, 1, false)).toBe(0);
+});

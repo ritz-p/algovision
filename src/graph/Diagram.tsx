@@ -1,3 +1,4 @@
+import { drawSegment, useMotion } from "../visualization/motion";
 import type { Editor } from "./useEditor";
 import type { PointerEvent } from "react";
 function point(e: PointerEvent<SVGSVGElement>) {
@@ -11,11 +12,13 @@ import type { Frame, Graph } from "./search";
 export function Diagram({
   graph,
   frame,
+  ms,
   editor,
   id,
 }: {
   graph: Graph;
   frame: Frame;
+  ms: number;
   editor: Editor;
   id: string;
 }) {
@@ -23,6 +26,7 @@ export function Diagram({
     n = points.length;
   const { order, frontier, path, parent } = frame,
     current = order.at(-1);
+  const { t } = useMotion(null, order.length, ms);
   return (
     <svg
       className={"route-map " + editor.tool}
@@ -71,11 +75,12 @@ export function Diagram({
           return [t.x + (cx - t.x) * k, t.y + (cy - t.y) * k].join(" ");
         };
         const d = "M" + trim(p, 17) + " Q" + cx + " " + cy + " " + trim(q, 19);
-        const final = path.some(
+        const segment = path.findIndex(
           (v, i) =>
             (v === a && path[i + 1] === b) ||
             (!directed && v === b && path[i + 1] === a),
         );
+        const final = segment !== -1;
         const active =
           (current === b && parent[b] === a) ||
           (!directed && current === a && parent[a] === b);
@@ -106,9 +111,26 @@ export function Diagram({
               {b}　重み {weight}
             </title>
             <path d={d} fill="none" stroke="transparent" strokeWidth="13" />
+            {(active || final) && t < 1 && (
+              <path d={d} fill="none" stroke="#516581" strokeWidth="1.8" />
+            )}
             <path
               d={d}
               fill="none"
+              pathLength={1}
+              strokeDasharray="1 1"
+              strokeDashoffset={
+                final
+                  ? drawSegment(
+                      segment,
+                      path.length - 1,
+                      t,
+                      path[segment] === b,
+                    )
+                  : active
+                    ? drawSegment(0, 1, t, current === a)
+                    : 0
+              }
               stroke={tone}
               strokeWidth={final || active ? 3 : 1.8}
               markerEnd={directed ? "url(#" + id + ")" : undefined}
@@ -159,6 +181,15 @@ export function Diagram({
           >
             {editor.first === i && (
               <circle r="21" stroke="var(--red)" strokeWidth="2" fill="none" />
+            )}
+            {i === current && t < 1 && (
+              <circle
+                r={18 + t * 13}
+                fill="none"
+                stroke={tone}
+                opacity={1 - t}
+                strokeWidth="3"
+              />
             )}
             <circle r="17" fill="#121827" stroke={tone} strokeWidth="2.4" />
             <circle r="16" fill={tone} opacity=".17" />

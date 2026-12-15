@@ -1,3 +1,5 @@
+import { drawSegment, useMotion } from "./motion";
+import { useSession } from "../store";
 import { matrixFrom } from "./adjacency";
 import { treeEdge } from "./structures";
 import { useState } from "react";
@@ -11,6 +13,18 @@ import {
 } from "./graphLayout";
 import { knownDistance, highlights, type ViewProps } from "./model";
 export function Network({ v, mode, event, info }: ViewProps) {
+  const { animate, speed, playing, focus } = useSession();
+  const moving =
+    event?.kind === "ArrayWrite" ||
+    event?.kind === "VariableDeclared" ||
+    event?.kind === "VariableChanged";
+  const { from, t } = useMotion(
+    info.path.length,
+    event?.step ?? 0,
+    animate && speed && playing && moving
+      ? (focus ? 365 : event.kind === "ArrayWrite" ? 330 : 70) / speed
+      : 0,
+  );
   const tree = mode === "tree";
   const cols = v.cols ?? Math.sqrt(v.value.length);
   const matrix = tree ? v.value : matrixFrom(v.value, cols, info.neighbors);
@@ -122,6 +136,13 @@ export function Network({ v, mode, event, info }: ViewProps) {
               : current
                 ? "var(--yellow)"
                 : "#536887";
+          const last = info.path.at(-1),
+            prior = info.path.at(-2);
+          const added =
+            path &&
+            from !== null &&
+            info.path.length > from &&
+            ((last === b && prior === a) || (last === a && prior === b));
           const offset = directed && matrix[b * n + a] ? 6 : 0;
           const bend =
             !tree && blocked(points, a, b)
@@ -158,8 +179,18 @@ export function Network({ v, mode, event, info }: ViewProps) {
                 (q.y - y * 22 + x * offset);
           return (
             <g key={a + "-" + b}>
+              {(added || relaxing) && t < 1 && (
+                <path d={d} fill="none" stroke="#536887" strokeWidth="1.8" />
+              )}
               <path
                 d={d}
+                pathLength={1}
+                strokeDasharray="1 1"
+                strokeDashoffset={
+                  added || relaxing
+                    ? drawSegment(0, 1, t, added ? last === a : changed === a)
+                    : 0
+                }
                 stroke={tone}
                 fill="none"
                 strokeWidth={relaxing || path || current ? 3 : 1.8}
@@ -227,6 +258,15 @@ export function Network({ v, mode, event, info }: ViewProps) {
                           : "") +
                   "　ドラッグで移動"}
               </title>
+              {current && t < 1 && (
+                <circle
+                  r={20 + t * 12}
+                  fill="none"
+                  stroke={tone}
+                  opacity={1 - t}
+                  strokeWidth="2"
+                />
+              )}
               <circle
                 r="19"
                 fill="#141f31"

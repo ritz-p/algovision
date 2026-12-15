@@ -1,4 +1,5 @@
 import { weighted, reads } from "../explore/explain";
+import { transition } from "../explore/transition";
 import type { Event } from "../playback/types";
 import { binding, modes, type Binding, type Mode } from "./model";
 
@@ -21,6 +22,40 @@ const priority: Record<Mode, number> = {
   list: 2,
   bars: 1,
 };
+function recurrenceTables(events: Event[], all: Event[]) {
+  // Require a chain of calculated states. Transposing, swapping rows or
+  // propagating a copy across a row also moves values between distinct cells.
+  const grids = new Map<string, number>();
+  const updates = new Set<number>();
+  const recurrences = new Set<string>();
+  for (const e of events) {
+    if (
+      e.kind === "ArrayCreated" &&
+      e.hint?.mode === "grid" &&
+      !e.hint.fields.algorithm &&
+      !Array.isArray(e.value)
+    )
+      grids.set(e.name, e.value.cols);
+    if (e.kind !== "ArrayWrite" || recurrences.has(e.name)) continue;
+    const cols = grids.get(e.name);
+    if (!cols) continue;
+    const other = (r: Extract<Event, { kind: "ArrayRead" }>) =>
+      r.name === e.name && r.index !== e.index;
+    let sources = reads(all, e, "computed").filter(other);
+    if (!sources.length) {
+      // A min/max recurrence can select an unchanged value, even on a tie.
+      const choice = transition(all, e, cols);
+      if (!choice || choice.decision < 0) continue;
+      sources = reads(all, e).filter(other);
+    }
+    if (!sources.length) continue;
+    if (sources.some((r) => r.flow?.inputs.some((o) => updates.has(o.step))))
+      recurrences.add(e.name);
+    updates.add(e.step);
+  }
+  return recurrences;
+}
+
 function identify(
   source: string,
   events: Event[],
@@ -31,26 +66,7 @@ function identify(
   const byName = new Map<string, Binding>();
   const declared = new Set<string>();
   let primary: Binding | undefined;
-  const transitions = new Map<string, Set<number>>();
-  const grids = new Set(
-    events.flatMap((e) =>
-      e.kind === "ArrayCreated" &&
-      e.hint?.mode === "grid" &&
-      !e.hint.fields.algorithm
-        ? [e.name]
-        : [],
-    ),
-  );
-  for (const e of events) {
-    if (e.kind !== "ArrayWrite" || !grids.has(e.name)) continue;
-    const targets = transitions.get(e.name) ?? new Set<number>();
-    if (
-      targets.size < 2 &&
-      reads(all, e).some((r) => r.name === e.name && r.index !== e.index)
-    )
-      targets.add(e.index);
-    transitions.set(e.name, targets);
-  }
+  const recurrences = recurrenceTables(events, all);
   for (const e of events) {
     if (e.kind !== "ArrayCreated") continue;
     declared.add(e.name);
@@ -64,12 +80,12 @@ function identify(
     if (
       view.mode === "grid" &&
       !view.fields.algorithm &&
-      !Array.isArray(e.value)
+      !Array.isArray(e.value) &&
+      recurrences.has(e.name)
     ) {
-      if ((transitions.get(e.name)?.size ?? 0) >= 2) {
-        view.fields = { ...view.fields, method: "dp" };
-        view.reason = "同じ表の計算済みセルを読み、複数の別セルに遷移";
-      }
+      view.fields = { ...view.fields, method: "dp" };
+      view.reason =
+        "表のセルを演算や比較で更新し、その結果を別セルの計算に再利用";
     }
     byName.set(e.name, view);
     if (

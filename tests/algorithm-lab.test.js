@@ -62,6 +62,31 @@ it("処理の根拠に基づき BFS・DFS・ダイクストラ法・A*・DP を�
   const plain = "fn main(){let a=[[1,2],[3,4]];let v=a[0][1];}";
   expect(infer(plain, trace(plain)).primary.fields.method).toBeUndefined();
 }, 30000);
+it("行列の転置、行の交換、セルの連鎖コピーは通常の表として扱う", () => {
+  for (const body of [
+    "let t=a[0][1]; a[0][1]=a[1][0]; a[1][0]=t;",
+    "for j in 0..3 {let t=a[0][j]; a[0][j]=a[1][j]; a[1][j]=t;}",
+    "for j in 1..3 {a[0][j]=a[0][j-1];}",
+    "a[0][0]=a[0][1]+1; a[1][0]=a[1][1];",
+    "for j in 0..3 {a[1][j]=a[0][j]+1;}",
+  ]) {
+    const src = "fn main(){let mut a=[[1,2,3],[4,5,6],[7,8,9]];" + body + "}";
+    const view = infer(src, trace(src)).primary;
+    expect(view.mode, body).toBe("grid");
+    expect(view.fields.method, body).toBeUndefined();
+  }
+});
+it("直接代入、一時変数、同点を含む最大値選択の漸化式を認識する", () => {
+  for (const body of [
+    "a[0][j]=a[0][j-1]+1;",
+    "let prev=a[0][j-1]; let x=prev+1; a[0][j]=x;",
+    "let mut best=a[0][j-1]; let v=a[1][j]; if v>best {best=v;} a[0][j]=best;",
+  ]) {
+    const src =
+      "fn main(){let mut a=[[1,0,0],[0,1,0]]; for j in 1..3 {" + body + "}}";
+    expect(infer(src, trace(src)).primary.fields.method, body).toBe("dp");
+  }
+});
 it("ナップサックの採用・棄却・未評価と同点を区別する", () => {
   const events = trace(sample("knapsack"));
   const choice = (i) =>

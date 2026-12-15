@@ -1,3 +1,5 @@
+import { mix, useMotion } from "./motion";
+import { useSession } from "../store";
 import { Network } from "./Network";
 import { highlights, type ViewProps } from "./model";
 import { layoutLinks, parentChange, type Branch } from "./structures";
@@ -18,7 +20,7 @@ function Slots({ v, event }: ViewProps) {
   );
 }
 export function Structures(props: ViewProps) {
-  const { v, event, mode, info } = props;
+  const { mode } = props;
   if (mode === "heap")
     return (
       <>
@@ -26,6 +28,11 @@ export function Structures(props: ViewProps) {
         <Slots {...props} />
       </>
     );
+  return <Links {...props} />;
+}
+function Links(props: ViewProps) {
+  const { v, event, mode, info } = props;
+  const { playing, speed, animate, focus } = useSession();
   const binary = mode === "linked";
   const { nodes, columns, depth, roots } = layoutLinks(
     v.value,
@@ -33,15 +40,36 @@ export function Structures(props: ViewProps) {
   );
   const width = Math.max(460, columns * 58),
     height = Math.max(160, 64 + depth * 61);
-  const x = (b: Branch) =>
+  const targetX = (b: Branch) =>
     width / 2 +
     (b.column - (columns - 1) / 2) *
       Math.min(100, width / Math.max(1, columns));
-  const y = (b: Branch) =>
+  const targetY = (b: Branch) =>
     height / 2 +
     (b.depth - depth / 2) * Math.min(80, (height - 54) / Math.max(1, depth));
   const changed = event?.kind === "ArrayWrite" ? event : undefined;
   const points = [...nodes.values()];
+  const coords = new Map(
+    points.map((b) => [
+      b.id,
+      { x: targetX(b) / width, y: targetY(b) / height },
+    ]),
+  );
+  const relink =
+    (changed &&
+      [info.leftName, info.rightName, v.name].includes(changed.name)) ||
+    (event?.kind === "VariableChanged" && event.name === info.rootName);
+  const { from, t } = useMotion(
+    coords,
+    event?.step ?? 0,
+    playing && animate && speed && relink
+      ? (focus ? 370 : changed ? 330 : 70) / speed
+      : 0,
+  );
+  const x = (b: Branch) =>
+    mix((from?.get(b.id)?.x ?? coords.get(b.id)!.x) * width, targetX(b), t);
+  const y = (b: Branch) =>
+    mix((from?.get(b.id)?.y ?? coords.get(b.id)!.y) * height, targetY(b), t);
   const update =
     changed?.name === v.name
       ? parentChange(v.value, v.previous, changed.index)
@@ -105,7 +133,7 @@ export function Structures(props: ViewProps) {
                   changed?.name ===
                     (b.side === "L" ? info.leftName : info.rightName)
                 : changed?.index === b.id && !!update;
-              const k = 21 / Math.hypot(x(p) - x(b), y(p) - y(b));
+              const k = 21 / Math.max(21, Math.hypot(x(p) - x(b), y(p) - y(b)));
               return (
                 <g key={b.id}>
                   <line

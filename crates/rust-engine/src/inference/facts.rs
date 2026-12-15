@@ -71,6 +71,8 @@ pub(super) struct Facts<'a> {
     pub calls: Vec<(String, &'a syn::ExprMethodCall)>,
     pub orderings: Vec<(String, String, String)>,
     pub equalities: Vec<(String, String, String)>,
+    pub limits: Vec<(String, String)>,
+    pub increments: Vec<String>,
     pub sums: Vec<(String, String)>,
     pub declarations: std::collections::HashMap<String, usize>,
 }
@@ -106,6 +108,16 @@ impl<'a> Visit<'a> for Facts<'a> {
         visit::visit_expr_method_call(self, e)
     }
     fn visit_expr_binary(&mut self, e: &'a syn::ExprBinary) {
+        if matches!(e.op, BinOp::Lt(_)) {
+            if let (Some(i), Some(q)) = (name(&e.left), receiver(&e.right, "len")) {
+                self.limits.push((i, q));
+            }
+        }
+        if matches!(e.op, BinOp::AddAssign(_)) && integer(&e.right, 1) {
+            if let Some(id) = name(&e.left) {
+                self.increments.push(id);
+            }
+        }
         if matches!(
             e.op,
             BinOp::Eq(_) | BinOp::Lt(_) | BinOp::Gt(_) | BinOp::Le(_) | BinOp::Ge(_)
@@ -137,6 +149,23 @@ impl Facts<'_> {
             (m.method == "push" && name(m.args.first()?)?.as_str() == index).then(|| n.clone())
         })
     }
+    pub fn queue_head(&self, base: &str) -> Option<String> {
+        self.defs.iter().find_map(|(_, rhs)| {
+            let (array, idx) = access(rhs)?;
+            if array != base {
+                return None;
+            }
+            let advances = self.increments.contains(&idx)
+                || self.defs.iter().any(|(n, e)| {
+                    n == &idx
+                        && plus(e)
+                            .is_some_and(|(l, r)| name(l).as_ref() == Some(&idx) && integer(r, 1))
+                });
+            let from_zero = self.defs.iter().any(|(n, e)| n == &idx && integer(e, 0));
+            let bounded = self.limits.iter().any(|(k, q)| k == &idx && q == base);
+            (advances && from_zero && bounded).then_some(idx)
+        })
+    }
     pub fn source_of(&self, current: &str) -> Option<String> {
         self.defs.iter().find_map(|(n, rhs)| {
             if n != current {
@@ -147,10 +176,11 @@ impl Facts<'_> {
             }
             if let Expr::Index(i) = rhs {
                 let base = name(&i.expr)?;
-                if self
-                    .calls
-                    .iter()
-                    .any(|(a, m)| *a == base && m.method == "pop")
+                if self.queue_head(&base).is_some()
+                    || self
+                        .calls
+                        .iter()
+                        .any(|(a, m)| *a == base && m.method == "pop")
                 {
                     return Some(base);
                 }

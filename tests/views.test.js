@@ -49,6 +49,7 @@ describe("可視化と履歴", () => {
       queue: "queue",
       tree: "tree",
       bfs: "graph",
+      neighbors: "graph",
       dfs: "graph",
       dijkstra: "graph",
       astar: "graph",

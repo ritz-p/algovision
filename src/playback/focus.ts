@@ -6,6 +6,7 @@ export function stops(events: Event[], spec?: Binding, tree = false) {
   const roles = spec?.fields ?? {};
   const updates = [
     roles.seen,
+    roles.head,
     roles.root,
     roles.left,
     roles.right,
@@ -20,46 +21,71 @@ export function stops(events: Event[], spec?: Binding, tree = false) {
     roles.found,
     ...(roles.range ?? "").split(","),
   ];
-  return events
-    .filter((e) => {
-      if (tree)
+  const visible = events.filter((e) => {
+    if (tree)
+      return (
+        e.kind === "FunctionEntered" ||
+        e.kind === "FunctionReturned" ||
+        e.kind === "Output" ||
+        e.kind === "ExecutionFinished"
+      );
+    switch (e.kind) {
+      case "ArrayCreated":
+        return !spec || e.name === spec.name;
+      case "ArrayWrite":
+      case "ArrayRemove":
+      case "ArraySwap":
+        return !spec || e.name === spec.name || updates.includes(e.name);
+      case "Comparison":
         return (
-          e.kind === "FunctionEntered" ||
-          e.kind === "FunctionReturned" ||
-          e.kind === "Output" ||
-          e.kind === "ExecutionFinished"
+          (!spec ||
+            (spec.mode !== "maze" &&
+              spec.mode !== "graph" &&
+              spec.mode !== "grid")) &&
+          [e.left, e.right].some((a) => a && (!spec || a.name === spec.name))
         );
-      switch (e.kind) {
-        case "ArrayCreated":
-          return !spec || e.name === spec.name;
-        case "ArrayWrite":
-        case "ArrayRemove":
-        case "ArraySwap":
-          return !spec || e.name === spec.name || updates.includes(e.name);
-        case "Comparison":
-          return (
-            (!spec ||
-              (spec.mode !== "maze" &&
-                spec.mode !== "graph" &&
-                spec.mode !== "grid")) &&
-            [e.left, e.right].some((a) => a && (!spec || a.name === spec.name))
-          );
-        case "VariableDeclared":
-        case "VariableChanged":
-          return (
-            (!roles.spanning && e.name === roles.current) ||
-            updates.includes(e.name)
-          );
-        case "FunctionEntered":
-        case "FunctionReturned":
-        case "Output":
-        case "ExecutionFinished":
-          return true;
-        default:
-          return false;
-      }
-    })
-    .map((e) => e.step);
+      case "VariableDeclared":
+      case "VariableChanged":
+        return (
+          (!roles.spanning && e.name === roles.current) ||
+          updates.includes(e.name)
+        );
+      case "FunctionEntered":
+      case "FunctionReturned":
+      case "Output":
+      case "ExecutionFinished":
+        return true;
+      default:
+        return false;
+    }
+  });
+  if (spec?.mode !== "linked" || tree) return visible.map((e) => e.step);
+  // A rotation detaches the pivot, attaches the old root, then reconnects
+  // the new subtree. Keep the raw trace intact for single-step inspection.
+  const link = (
+    e: Event | undefined,
+  ): e is Extract<Event, { kind: "ArrayWrite" }> =>
+    e?.kind === "ArrayWrite" &&
+    (e.name === roles.left || e.name === roles.right);
+  const points: number[] = [];
+  for (let i = 0; i < visible.length; i++) {
+    const a = visible[i],
+      b = visible[i + 1],
+      c = visible[i + 2];
+    if (
+      link(a) &&
+      link(b) &&
+      a.name !== b.name &&
+      a.index !== b.index &&
+      b.value === a.index &&
+      (link(c) || (c?.kind === "VariableChanged" && c.name === roles.root)) &&
+      c.value === b.index
+    ) {
+      i += 2;
+    }
+    points.push(visible[i].step);
+  }
+  return points;
 }
 export function jump(points: number[], step: number, dir: number) {
   let lo = 0,

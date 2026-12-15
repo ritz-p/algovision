@@ -1,0 +1,247 @@
+.explorer {
+  background: #111620;
+  border: 1px solid #384459;
+  border-radius: 14px;
+  color: var(--ink);
+  width: min(1190px, 97vw);
+  max-width: 98vw;
+  max-height: 97vh;
+  padding: 16px 20px;
+  box-shadow: 0 20px 64px #0008;
+}
+.explorer::backdrop {
+  background: #070910bf;
+  backdrop-filter: blur(3px);
+}
+.explorer select,
+.explorer input[type="number"] {
+  border: 1px solid #35425a;
+  padding: 5px 8px;
+  color: var(--ink);
+  background: #1c2535;
+  border-radius: 6px;
+}
+.g-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.g-head strong {
+  font-size: 17px;
+  letter-spacing: 0.04em;
+}
+.g-head button,
+.g-setup button {
+  background: #222c3c;
+  color: var(--ink);
+}
+.g-setup {
+  padding: 12px 0;
+  flex-wrap: wrap;
+}
+.g-setup label {
+  color: var(--muted);
+}
+.g-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.g-pair article {
+  border: 1px solid #313c51;
+  border-radius: 10px;
+  background: #171e2b;
+  overflow: hidden;
+}
+.g-pair .g-row {
+  padding: 10px 15px;
+}
+.g-pair select {
+  font-size: 14px;
+  font-weight: 600;
+}
+.g-result {
+  font-weight: 600;
+}
+.route-map {
+  display: block;
+  width: 100%;
+  height: clamp(180px, calc(100vh - 445px), 320px);
+  background:
+    radial-gradient(#263146 0.85px, transparent 1px) 50% 50%/16px 16px,
+    #101622;
+  touch-action: none;
+}
+.route-map text {
+  dominant-baseline: central;
+  text-anchor: middle;
+  pointer-events: none;
+  font-weight: 600;
+}
+.g-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding: 12px 0;
+  border-bottom: 1px solid #303c50;
+  color: var(--muted);
+  text-align: center;
+  font-size: 12px;
+}
+.g-stats span + span {
+  border-left: 1px solid #303c50;
+}
+.g-stats b {
+  font: 600 21px var(--mono);
+  display: block;
+  color: var(--ink);
+  margin-top: 3px;
+}
+.g-stats span:last-child b {
+  color: var(--mint);
+}
+.g-detail {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  gap: 7px;
+  padding: 12px 16px;
+  align-items: baseline;
+}
+.g-detail span {
+  color: var(--muted);
+}
+.g-detail code {
+  white-space: pre-wrap;
+  user-select: text;
+}
+.g-key {
+  justify-content: center;
+  gap: 24px;
+  padding: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.g-controls {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.g-controls input {
+  flex: 1;
+  accent-color: var(--mint);
+}
+.g-controls .play {
+  width: 104px;
+}
+@media (max-width: 1180px) {
+  header .compare-start svg,
+  header .scratch-button svg,
+  header .sample svg:first-child,
+  header kbd {
+    display: none;
+  }
+  main header {
+    gap: 5px;
+    padding: 0 8px;
+  }
+  header .brand {
+    padding-right: 7px;
+    margin-right: 2px;
+  }
+  header .sample {
+    min-width: 115px;
+    max-width: 175px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: block;
+    line-height: 30px;
+  }
+  header .sample svg {
+    display: none;
+  }
+}
+@media (max-width: 1020px) {
+  header .brand {
+    font-size: 0;
+    gap: 0;
+  }
+  header .sample {
+    max-width: 145px;
+  }
+}
+@media (max-height: 690px) {
+  .explorer {
+    padding: 10px 14px;
+  }
+  .g-pair .g-row,
+  .g-stats,
+  .g-detail,
+  .g-key,
+  .g-setup {
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  .route-map {
+    height: calc(100vh - 380px);
+    min-height: 170px;
+  }
+}
+.g-tools {
+  display: flex;
+  gap: 2px;
+  background: #202a3c;
+  border-radius: 6px;
+  padding: 2px;
+}
+.g-setup .g-tools button {
+  padding: 5px 10px;
+  background: transparent;
+}
+.g-setup .g-tools button[aria-pressed="true"] {
+  background: #344c70;
+  color: #e0edff;
+  box-shadow: 0 0 0 1px #5375a3 inset;
+}
+.g-setup input[type="number"] {
+  width: 65px;
+}
+.g-hint,
+.explorer .error {
+  font-size: 12px;
+  margin: -2px 0 8px;
+}
+.g-hint {
+  color: var(--muted);
+}
+.route-map.add,
+.route-map.link {
+  cursor: crosshair;
+}
+.g-edge,
+.g-vertex {
+  cursor: pointer;
+}
+.move .g-vertex {
+  cursor: grab;
+}
+.move .g-vertex:active {
+  cursor: grabbing;
+}
+.g-edge:hover rect,
+.g-vertex:hover circle:first-child {
+  stroke: white;
+}
+.remove .g-edge:hover path,
+.remove .g-vertex:hover circle:first-child {
+  stroke: var(--red);
+}
+.g-setup {
+  gap: 8px;
+}
+@media (max-width: 1040px) {
+  .g-setup {
+    gap: 5px;
+    font-size: 12px;
+  }
+  .g-setup .g-tools button {
+    padding: 5px;
+  }
+}

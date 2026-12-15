@@ -48,6 +48,61 @@ impl Facts<'_> {
         None
     }
 
+    // A rectangular list of neighbors may use -1 to fill unused slots.
+    pub fn neighbors(&self, matrix: &str, data: &[i64], cols: usize) -> Option<ViewHint> {
+        let rows = data.len() / cols;
+        if rows > 64 || data.iter().any(|&id| id < -1 || id >= rows as i64) {
+            return None;
+        }
+        for (v, e) in &self.defs {
+            let Expr::Index(i) = e else { continue };
+            let Some((array, u)) = access(&i.expr) else {
+                continue;
+            };
+            if matrix != array || v == &u {
+                continue;
+            }
+            let Some(q) = self.source_of(&u) else {
+                continue;
+            };
+            if !self.calls.iter().any(|(a, m)| {
+                a == &q && m.method == "push" && m.args.first().and_then(name).as_ref() == Some(v)
+            }) {
+                continue;
+            }
+            let Some((seen, _, _)) = self
+                .stores
+                .iter()
+                .find(|(_, idx, rhs)| (idx == v || idx == &u) && integer(rhs, 1))
+            else {
+                continue;
+            };
+            let mut h = hint("graph", "隣接リストから次の頂点を取り出し、訪問状態を更新");
+            h.fields.insert("neighbors", "true".into());
+            h.fields.insert("current", u.clone());
+            h.fields.insert("seen", seen.clone());
+            if let Some(head) = self.queue_head(&q) {
+                h.fields.insert("head", head);
+            }
+            h.fields.insert("frontier", q);
+            if let Some(order) = self.push_of(&u) {
+                h.fields.insert("order", order);
+            }
+            if let Some((p, _, _)) = self
+                .stores
+                .iter()
+                .find(|(_, idx, rhs)| idx == v && name(rhs).as_ref() == Some(&u))
+            {
+                if let Some((path, goal)) = self.reconstruction(p) {
+                    h.fields.insert("path", path);
+                    h.fields.insert("goal", goal);
+                }
+            }
+            return Some(h);
+        }
+        None
+    }
+
     pub fn traversal(&self, matrix: &str, square: bool) -> Option<ViewHint> {
         for (n, coords) in &self.matrices {
             if n != matrix {
@@ -113,6 +168,19 @@ impl Facts<'_> {
             }
             fields.insert("current", u);
             if let Some(f) = frontier {
+                if let Some(head) = self.queue_head(&f) {
+                    fields.insert("head", head);
+                }
+                if mode == "graph" && distance.is_none() {
+                    if let Some(order) = self.push_of(&fields["current"]) {
+                        fields.insert("order", order);
+                    }
+                    h.reason = if self.calls.iter().any(|(a, m)| a == &f && m.method == "pop") {
+                        "深さ優先探索：末尾から候補を取り出し、隣接頂点を追加"
+                    } else {
+                        "幅優先探索：待機列と訪問状態を更新"
+                    };
+                }
                 fields.insert("frontier", f);
             }
             if let Some((s, _, _)) = seen {

@@ -1,3 +1,4 @@
+import { useEditor } from "./useEditor";
 import { useEffect, useRef, useState, useMemo } from "react";
 import {
   X,
@@ -35,7 +36,7 @@ export function Explorer({
   const [tick, setTick] = useState(0),
     [playing, play] = useState(false),
     [speed, rate] = useState(1);
-  const [error, report] = useState("");
+
   const traces = useMemo(
     () => pair.map((a) => search(graph, a)),
     [graph, pair],
@@ -45,11 +46,8 @@ export function Explorer({
     play(false);
     setTick(at);
   };
-  function change(g: Graph) {
-    seek(0);
-    report("");
-    setGraph(g);
-  }
+  const editor = useEditor(graph, setGraph, () => seek(0));
+  const { change, error, report } = editor;
   useEffect(() => {
     const el = modal.current!;
     el.showModal();
@@ -111,7 +109,9 @@ export function Explorer({
             </select>
           </label>
         ))}
+        {editor.toolbar}
       </div>
+      {!error && <div className="g-hint">{editor.hint}</div>}
       {error && (
         <div role="alert" className="error">
           {error}
@@ -162,7 +162,12 @@ export function Explorer({
                       : "待機中"}
                 </span>
               </div>
-              <Diagram graph={graph} frame={f} id={"search" + i} />
+              <Diagram
+                editor={editor}
+                graph={graph}
+                frame={f}
+                id={"search" + i}
+              />
               <div className="g-stats">
                 {["訪問数", "経路の辺数", "重みの合計"].map((label, k) => (
                   <span key={k}>

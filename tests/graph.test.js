@@ -1,3 +1,4 @@
+import { place, removeVertex, connect } from "../src/graph/edit";
 import { it, expect } from "vitest";
 import { example, fromCode, search } from "../src/graph/search";
 it("同じグラフで辺数と重みの異なる解を訪問ごとに記録", () => {
@@ -70,4 +71,30 @@ it("配置や辺が異なる有向グラフの A* とダイクストラ法を全
         expect(new Set(frame.order).size).toBe(frame.order.length);
       }
   }
+});
+it("頂点と辺を編集して再計算し、編集前の状態を保持する", () => {
+  const initial = example();
+  const g = place(initial, { x: 410, y: 230 });
+  expect(search(g, "dijkstra").at(-1).cost).toBe(7);
+  const single = connect(g, 0, 7, true, 4);
+  expect(single.weights[7 * 8]).toBe(0);
+  const linked = connect(single, 7, 6, false, 1);
+  expect(search(linked, "dijkstra").at(-1).cost).toBe(5);
+  expect(
+    search(connect(linked, 7, 6, false, null), "dijkstra").at(-1).cost,
+  ).toBe(7);
+  expect(removeVertex(linked, 7)).toEqual(initial);
+  expect(removeVertex(linked, 3).goal).toBe(5);
+  expect(removeVertex(linked, 6).goal).toBe(6);
+  expect(place(linked, { x: 399, y: 230 }, 7).points[7].x).toBe(399);
+  expect(linked.points[7].x).toBe(410);
+});
+it("自己ループ、重みの範囲外、重なる頂点、上限超過は反映しない", () => {
+  const g = example();
+  expect(() => connect(g, 1, 1, true, 1)).toThrow();
+  for (const w of [0, 1.2, -1, 100, NaN])
+    expect(() => connect(g, 0, 1, true, w)).toThrow();
+  expect(() => place(g, g.points[0])).toThrow();
+  expect(() => place({ ...g, points: Array(12) }, g.points[0])).toThrow();
+  expect(() => removeVertex({ ...g, points: [g.points[0]] }, 0)).toThrow();
 });

@@ -184,3 +184,64 @@
     min-height: 170px;
   }
 }
+.g-tools {
+  display: flex;
+  gap: 2px;
+  background: #202a3c;
+  border-radius: 6px;
+  padding: 2px;
+}
+.g-setup .g-tools button {
+  padding: 5px 10px;
+  background: transparent;
+}
+.g-setup .g-tools button[aria-pressed="true"] {
+  background: #344c70;
+  color: #e0edff;
+  box-shadow: 0 0 0 1px #5375a3 inset;
+}
+.g-setup input[type="number"] {
+  width: 65px;
+}
+.g-hint,
+.explorer .error {
+  font-size: 12px;
+  margin: -2px 0 8px;
+}
+.g-hint {
+  color: var(--muted);
+}
+.route-map.add,
+.route-map.link {
+  cursor: crosshair;
+}
+.g-edge,
+.g-vertex {
+  cursor: pointer;
+}
+.move .g-vertex {
+  cursor: grab;
+}
+.move .g-vertex:active {
+  cursor: grabbing;
+}
+.g-edge:hover rect,
+.g-vertex:hover circle:first-child {
+  stroke: white;
+}
+.remove .g-edge:hover path,
+.remove .g-vertex:hover circle:first-child {
+  stroke: var(--red);
+}
+.g-setup {
+  gap: 8px;
+}
+@media (max-width: 1040px) {
+  .g-setup {
+    gap: 5px;
+    font-size: 12px;
+  }
+  .g-setup .g-tools button {
+    padding: 5px;
+  }
+}

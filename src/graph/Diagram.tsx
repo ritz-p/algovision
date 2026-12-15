@@ -1,13 +1,22 @@
+import type { Editor } from "./useEditor";
+import type { PointerEvent } from "react";
+function point(e: PointerEvent<SVGSVGElement>) {
+  return new DOMPoint(e.clientX, e.clientY).matrixTransform(
+    e.currentTarget.getScreenCTM()!.inverse(),
+  );
+}
 import { edgesFor, blocked } from "../visualization/graphLayout";
 import type { Frame, Graph } from "./search";
 
 export function Diagram({
   graph,
   frame,
+  editor,
   id,
 }: {
   graph: Graph;
   frame: Frame;
+  editor: Editor;
   id: string;
 }) {
   const { points, weights, start, goal } = graph,
@@ -16,7 +25,20 @@ export function Diagram({
     current = order.at(-1);
   return (
     <svg
-      className="route-map"
+      className={"route-map " + editor.tool}
+      onPointerDown={(e) => {
+        if (e.button !== 0 || e.target !== e.currentTarget) return;
+        if (editor.tool === "add") {
+          const pos = point(e);
+          if (pos.x >= 0 && pos.y >= 0 && pos.x <= 500 && pos.y <= 270)
+            editor.add(pos);
+        }
+      }}
+      onPointerMove={(e) => {
+        if (e.currentTarget.hasPointerCapture(e.pointerId))
+          editor.move(point(e));
+      }}
+      onLostPointerCapture={editor.finish}
       viewBox="0 0 500 270"
       aria-label={id + "の探索グラフ"}
     >
@@ -60,15 +82,30 @@ export function Diagram({
         const visited =
           (order.includes(b) && parent[b] === a) ||
           (!directed && order.includes(a) && parent[a] === b);
-        const tone = final
-          ? "var(--mint)"
-          : active
-            ? "var(--yellow)"
-            : visited
-              ? "var(--blue)"
-              : "#516581";
+        const tone =
+          editor.edge?.a === a && editor.edge?.b === b
+            ? "var(--red)"
+            : final
+              ? "var(--mint)"
+              : active
+                ? "var(--yellow)"
+                : visited
+                  ? "var(--blue)"
+                  : "#516581";
         return (
-          <g key={a + "-" + b}>
+          <g
+            className="g-edge"
+            key={a + "-" + b}
+            onPointerDown={(e) => {
+              if (e.button === 0) editor.pick({ a, b, weight, directed });
+            }}
+          >
+            <title>
+              {a}
+              {directed ? " → " : " ↔ "}
+              {b}　重み {weight}
+            </title>
+            <path d={d} fill="none" stroke="transparent" strokeWidth="13" />
             <path
               d={d}
               fill="none"
@@ -108,7 +145,21 @@ export function Diagram({
                 ? "var(--purple)"
                 : "#6781a6";
         return (
-          <g key={i} transform={"translate(" + x + " " + y + ")"}>
+          <g
+            key={i}
+            className="g-vertex"
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              if (editor.tool === "move") {
+                editor.begin(i);
+                e.currentTarget.ownerSVGElement?.setPointerCapture(e.pointerId);
+              } else editor.vertex(i);
+            }}
+            transform={"translate(" + x + " " + y + ")"}
+          >
+            {editor.first === i && (
+              <circle r="21" stroke="var(--red)" strokeWidth="2" fill="none" />
+            )}
             <circle r="17" fill="#121827" stroke={tone} strokeWidth="2.4" />
             <circle r="16" fill={tone} opacity=".17" />
             <text fill="white" fontSize="16">

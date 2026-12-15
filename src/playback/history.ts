@@ -39,7 +39,9 @@ export function apply(s: State, e: Event) {
           ? "Vec<int>"
           : typeof value === "number"
             ? "int"
-            : "bool",
+            : typeof value === "string"
+              ? variantType(value)
+              : "bool",
         keys: Array.isArray(value) ? value.map((_, i) => i) : undefined,
       }));
       break;
@@ -67,7 +69,9 @@ export function apply(s: State, e: Event) {
               : "Vec<int>"
             : typeof e.value === "boolean"
               ? "bool"
-              : "int");
+              : typeof value === "string"
+                ? variantType(value)
+                : "int");
       s.vars.push({
         scope: e.scope,
         name: e.name,
@@ -215,4 +219,7 @@ export function duration(event: Event | undefined, speed: number) {
               ? 180
               : 85;
   return ms / speed;
+}
+function variantType(v: string) {
+  return /^(Some|None)/.test(v) ? "Option<int>" : "Result<int,int>";
 }

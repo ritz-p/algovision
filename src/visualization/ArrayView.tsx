@@ -395,7 +395,12 @@ export function ArrayView({
   const tree = history.tree;
   const hasCalls = tree.nodes.length > 0;
   const showCalls =
-    hasCalls && (manualTree ?? (tree.automatic && spec?.origin !== "comment"));
+    hasCalls &&
+    (manualTree ??
+      (!views.primary?.fields.atlas &&
+        tree.automatic &&
+        spec?.origin !== "comment" &&
+        spec?.origin !== "gui"));
   const [choice, select] = useState("");
   const [override, setMode] = useState<Mode | "">("");
   const [multi, setMulti] = useState<"auto" | "all" | "off">("auto");
@@ -407,7 +412,7 @@ export function ArrayView({
     showTree(undefined);
     select("");
     setMode("");
-  }, [source]);
+  }, [source, views]);
   useEffect(() => {
     if (selection) expand(false);
   }, [selection]);
@@ -536,11 +541,13 @@ export function ArrayView({
             >
               {override
                 ? "手動"
-                : bound?.origin === "comment"
-                  ? "@viz"
-                  : bound
-                    ? (methods[bound.fields.method] ?? "自動判定")
-                    : "配列表示"}
+                : bound?.origin === "gui"
+                  ? "役割指定"
+                  : bound?.origin === "comment"
+                    ? "@viz"
+                    : bound
+                      ? (methods[bound.fields.method] ?? "自動判定")
+                      : "配列表示"}
             </button>
           )
         )}

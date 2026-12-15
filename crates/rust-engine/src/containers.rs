@@ -167,6 +167,9 @@ impl Machine<'_> {
                 }
             }
         }
+        if matches!(e,Expr::Path(p) if p.path.is_ident("None")) {
+            return Ok((Value::Optional(None), Shape::Plain));
+        }
         let shape = if let Expr::Path(_) = e {
             match self.variable(&ident(e)?, s)?.shape.clone() {
                 Shape::Reference => Shape::Plain,

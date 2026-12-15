@@ -1,3 +1,5 @@
+import { causalPath } from "../playback/path";
+import { producer } from "../inspector/flow";
 import { useMemo, useState, useEffect, useRef } from "react";
 import { CirclePause, X } from "lucide-react";
 import { useSession } from "../store";
@@ -198,6 +200,31 @@ export function Changes({ state }: { state: State }) {
   return (
     <div className="change-panel">
       <div className="change-options">
+        {v && (
+          <button
+            title="現在の値に影響した記録だけを時系列で再生"
+            onClick={() => {
+              const roots = Array.isArray(v.value)
+                ? (pos === "group" && t && "indices" in t
+                    ? (t.indices ?? [])
+                    : typeof pos === "number"
+                      ? [pos]
+                      : v.value.map((_, i) => i)
+                  ).flatMap((i) => (v.cells?.[i] ? [v.cells[i]] : []))
+                : [producer(v)!];
+              const route = causalPath(history, roots);
+              if (route.points.length)
+                useSession.setState({
+                  route,
+                  step: route.points[0],
+                  playing: route.points.length > 1,
+                  stoppedAt: undefined,
+                });
+            }}
+          >
+            依存再生
+          </button>
+        )}
         <select
           aria-label="履歴の対象"
           value={t && "name" in t ? keyOf(t) : ""}

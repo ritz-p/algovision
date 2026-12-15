@@ -17,7 +17,7 @@ function operand(source: string): Operand {
   );
   return (vars) => {
     const v = vars.findLast((v) => v.name === match[1]);
-    if (!v) return;
+    if (!v || typeof v.value === "string") return;
     if (!Array.isArray(v.value)) return indices.length ? undefined : v.value;
     if (indices.length !== (v.cols ? 2 : 1)) return;
     const row = indices[0](vars),

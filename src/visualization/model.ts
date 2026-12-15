@@ -23,11 +23,11 @@ export type Mode = keyof typeof modes;
 export type Binding = {
   mode: Mode;
   reason?: string;
-  origin?: "auto" | "comment";
+  origin?: "auto" | "comment" | "gui";
   name: string;
   fields: Record<string, string>;
 };
-export type ArrayVar = Variable & { value: number[] };
+export type ArrayVar = Omit<Variable, "value"> & { value: number[] };
 export function binding(source: string): Binding | undefined {
   const parts = source
     .match(/^\s*\/\/\s*@viz\s+([^\r\n]+)/m)?.[1]

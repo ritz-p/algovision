@@ -21,7 +21,9 @@ useSession.setState({
   points: stops(
     data.events,
     views.primary,
-    history.tree.automatic && views.primary?.origin !== "comment",
+    !views.primary?.fields.atlas &&
+      history.tree.automatic &&
+      views.primary?.origin !== "comment",
   ),
   source: data.source,
   step: data.step,

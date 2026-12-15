@@ -50,6 +50,13 @@ export function Explorer({
     play(false);
     setTick(at);
   };
+  const [instant, refresh] = useState(false);
+  useEffect(() => {
+    if (instant) {
+      play(false);
+      setTick(end);
+    }
+  }, [instant, graph, end, pair]);
   const editor = useEditor(graph, setGraph, () => seek(0));
   const { change, error, report } = editor;
   useEffect(() => {
@@ -96,7 +103,14 @@ export function Explorer({
         </button>
         {!flow && (
           <>
-            <span className="muted">同じ入力で 1 頂点ずつ訪問</span>
+            <label title="頂点をドラッグして移動できます。重みは辺の編集で変更します">
+              <input
+                type="checkbox"
+                checked={instant}
+                onChange={(e) => refresh(e.target.checked)}
+              />{" "}
+              編集後に結果を表示
+            </label>
             <span className="spacer" />
             <button onClick={read} title="実行履歴からグラフの初期値をコピー">
               コードから読込

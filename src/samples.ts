@@ -1,3 +1,16 @@
+import branches from "../examples/branches.rs?raw";
+import johnson from "../examples/johnson.rs?raw";
+import bidir from "../examples/bidir.rs?raw";
+import hopcroft from "../examples/hopcroft.rs?raw";
+import persistent from "../examples/persistent.rs?raw";
+import sparse from "../examples/sparse.rs?raw";
+import skiplist from "../examples/skiplist.rs?raw";
+import boyer from "../examples/boyer.rs?raw";
+import automaton from "../examples/automaton.rs?raw";
+import edit_distance from "../examples/edit_distance.rs?raw";
+import matrix_power from "../examples/matrix_power.rs?raw";
+import crt from "../examples/crt.rs?raw";
+import gauss from "../examples/gauss.rs?raw";
 import priority from "../examples/priority.rs?raw";
 import cuts from "../examples/cuts.rs?raw";
 import euler from "../examples/euler.rs?raw";
@@ -154,6 +167,23 @@ export const samples = [
   { name: "シェルソート", file: "shell.rs", source: shell },
   { name: "フィボナッチ数列（メモ化）", file: "memo.rs", source: memo },
   { name: "優先度付きキューと集合", file: "priority.rs", source: priority },
+  {
+    name: "分岐とペア（match・Option・Result）",
+    file: "branches.rs",
+    source: branches,
+  },
+  { name: "Johnson 法", file: "johnson.rs", source: johnson },
+  { name: "双方向 BFS", file: "bidir.rs", source: bidir },
+  { name: "Hopcroft–Karp 法", file: "hopcroft.rs", source: hopcroft },
+  { name: "永続セグメント木", file: "persistent.rs", source: persistent },
+  { name: "Sparse Table", file: "sparse.rs", source: sparse },
+  { name: "Skip List", file: "skiplist.rs", source: skiplist },
+  { name: "Boyer–Moore 法（不一致文字規則）", file: "boyer.rs", source: boyer },
+  { name: "Suffix Automaton", file: "automaton.rs", source: automaton },
+  { name: "編集距離", file: "edit_distance.rs", source: edit_distance },
+  { name: "行列累乗", file: "matrix_power.rs", source: matrix_power },
+  { name: "中国剰余定理", file: "crt.rs", source: crt },
+  { name: "ガウス消去法", file: "gauss.rs", source: gauss },
   { name: "自由入力", file: "main.rs", source: "fn main() {\n    \n}\n" },
 ];
 export const scratch = samples.length - 1;

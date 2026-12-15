@@ -202,3 +202,52 @@ fn map_lookup_and_removal_keep_only_their_own_addresses() {
         assert_eq!(data.indices[0].step, named(&events, name).step);
     }
 }
+
+#[test]
+fn match_value_keeps_selected_arm_and_enclosing_guard() {
+    let events = execute("fn main(){let x=1;if true{let y=match x {0=>9,_=>7};let z=3;}}").unwrap();
+    let conditions: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e.action {
+            Action::ConditionEvaluated { result: true } => Some(e.step),
+            _ => None,
+        })
+        .collect();
+    let [outer, selected] = conditions.as_slice() else {
+        panic!("expected if and match")
+    };
+    let y = named(&events, "y");
+    assert_eq!(sources(y), [named(&events, "x").step, *selected]);
+    assert_eq!(y.flow.as_ref().unwrap().guard, Some(*outer));
+    let z = named(&events, "z");
+    assert!(sources(z).is_empty());
+    assert_eq!(z.flow.as_ref().unwrap().guard, Some(*outer));
+}
+
+#[test]
+fn tuple_array_read_tracks_its_own_row_index() {
+    let events = execute(
+        "fn main(){let pairs=[(3,4),(5,6)];let i=1;let j=0;let x=j+pairs[i].0+pairs[j].1;}",
+    )
+    .unwrap();
+    let i = named(&events, "i").step;
+    let j = named(&events, "j").step;
+    let reads: Vec<_> = events
+        .iter()
+        .filter(|e| matches!(e.action, Action::ArrayRead { .. }))
+        .collect();
+    assert_eq!(reads.len(), 2);
+    for (read, row, cell) in [(reads[0], i, 2), (reads[1], j, 1)] {
+        let data = &read.flow.as_ref().unwrap().data;
+        assert_eq!(
+            data.indices.iter().map(|o| o.step).collect::<Vec<_>>(),
+            [row]
+        );
+        assert_eq!(data.inputs.len(), 1);
+        assert_eq!(data.inputs[0].index, Some(cell));
+    }
+    assert_eq!(
+        sources(named(&events, "x")),
+        [j, i, reads[0].step, reads[1].step]
+    );
+}

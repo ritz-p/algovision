@@ -93,7 +93,7 @@ fn errors() {
     for (body, part) in [
         ("let x = ;", "構文"),
         ("std::fs::read(0);", "未対応"),
-        ("loop {}", "未対応"),
+        ("loop {}", "上限"),
         ("while true {}", "上限"),
         ("let a=[9;10000000];", "1,024"),
         ("let a=[1];let b=a[2];", "範囲外"),

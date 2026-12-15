@@ -40,6 +40,19 @@ function trace(name) {
 describe("可視化と履歴", () => {
   it("全サンプルで表示指定なしに主対象を推定する", () => {
     const expected = {
+      branches: "grid",
+      johnson: "grid",
+      bidir: "graph",
+      hopcroft: "grid",
+      persistent: "cells",
+      sparse: "grid",
+      skiplist: "grid",
+      boyer: "cells",
+      automaton: "grid",
+      edit_distance: "grid",
+      matrix_power: "cells",
+      crt: "cells",
+      gauss: "grid",
       priority: "heap",
       cuts: "graph",
       euler: "graph",
@@ -231,3 +244,24 @@ describe("可視化と履歴", () => {
     expect([...recentReads(events, write, "dp")].sort()).toEqual([30, 35]);
   });
 });
+it("新しい教材は実行結果と専用ビューが一致する", () => {
+  for (const [id, answer] of Object.entries({
+    branches: "3 10",
+    johnson: "[[0, 3, 1, 3], [1, 0, -2, 0], [3, 6, 0, 2], [1, 4, 2, 0]]",
+    bidir: "距離 3 合流 1",
+    hopcroft: "4 [1, 0, 3, 2]",
+    persistent: "各版の和 [0, 5, 12, 10]",
+    sparse: "最小値 2",
+    skiplist: "探索 [4, 6, 8] 発見 true",
+    boyer: "一致 [4, 7]",
+    automaton: "状態数 7 部分文字列 13",
+    edit_distance: "距離 3 逆順 [3, 0, 2, 0, 3, 0]",
+    matrix_power: "[34, 21, 21, 13]",
+    crt: "x = 23 (mod 105)",
+    gauss: "解 [1, 2, 3]",
+  })) {
+    const { spec, events } = trace(id);
+    if (id !== "branches") expect(spec.fields.atlas, id).toBe(id);
+    expect(events.find((e) => e.kind === "Output").text, id).toBe(answer);
+  }
+}, 60000);

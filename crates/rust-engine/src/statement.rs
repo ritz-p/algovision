@@ -31,6 +31,7 @@ impl Machine<'_> {
                     let (name, mutable) = binding(&l.pat)?;
                     let fixed = match &*init.expr {
                         Expr::Array(_) | Expr::Repeat(_) => true,
+                        Expr::Path(p) if p.path.is_ident("None") => false,
                         Expr::Path(_) => self.variable(&ident(&init.expr)?, s)?.fixed,
                         _ => false,
                     };
@@ -53,7 +54,7 @@ impl Machine<'_> {
                 Stmt::Macro(m) if m.mac.path.is_ident("println") => self.print(&m.mac)?,
                 _ => return Err(err(s, "未対応の文です")),
             }
-            if self.returning.is_some() {
+            if self.control.is_some() || self.returning.is_some() {
                 break;
             }
         }
@@ -62,7 +63,7 @@ impl Machine<'_> {
     pub(super) fn scoped(
         &mut self,
         b: &syn::Block,
-        counter: Option<(&Pat, i64, Option<usize>)>,
+        counter: Option<(&Pat, i64, Option<i64>)>,
         tail: bool,
     ) -> Result<()> {
         self.sequence += 1;
@@ -75,7 +76,7 @@ impl Machine<'_> {
                 let Pat::Tuple(t) = p else {
                     return Err(err(p.span(), "enumerate には (位置, 値) が必要です"));
                 };
-                self.unpack(t, &[k as i64, i])?;
+                self.unpack(t, &[k, i])?;
             } else {
                 let p = if let Pat::Reference(r) = p {
                     &*r.pat
@@ -108,7 +109,7 @@ impl Machine<'_> {
         }
         Ok(())
     }
-    fn statement(&mut self, e: &Expr, tail: bool) -> Result<()> {
+    pub(super) fn statement(&mut self, e: &Expr, tail: bool) -> Result<()> {
         let s = e.span();
         if !matches!(
             e,
@@ -117,6 +118,23 @@ impl Machine<'_> {
             self.pending = flow::expression(e);
         }
         match e {
+            Expr::Match(m) => {
+                self.choose(m, Some(tail))?;
+            }
+            Expr::Break(b) if b.label.is_none() && b.expr.is_none() => {
+                self.control = Some(Control::Break)
+            }
+            Expr::Continue(c) if c.label.is_none() => self.control = Some(Control::Continue),
+            Expr::Loop(l) if l.label.is_none() => {
+                self.emit(s, Action::LoopStarted { depth: 1 })?;
+                loop {
+                    self.emit(s, Action::LoopIteration)?;
+                    self.scoped(&l.body, None, false)?;
+                    if self.end_iteration() {
+                        break;
+                    }
+                }
+            }
             Expr::ForLoop(f) => {
                 let Expr::Range(range) = &*f.expr else {
                     return self.iterate(f);
@@ -134,7 +152,7 @@ impl Machine<'_> {
                     self.pending = range_inputs.clone();
                     self.emit(s, Action::LoopIteration)?;
                     self.scoped(&f.body, Some((&f.pat, i, None)), false)?;
-                    if self.returning.is_some() {
+                    if self.end_iteration() {
                         break;
                     }
                 }
@@ -172,7 +190,7 @@ impl Machine<'_> {
                     if self.returning.is_none() {
                         self.guard = outer;
                     }
-                    if self.returning.is_some() {
+                    if self.end_iteration() {
                         break;
                     }
                 }
@@ -186,7 +204,7 @@ impl Machine<'_> {
                     if self.returning.is_none() {
                         self.guard = outer;
                     }
-                    if self.returning.is_some() {
+                    if self.end_iteration() {
                         break;
                     }
                 }
@@ -230,7 +248,12 @@ impl Machine<'_> {
             }
             Expr::MethodCall(m) => self.method(m)?,
             Expr::Macro(m) if m.mac.path.is_ident("println") => self.print(&m.mac)?,
-            _ => return Err(err(s, "未対応の構文です。loop などは実行できません")),
+            _ => {
+                return Err(err(
+                    s,
+                    "未対応の構文です。ラベルや値付き break は使用できません",
+                ))
+            }
         }
         Ok(())
     }
@@ -404,6 +427,8 @@ impl Machine<'_> {
                 text.push_str(&match self.eval(arg)? {
                     Value::Int(i) => i.to_string(),
                     Value::Bool(b) => b.to_string(),
+                    Value::Optional(v) => format!("{v:?}"),
+                    Value::Outcome(v) => format!("{v:?}"),
                     Value::Array(a) => format!("{a:?}"),
                     Value::Matrix { data, cols } => {
                         format!("{:?}", data.chunks(cols).collect::<Vec<_>>())

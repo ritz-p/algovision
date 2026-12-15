@@ -1,3 +1,8 @@
+import { Compare } from "./Compare";
+import { Quiz } from "./Quiz";
+import { verified, limit } from "./archive";
+import { samples, scratch } from "../samples";
+import { Roles } from "./Roles";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { PanelsTopLeft, X } from "lucide-react";
@@ -7,6 +12,7 @@ import { Memo } from "./Memo";
 import { save } from "./save";
 import "./studio.css";
 function Tools({ close }: { close: () => void }) {
+  const [saving, lock] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const [tab, set] = useState(0),
     [msg, status] = useState("");
@@ -18,15 +24,27 @@ function Tools({ close }: { close: () => void }) {
   }, []);
   return (
     <dialog
-      className={"studio " + (tab === 1 ? "wide" : "")}
+      className={"studio " + ([1, 4, 5].includes(tab) ? "wide" : "")}
       ref={dialog}
       aria-label="実験ツール"
-      onCancel={close}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!saving) close();
+      }}
     >
       <div className="studio-row studio-tabs">
-        {["入力編集", "再帰比較", "書き出し"].map((title, i) => (
+        {[
+          "入力編集",
+          "再帰比較",
+          "書き出し",
+          "変数の役割",
+          "ソート比較",
+          "DP 比較",
+          "学習",
+        ].map((title, i) => (
           <button
             key={title}
+            disabled={saving}
             aria-pressed={tab === i}
             onClick={() => {
               set(i);
@@ -37,7 +55,7 @@ function Tools({ close }: { close: () => void }) {
           </button>
         ))}
         <span className="spacer" />
-        <button aria-label="閉じる" onClick={close}>
+        <button disabled={saving} aria-label="閉じる" onClick={close}>
           <X size={18} />
         </button>
       </div>
@@ -45,6 +63,12 @@ function Tools({ close }: { close: () => void }) {
         <Edit done={close} />
       ) : tab === 1 ? (
         <Memo />
+      ) : tab === 6 ? (
+        <Quiz done={close} />
+      ) : tab === 4 || tab === 5 ? (
+        <Compare key={tab} dp={tab === 5} />
+      ) : tab === 3 ? (
+        <Roles done={close} />
       ) : (
         <>
           <h3>
@@ -56,24 +80,69 @@ function Tools({ close }: { close: () => void }) {
             にはコード全文とすべての実行記録が含まれます。共有前に内容をご確認ください。
           </p>
           <div className="studio-row">
-            {(["png", "svg", "html"] as const).map((format) => (
-              <button
-                key={format}
-                disabled={!history.events.length}
-                onClick={async () => {
-                  status("準備中…");
-                  try {
-                    await save(format);
-                    status("ダウンロードをリクエストしました");
-                  } catch (e) {
-                    status(String(e));
-                  }
-                }}
-              >
-                {format === "html" ? "単独 HTML" : format.toUpperCase()}
-              </button>
-            ))}
+            {(["png", "svg", "html", "gif", "webm", "json"] as const).map(
+              (format) => (
+                <button
+                  key={format}
+                  disabled={saving || !history.events.length}
+                  onClick={async () => {
+                    lock(true);
+                    status("準備中…");
+                    try {
+                      await save(format, status);
+                      status("ダウンロードをリクエストしました");
+                    } catch (e) {
+                      status(String(e));
+                    } finally {
+                      lock(false);
+                    }
+                  }}
+                >
+                  {format === "html" ? "単独 HTML" : format.toUpperCase()}
+                </button>
+              ),
+            )}
           </div>
+          <p>
+            GIF・WebM は要点または依存再生の最大36コマを保存します。JSON
+            にはコード全文と履歴が含まれます。読み込み時は端末内の制限付き実行器で再実行して一致を確認し、自由入力に復元します。
+          </p>
+          <label>
+            履歴 JSON を読み込む　
+            <input
+              type="file"
+              accept=".json"
+              disabled={saving}
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                if (!file) return;
+                lock(true);
+                status("検証中…");
+                try {
+                  if (file.size > limit) throw Error("最大 32 MiB です");
+                  const data = await verified(await file.text());
+                  const s = useSession.getState();
+                  if (
+                    s.drafts[scratch] !== samples[scratch].source &&
+                    s.drafts[scratch] !== data.source &&
+                    !window.confirm(
+                      "自由入力にある下書きを履歴のコードに置き換えますか？",
+                    )
+                  ) {
+                    status("キャンセルしました");
+                    return;
+                  }
+                  s.restore(data);
+                  close();
+                } catch (err) {
+                  status(String(err));
+                } finally {
+                  lock(false);
+                }
+              }}
+            />
+          </label>
           <p role="status">{msg}</p>
         </>
       )}
@@ -94,7 +163,7 @@ export function Studio() {
         disabled={busy}
         className="studio-trigger"
         onClick={() => toggle(true)}
-        title="入力編集・再帰比較・書き出し"
+        title="入力編集・比較・変数の役割・学習・書き出し"
         aria-label="実験ツール"
       >
         <PanelsTopLeft size={16} />

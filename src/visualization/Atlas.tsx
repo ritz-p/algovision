@@ -147,7 +147,277 @@ export function Atlas({ vars, fields: f, event, v }: Props) {
     );
   }
   const n = v.cols ?? v.value.length;
-  if (["cuts", "euler", "zero_one"].includes(id)) {
+  const show = (role: string) =>
+    num(role) === -1 && !get(role) ? "–" : String(num(role));
+  function table(
+    key: string,
+    x: number,
+    y: number,
+    cols: number,
+    active: (r: number, c: number) => boolean,
+    rows = 1024,
+  ) {
+    const data = arr(key);
+    if (cols < 1) return;
+    const width = Math.min(62, Math.max(34, (w - x - 20) / cols));
+    data.slice(0, cols * rows).forEach((val, k) => {
+      const i = Math.floor(k / cols),
+        j = k % cols;
+      const on = active(i, j);
+      cell(
+        x + (j + 0.5) * width,
+        y + i * 36,
+        width - 4,
+        32,
+        val === 999 && id === "johnson" ? "∞" : val,
+        on ? mint : blue,
+        key,
+        k,
+        on ? "#15504c" : undefined,
+      );
+    });
+    w = Math.max(w, x + cols * width + 12);
+    h = Math.max(h, y + Math.min(rows, Math.ceil(data.length / cols)) * 36);
+  }
+  if (id === "johnson") {
+    strip("h", "補正 h", 30);
+    txt(
+      310,
+      72,
+      "始点 " +
+        show("start") +
+        "　 辺 " +
+        show("u") +
+        " → " +
+        show("v") +
+        "　 補正後の重み " +
+        show("weight"),
+      mint,
+    );
+    txt(76, 73, "↓", dim);
+    table("dist", 110, 111, n, (i, j) => i === num("start") || j === num("v"));
+    indices(n).forEach((i) => txt(76, 111 + i * 36, i, dim));
+    strip("done", "確定", h + 5);
+    h += 32;
+  } else if (id === "hopcroft") {
+    const count = Math.min(32, Math.max(1, num("n", 4)));
+    h = Math.max(h, count * 48 + 110);
+    txt(
+      310,
+      22,
+      "増加路の長さ " +
+        (num("limit") === 999 ? "∞" : show("limit")) +
+        "　　組数 " +
+        show("count"),
+      mint,
+    );
+    indices(count).forEach((i) =>
+      indices(count).forEach((j) => {
+        if (arr("edge")[i * count + j]) {
+          const matched = arr("left")[i] === j;
+          line(
+            174,
+            60 + i * 48,
+            446,
+            60 + j * 48,
+            hot("edge", i * count + j) ? gold : matched ? mint : "#425879",
+            matched ? 4 : 1.5,
+          );
+        }
+      }),
+    );
+    indices(count).forEach((i) => {
+      cell(150, 60 + i * 48, 48, 34, "L" + i, blue, "left", i);
+      cell(470, 60 + i * 48, 48, 34, "R" + i, blue, "right", i);
+      const l = arr("level")[i];
+      if (l !== undefined)
+        txt(84, 60 + i * 48, "層 " + (l === 999 ? "∞" : l), dim);
+    });
+    strip("q", "探索待ち", h - 27);
+  } else if (id === "persistent") {
+    strip("roots", "版ごとの根", 27);
+    const roots = arr("roots"),
+      sum = arr("sum");
+    w = Math.max(w, 65 * sum.length + 50);
+    h = 318;
+    const xy = (i: number) => [
+      40 + i * 65,
+      i === 0 ? 265 : 90 + ((i - 1) % 3) * 88,
+    ];
+    for (const role of ["left", "right"])
+      arr(role).forEach((child, i) => {
+        if (child > 0 && child < sum.length) {
+          const [x, y] = xy(i),
+            [u, b] = xy(child);
+          line(x, y, u, b, role === "left" ? blue : mint, 2.5);
+        }
+      });
+    sum.forEach((a, i) => {
+      const [x, y] = xy(i);
+      cell(x, y, 46, 30, a, roots.includes(i) ? gold : blue, "sum", i);
+      txt(x, y - 24, "#" + i, dim, 12);
+    });
+    txt(
+      w / 2,
+      301,
+      "節点の和　　青は左の子、緑は右の子　　#0 は未更新区間",
+      dim,
+    );
+  } else if (id === "sparse") {
+    strip("data", "元の列", 27);
+    txt(
+      310,
+      68,
+      "[" + show("lo") + ", " + show("hi") + ")　　最小値 " + show("best"),
+      mint,
+    );
+    table(
+      "table",
+      100,
+      108,
+      n,
+      (i, j) => i === num("row") && (j === num("lo") || j === num("other")),
+    );
+    arr("widths").forEach((v, i) => txt(54, 108 + 36 * i, "幅 " + v, dim));
+  } else if (id === "skiplist") {
+    const keys = arr("key"),
+      order = indices(keys.length)
+        .slice(1)
+        .sort((a, b) => keys[a] - keys[b]);
+    order.unshift(0);
+    w = Math.max(w, keys.length * 66 + 90);
+    for (const k of [2, 1, 0]) {
+      const y = 52 + (2 - k) * 59;
+      txt(34, y, "L" + k, dim);
+      let i = 0;
+      const seen = new Set<number>();
+      while (!seen.has(i) && keys[i] !== undefined) {
+        seen.add(i);
+        const next = arr("next")[k * n + i],
+          x = 89 + order.indexOf(i) * 66;
+        if (next > 0) line(x, y, 89 + order.indexOf(next) * 66, y, mint, 2);
+        cell(
+          x,
+          y,
+          42,
+          32,
+          i === 0 ? "先頭" : keys[i],
+          i === num("p") ? gold : blue,
+          "next",
+          k * n + i,
+        );
+        if (!next) break;
+        i = next;
+      }
+    }
+    strip("path", "探索 → " + show("target"), 231);
+  } else if (id === "boyer") {
+    const start = num("start", 0),
+      j = num("j");
+    w = Math.max(w, 115 + n * 41);
+    for (const role of ["text", "pat"]) {
+      const row = role === "text";
+      txt(48, row ? 65 : 110, row ? "本文" : "検索語", dim);
+      arr(role).forEach((a, i) => {
+        const col = i + (row ? 0 : start);
+        if (col >= n) return;
+        cell(
+          100 + col * 41,
+          row ? 65 : 110,
+          37,
+          31,
+          String.fromCharCode(97 + a),
+          col === start + j ? gold : blue,
+          role,
+          i,
+        );
+        if (row) txt(100 + col * 41, 30, i, dim, 12);
+      });
+    }
+    txt(310, 156, "照合開始 " + start + "　　移動幅 " + show("shift"), mint);
+    strip("last", "最終位置", 198);
+    strip("hits", "一致", 240);
+  } else if (id === "automaton") {
+    strip("text", "文字列", 24, arr("text"), num("i"));
+    txt(
+      310,
+      64,
+      "状態　　 長さ　　接尾辞リンク　　 遷移先  a   /   b   /   c",
+      dim,
+    );
+    const size = Math.min(arr("len").length, num("size", 1));
+    indices(size).forEach((i) => {
+      const y = 99 + i * 36;
+      cell(112, y, 45, 29, i, i === num("cur") ? gold : blue);
+      cell(191, y, 52, 29, arr("len")[i], blue, "len", i);
+      cell(288, y, 80, 29, "→ " + (arr("link")[i] ?? "–"), mint, "link", i);
+    });
+    table("go", 367, 99, 3, (i, j) => i === num("p") && j === num("c"), size);
+    txt(
+      w / 2,
+      h + 2,
+      "異なる部分文字列 " + show("distinct") + "　　−1 は遷移なし",
+      mint,
+    );
+    h += 25;
+  } else if (id === "edit_distance") {
+    txt(
+      310,
+      24,
+      "行 " +
+        show("i") +
+        "　列 " +
+        show("j") +
+        "　　0 一致 ・ 1 置換 ・ 2 削除 ・ 3 挿入",
+      dim,
+    );
+    table("dp", 108, 64, n, (i, j) => i === num("i") && j === num("j"));
+    strip("path", "復元（逆順）", h + 9);
+    h += 34;
+  } else if (id === "matrix_power") {
+    txt(
+      310,
+      46,
+      "残りの指数　" +
+        show("exp") +
+        "　　　" +
+        (num("exp") % 2 === 1 ? "積に含める" : "下位ビット 0"),
+      mint,
+      17,
+    );
+    txt(176, 94, "累積した積", dim);
+    txt(440, 94, "現在の底", dim);
+    table("result", 114, 137, 2, () => false);
+    table("base", 378, 137, 2, () => false);
+    txt(310, 156, "×", gold, 26);
+  } else if (id === "crt") {
+    strip("mods", "法", 40, arr("mods"), num("i"));
+    strip("rem", "余り", 88, arr("rem"), num("i"));
+    strip("answers", "統合した解", 136);
+    txt(310, 191, "加える周期の個数 k = " + show("k"), dim);
+    txt(
+      310,
+      231,
+      "x ≡ " + show("x") + "  (mod " + show("period") + ")",
+      mint,
+      22,
+    );
+  } else if (id === "gauss") {
+    txt(
+      310,
+      32,
+      "ピボット行 " +
+        show("pivot") +
+        "　　消去係数 " +
+        show("factor") +
+        "　　右辺 " +
+        show("rhs"),
+      dim,
+    );
+    table("a", 160, 79, n, (i, j) => i === num("row") || j === num("k"));
+    h += 32;
+    strip("solution", "解", h - 27, arr("solution"), num("row"));
+  } else if (["cuts", "euler", "zero_one", "bidir"].includes(id)) {
     w = Math.max(620, 86 * n);
     const point = indices(n).map((i) => ({
       x: w / 2 + Math.cos((2 * Math.PI * i) / n - Math.PI) * w * 0.38,
@@ -189,6 +459,14 @@ export function Atlas({ vars, fields: f, event, v }: Props) {
     point.forEach(({ x, y }, i) => {
       const c = arr("cut")[i] ? pink : num("u") === i ? gold : blue;
       cell(x, y, 39, 34, i, c, "edge", i * n, arr("cut")[i] ? "#742e45" : ink);
+      if (id === "bidir")
+        txt(
+          x,
+          y + 26,
+          (arr("front")[i] ?? "-") + " / " + (arr("back")[i] ?? "-"),
+          num("meet") === i ? gold : mint,
+          13,
+        );
       if (id === "cuts")
         txt(
           x,
@@ -202,6 +480,16 @@ export function Atlas({ vars, fields: f, event, v }: Props) {
     });
     if (id === "cuts")
       txt(w / 2, 249, "発見順 / low　　赤い辺は橋、赤い頂点は関節点", pink);
+    if (id === "bidir")
+      txt(
+        w / 2,
+        246,
+        "始点から / 終点から　　合流 " +
+          show("meet") +
+          "　　距離 " +
+          (num("best") === 999 ? "未確定" : show("best")),
+        mint,
+      );
     if (id === "euler") {
       strip("stack", "探索中", 233);
       strip("path", "復帰順", 272);

@@ -16,6 +16,8 @@ enum Kind {
     Int,
     Bool,
     Vector,
+    Optional,
+    Outcome,
 }
 pub fn integer_type(t: &Type) -> bool {
     matches!(kind(t), Ok(Kind::Int))
@@ -39,6 +41,21 @@ fn kind(ty: &Type) -> Result<Kind> {
                 _ => (),
             }
         }
+        if p.path.segments.len() == 1 {
+            let seg = &p.path.segments[0];
+            if let syn::PathArguments::AngleBracketed(a) = &seg.arguments {
+                if a.args
+                    .iter()
+                    .all(|arg| matches!(arg,syn::GenericArgument::Type(t) if integer_type(t)))
+                {
+                    match (seg.ident.to_string().as_str(), a.args.len()) {
+                        ("Option", 1) => return Ok(Kind::Optional),
+                        ("Result", 2) => return Ok(Kind::Outcome),
+                        _ => (),
+                    }
+                }
+            }
+        }
         if p.path.segments.len() == 1 && p.path.segments[0].ident == "Vec" {
             if let syn::PathArguments::AngleBracketed(a) = &p.path.segments[0].arguments {
                 if let Some(syn::GenericArgument::Type(t)) = a.args.first() {
@@ -51,13 +68,17 @@ fn kind(ty: &Type) -> Result<Kind> {
     }
     Err(err(
         ty.span(),
-        "関数の引数と戻り値には整数、bool、整数の Vec を指定してください",
+        "関数の引数と戻り値には整数、bool、整数の Vec、Option、Result を指定してください",
     ))
 }
 fn check(ty: &Type, v: &Value, s: Span) -> Result<()> {
     if matches!(
         (kind(ty)?, v),
-        (Kind::Int, Value::Int(_)) | (Kind::Bool, Value::Bool(_)) | (Kind::Vector, Value::Array(_))
+        (Kind::Optional, Value::Optional(_))
+            | (Kind::Outcome, Value::Outcome(_))
+            | (Kind::Int, Value::Int(_))
+            | (Kind::Bool, Value::Bool(_))
+            | (Kind::Vector, Value::Array(_))
     ) {
         Ok(())
     } else {
@@ -262,6 +283,7 @@ impl Machine<'_> {
         let caller_guard = self.guard.take();
         let output = &f.sig.output;
         self.block(&f.block, matches!(output, ReturnType::Type(..)))?;
+        self.check_control(s)?;
         let (end, result) = self
             .returning
             .take()

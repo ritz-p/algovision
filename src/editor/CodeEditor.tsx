@@ -117,7 +117,8 @@ export function CodeEditor({
           ]
         : [],
     );
-    if (line) live?.revealLineInCenterIfOutsideViewport(line);
+    if (line && (!live?.hasTextFocus() || useSession.getState().playing))
+      live?.revealLineInCenterIfOutsideViewport(line);
   }, [line]);
   useEffect(() => {
     const model = live?.getModel();
@@ -138,7 +139,8 @@ export function CodeEditor({
           ]
         : [],
     );
-    if (error) live?.revealLineInCenterIfOutsideViewport(error.line);
+    if (error && !live?.hasTextFocus())
+      live?.revealLineInCenterIfOutsideViewport(error.line);
   }, [error]);
   return <div className="editor" ref={host} />;
 }

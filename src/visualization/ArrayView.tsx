@@ -12,7 +12,6 @@ import { detail, labels } from "../playback/describe";
 import { useSession } from "../store";
 import {
   arrayFocus,
-  binding,
   colors,
   highlights,
   modes,
@@ -22,6 +21,7 @@ import {
   type ViewProps,
 } from "./model";
 import { Sequence } from "./Sequence";
+import { CostStrip } from "./CostStrip";
 import { Network } from "./Network";
 import { Grid } from "./Grid";
 import "./views.css";
@@ -264,6 +264,13 @@ function summary({ v, event, info, mode }: ViewProps) {
       notes.push("距離 " + info.distance[info.goal]);
     if (info.frontier.length && !info.path.length)
       notes.push("待機 [" + info.frontier.join(", ") + "]");
+    if (
+      mode === "graph" &&
+      info.distance.length > 0 &&
+      info.goal !== undefined &&
+      info.distance[info.goal] >= 0
+    )
+      notes.unshift("ゴールまで " + info.distance[info.goal]);
     if (mode === "maze" && info.path.length)
       notes.push("経路 " + info.path.length + " マス");
     else if (info.path.length)
@@ -295,11 +302,15 @@ export function ArrayView({
   vars: Variable[];
   event?: Event;
 }) {
-  const { source } = useSession();
-  const spec = binding(source);
+  const { views, source } = useSession();
+  const spec = views.primary;
   const [choice, select] = useState("");
   const [override, setMode] = useState<Mode | "">("");
   const [expanded, expand] = useState(false);
+  useEffect(() => {
+    select("");
+    setMode("");
+  }, [source]);
   const arrays = vars.filter(
     (v, i): v is ArrayVar =>
       Array.isArray(v.value) &&
@@ -310,7 +321,7 @@ export function ArrayView({
     arrays.find((v) => v.name === spec?.name) ??
     arrays.find((v) => highlights(event, v.name).length) ??
     arrays[0];
-  const bound = spec && spec.name === v?.name ? spec : undefined;
+  const bound = v ? views.byName.get(v.name) : undefined;
   const mode = override || bound?.mode || (v?.cols ? "grid" : "bars");
   const info = overlay(vars, bound);
   const context = v ? summary({ v, event, mode, info }) : "";
@@ -359,6 +370,24 @@ export function ArrayView({
           </label>
         )}
         <span className="spacer" />
+        {v && (
+          <span
+            className="inference"
+            title={
+              override
+                ? "表示を手動で固定しています"
+                : (bound?.reason ?? "構造を特定できないため配列の形で表示")
+            }
+          >
+            {override
+              ? "手動"
+              : bound?.origin === "comment"
+                ? "@viz"
+                : bound
+                  ? "自動判定"
+                  : "配列表示"}
+          </span>
+        )}
         <label className="choose layout">
           <span>{modes[mode]}</span>
           <ChevronDown size={14} />
@@ -397,6 +426,9 @@ export function ArrayView({
           配列の作成を待っています
         </div>
       )}
+      {v &&
+        (mode === "graph" || mode === "maze") &&
+        info.distance.length > 0 && <CostStrip info={info} event={event} />}
       <div className="legend">
         <div className="instruction" style={{ color }}>
           {event ? (

@@ -1,4 +1,3 @@
-// @viz stack stack
 fn main() {
     let mut stack = vec![];
     for i in 1..=5 {

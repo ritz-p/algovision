@@ -1,0 +1,63 @@
+import { it, expect, vi, afterEach, beforeEach } from "vitest";
+import { execute, cancel } from "../src/engine";
+vi.mock("../src/engine", () => ({ execute: vi.fn(), cancel: vi.fn() }));
+let session;
+beforeEach(async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("localStorage", {});
+  vi.resetModules();
+  session = (await import("../src/store")).useSession.getState;
+  execute.mockResolvedValue({ Ok: [] });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+it("最後の編集から750ms後に1度だけプレビューする", async () => {
+  session().edit("a");
+  await vi.advanceTimersByTimeAsync(600);
+  session().edit("b");
+  await vi.advanceTimersByTimeAsync(749);
+  expect(execute).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(execute).toHaveBeenCalledWith("b");
+  expect(session().playing).toBe(false);
+});
+it("停止、自動解析オフ、明示実行で予約済みの解析を破棄する", async () => {
+  session().edit("stop");
+  session().stop();
+  await vi.advanceTimersByTimeAsync(800);
+  session().edit("off");
+  session().setAuto(false);
+  await vi.advanceTimersByTimeAsync(800);
+  expect(execute).not.toHaveBeenCalled();
+  session().setAuto(true);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(execute).toHaveBeenCalledWith("off");
+  session().edit("manual");
+  await session().run();
+  await vi.advanceTimersByTimeAsync(800);
+  expect(execute).toHaveBeenCalledTimes(2);
+  expect(session().playing).toBe(true);
+});
+it("編集前の解析が遅れて完了しても反映しない", async () => {
+  let finish;
+  execute.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  session().edit("old");
+  await vi.advanceTimersByTimeAsync(750);
+  expect(session().busy).toBe(true);
+  session().edit("new");
+  expect(cancel).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(750);
+  finish({ Err: { message: "stale" } });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(session().error).toBeUndefined();
+  expect(session().source).toBe("new");
+});

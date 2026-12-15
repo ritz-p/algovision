@@ -27,10 +27,15 @@ export function Network({ v, mode, event, info }: ViewProps) {
     (p, i) => moved[i] ?? p,
   );
   const active = highlights(event, v.name);
+  const changed =
+    event?.kind === "ArrayWrite" && event.name === info.distanceName
+      ? event.index
+      : undefined;
+  const cost = info.distance.length > 0;
   return (
     <div className="scene">
       <svg
-        viewBox={"0 0 " + width + " " + height}
+        viewBox={"0 0 " + width + " " + (height + (cost ? 14 : 0))}
         style={{ minWidth: width * 0.68, minHeight: height * 0.65 }}
         role="img"
         aria-label={v.name + " " + n + " ノード"}
@@ -80,11 +85,17 @@ export function Network({ v, mode, event, info }: ViewProps) {
             !tree &&
             (active.includes(a * n + b) ||
               (!directed && active.includes(b * n + a)));
-          const tone = path
-            ? "var(--mint)"
-            : current
-              ? "var(--yellow)"
-              : "#536887";
+          const relaxing =
+            changed !== undefined &&
+            ((info.current === a && changed === b) ||
+              (!directed && info.current === b && changed === a));
+          const tone = relaxing
+            ? "var(--purple)"
+            : path
+              ? "var(--mint)"
+              : current
+                ? "var(--yellow)"
+                : "#536887";
           const offset = directed && v.value[b * n + a] ? 6 : 0;
           const bend = !tree && blocked(points, a, b) ? 65 : 0;
           const cx = (p.x + q.x) / 2 + y * bend,
@@ -120,10 +131,10 @@ export function Network({ v, mode, event, info }: ViewProps) {
                 d={d}
                 stroke={tone}
                 fill="none"
-                strokeWidth={path || current ? 3 : 1.8}
+                strokeWidth={relaxing || path || current ? 3 : 1.8}
                 markerEnd={directed ? "url(#edgeArrow)" : undefined}
               />
-              {weight !== 1 && (
+              {(weight !== 1 || cost) && (
                 <text
                   className="weight"
                   x={(p.x + q.x) / 2 + y * (bend * 0.6 - offset * 2)}
@@ -141,15 +152,17 @@ export function Network({ v, mode, event, info }: ViewProps) {
           const queued = info.frontier.includes(i),
             seen = !!info.seen[i];
           const tone =
-            current && info.found !== i
-              ? "var(--yellow)"
-              : hit
-                ? "var(--mint)"
-                : queued
-                  ? "var(--purple)"
-                  : seen
-                    ? "var(--blue)"
-                    : "#7087ac";
+            changed === i
+              ? "var(--purple)"
+              : current && info.found !== i
+                ? "var(--yellow)"
+                : hit
+                  ? "var(--mint)"
+                  : queued
+                    ? "var(--purple)"
+                    : seen
+                      ? "var(--blue)"
+                      : "#7087ac";
           const value = tree ? v.value[i] : i;
           return (
             <g
@@ -202,6 +215,11 @@ export function Network({ v, mode, event, info }: ViewProps) {
               >
                 {value}
               </text>
+              {cost && (
+                <text className="cost-label" fill={tone} y={33} fontSize="12">
+                  {info.distance[i] >= 0 ? "g=" + info.distance[i] : "∞"}
+                </text>
+              )}
               {seen && !current && !hit && !queued && (
                 <text x="19" y="-19" fill="var(--mint)" fontSize="12">
                   ✓

@@ -1,4 +1,5 @@
-import { binding, preview } from "./visualization/model";
+import { infer } from "./visualization/infer";
+import { preview } from "./visualization/model";
 import { jump, stops } from "./playback/focus";
 import { create } from "zustand";
 import { execute, cancel } from "./engine";
@@ -8,6 +9,9 @@ import type { Diagnostic } from "./playback/types";
 
 type Session = {
   sample: number;
+  views: ReturnType<typeof infer>;
+  auto: boolean;
+  setAuto: (auto: boolean) => void;
   source: string;
   drafts: string[];
   history: History;
@@ -32,6 +36,7 @@ type Session = {
 const empty = new History([]);
 let generation = 0;
 const clean = {
+  views: infer("", []),
   points: [] as number[],
   history: empty,
   step: 0,
@@ -41,6 +46,13 @@ const clean = {
 };
 export const useSession = create<Session>((set, get) => ({
   ...clean,
+  auto: localStorage.autoPreview !== "off",
+  setAuto(auto) {
+    localStorage.autoPreview = auto ? "on" : "off";
+    set({ auto });
+    if (auto && !get().history.events.length && !get().busy)
+      void get().run(true);
+  },
   sample: 0,
   source: samples[0].source,
   drafts: samples.map((s) => s.source),
@@ -59,6 +71,14 @@ export const useSession = create<Session>((set, get) => ({
     const drafts = get().drafts.slice();
     drafts[get().sample] = source;
     set({ ...clean, source, drafts });
+    // Debounce edits, leaving manual execution, sample changes and stop in control.
+    if (get().auto) {
+      const id = generation;
+      setTimeout(() => {
+        if (id === generation && get().auto && source.trim())
+          void get().run(true);
+      }, 750);
+    }
   },
   load(sample) {
     if (get().busy) cancel();
@@ -77,10 +97,12 @@ export const useSession = create<Session>((set, get) => ({
         return;
       }
       const history = new History(result.Ok);
-      const spec = binding(get().source);
+      const views = infer(get().source, result.Ok);
+      const spec = views.primary;
       set({
         busy: false,
         history,
+        views,
         points: stops(result.Ok, spec),
         step: previewOnly ? preview(result.Ok, spec) : 0,
         playing: !previewOnly,

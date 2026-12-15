@@ -1,6 +1,7 @@
 //! Bounded evaluator. Only main is an entry point; no code generation.
 mod collection;
 mod eval;
+mod inference;
 mod statement;
 use algovision_trace::{Action, Diagnostic, Event, Location, Value};
 use proc_macro2::Span;
@@ -133,6 +134,7 @@ impl Machine {
                 name: n.clone(),
                 value: v.value.clone(),
                 fixed: v.fixed,
+                hint: None,
             },
             _ => Action::VariableDeclared {
                 name: n.clone(),
@@ -209,6 +211,7 @@ pub fn execute(src: &str) -> Result<Vec<Event>> {
         main.block.brace_token.span.close(),
         Action::ExecutionFinished,
     )?;
+    inference::annotate(&main.block, &mut vm.events);
     Ok(vm.events)
 }
 

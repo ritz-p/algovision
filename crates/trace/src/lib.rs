@@ -26,6 +26,13 @@ pub struct Access {
     pub index: usize,
     pub label: Option<String>,
 }
+/// Optional evidence for a default renderer. The execution trace remains usable without it.
+#[derive(Debug, Serialize)]
+pub struct ViewHint {
+    pub mode: &'static str,
+    pub reason: &'static str,
+    pub fields: std::collections::BTreeMap<&'static str, String>,
+}
 #[derive(Debug, Serialize)]
 pub struct Event {
     pub step: usize,
@@ -52,6 +59,8 @@ pub enum Action {
         name: String,
         value: Value,
         fixed: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        hint: Option<ViewHint>,
     },
     VariableChanged {
         name: String,

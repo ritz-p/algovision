@@ -14,6 +14,8 @@ export const modes = {
 export type Mode = keyof typeof modes;
 export type Binding = {
   mode: Mode;
+  reason?: string;
+  origin?: "auto" | "comment";
   name: string;
   fields: Record<string, string>;
 };
@@ -27,6 +29,8 @@ export function binding(source: string): Binding | undefined {
   const [mode, name, ...args] = parts;
   return {
     mode: mode as Mode,
+    origin: "comment",
+    reason: "コード中の @viz で指定",
     name,
     fields: Object.fromEntries(
       args.filter((a) => a.includes("=")).map((a) => a.split("=", 2)),
@@ -75,6 +79,9 @@ export function overlay(vars: Variable[], spec?: Binding) {
     seen: array("seen"),
     frontier: array("frontier"),
     distance: array("distance"),
+    estimate: array("estimate"),
+    distanceName: fields.distance,
+    previousName: fields.previous,
     pointer: fields.current,
   };
 }

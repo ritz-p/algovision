@@ -1,4 +1,3 @@
-// @viz queue queue
 fn main() {
     let mut queue = vec![];
     for i in 1..=5 {

@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import { useState, useEffect, useMemo } from "react";
 import {
   BookOpen,
+  FileCode2,
   ChevronDown,
   RotateCcw,
   Play,
@@ -13,7 +14,7 @@ import {
   Code2,
 } from "lucide-react";
 import { useSession } from "./store";
-import { samples } from "./samples";
+import { samples, scratch } from "./samples";
 import { CodeEditor, find } from "./editor/CodeEditor";
 import { ArrayView } from "./visualization/ArrayView";
 import { Variables, Console } from "./components/Panels";
@@ -24,6 +25,8 @@ import "./style.css";
 function Header() {
   const {
     sample,
+    auto,
+    setAuto,
     source,
     edit,
     load,
@@ -78,7 +81,27 @@ function Header() {
       >
         <RotateCcw size={15} />
       </button>
+      <button
+        className="scratch-button"
+        onClick={() => load(scratch)}
+        title="自由入力の下書きを開く"
+        aria-pressed={sample === scratch}
+      >
+        <FileCode2 size={15} />
+        自由入力
+      </button>
       <span className="spacer" />
+      <label
+        className="preview-control"
+        title="編集後 0.75 秒でコードを評価し、途中の状態を表示"
+      >
+        <input
+          type="checkbox"
+          checked={auto}
+          onChange={(e) => setAuto(e.target.checked)}
+        />
+        自動解析
+      </label>
       <button
         title="先頭から実行 (F5)"
         className="run"
@@ -125,7 +148,7 @@ function Header() {
               </select>
             </label>
             <label>
-              交換アニメーション
+              アニメーション
               <input
                 type="checkbox"
                 checked={animate}

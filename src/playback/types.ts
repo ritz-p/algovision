@@ -17,6 +17,7 @@ type Action =
       name: string;
       value: number[] | { data: number[]; cols: number };
       fixed: boolean;
+      hint?: { mode: string; reason: string; fields: Record<string, string> };
     }
   | { kind: "ArrayRead"; name: string; index: number; value: number }
   | { kind: "ArrayWrite"; name: string; index: number; value: number | null }

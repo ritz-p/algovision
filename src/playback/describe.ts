@@ -1,5 +1,6 @@
 import { format, type Event } from "./types";
 export const labels = {
+  ArrayRemove: "取り出し",
   ArraySwap: "交換",
   ArrayRead: "読み取り",
   ArrayWrite: "更新",
@@ -21,6 +22,8 @@ export function detail(e: Event) {
       return e.name + "[" + e.left + "] ↔ " + e.name + "[" + e.right + "]";
     case "ArrayRead":
       return e.name + "[" + e.index + "] = " + e.value;
+    case "ArrayRemove":
+      return e.name + "[" + e.index + "] → " + e.value;
     case "ArrayWrite":
       return (
         e.name +
@@ -42,6 +45,15 @@ export function detail(e: Event) {
     case "ConditionEvaluated":
       return String(e.result);
     case "ArrayCreated":
+      if (!Array.isArray(e.value))
+        return (
+          e.name +
+          "  " +
+          e.value.data.length / e.value.cols +
+          " × " +
+          e.value.cols
+        );
+      return e.name + " = " + format(e.value);
     case "VariableDeclared":
     case "VariableChanged":
       return e.name + " = " + format(e.value);

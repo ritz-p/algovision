@@ -62,7 +62,11 @@ export function Variables({ vars, step }: { vars: Variable[]; step: number }) {
                       <div className="expanded">
                         {v.value.map((n, i) => (
                           <div key={i}>
-                            [{i}]　{n}
+                            [
+                            {v.cols
+                              ? Math.floor(i / v.cols) + "][" + (i % v.cols)
+                              : i}
+                            ]　{n}
                           </div>
                         ))}
                       </div>
@@ -113,7 +117,7 @@ export function Console({ state }: { state: State }) {
           実行ログ
         </button>
         <span className="spacer" />
-        <span title="配列要素同士の比較">
+        <span title="配列要素を含む比較">
           <EqualNot size={16} />
           比較 <b>{state.comparisons}</b>
         </span>

@@ -23,10 +23,16 @@ export function apply(s: State, e: Event) {
   switch (e.kind) {
     case "VariableDeclared":
     case "ArrayCreated": {
-      const type =
-        e.kind === "ArrayCreated"
+      const matrix =
+        e.kind === "ArrayCreated" && !Array.isArray(e.value)
+          ? e.value
+          : undefined;
+      const value = matrix?.data ?? (e.value as Variable["value"]);
+      const type = matrix
+        ? matrix.data.length / matrix.cols + " × " + matrix.cols
+        : e.kind === "ArrayCreated"
           ? e.fixed
-            ? "[int; " + e.value.length + "]"
+            ? "[int; " + (value as number[]).length + "]"
             : "Vec<int>"
           : typeof e.value === "boolean"
             ? "bool"
@@ -34,9 +40,10 @@ export function apply(s: State, e: Event) {
       s.vars.push({
         scope: e.scope,
         name: e.name,
-        value: e.value,
+        value,
+        cols: matrix?.cols,
         type,
-        keys: Array.isArray(e.value) ? e.value.map((_, i) => i) : undefined,
+        keys: Array.isArray(value) ? value.map((_, i) => i) : undefined,
         changed: e.step,
       });
       break;
@@ -45,6 +52,7 @@ export function apply(s: State, e: Event) {
       s.vars = s.vars.filter((v) => v.scope !== e.scope);
       break;
     case "VariableChanged":
+    case "ArrayRemove":
     case "ArrayWrite":
     case "ArraySwap": {
       const idx = s.vars.map((v) => v.name).lastIndexOf(e.name);
@@ -63,7 +71,10 @@ export function apply(s: State, e: Event) {
         } else {
           const a = old.value.slice(),
             k = old.keys.slice();
-          if (e.value === null) {
+          if (e.kind === "ArrayRemove") {
+            a.splice(e.index, 1);
+            k.splice(e.index, 1);
+          } else if (e.value === null) {
             a.pop();
             k.pop();
           } else {
@@ -82,7 +93,7 @@ export function apply(s: State, e: Event) {
       s.reads++;
       break;
     case "Comparison":
-      if (e.left && e.right) s.comparisons++;
+      if (e.left || e.right) s.comparisons++;
       break;
     case "Output":
       s.outputs.push(e.step - 1);
@@ -125,7 +136,7 @@ export function duration(event: Event | undefined, speed: number) {
       ? 620
       : event?.kind === "Comparison"
         ? 560
-        : event?.kind === "ArrayWrite"
+        : event?.kind === "ArrayWrite" || event?.kind === "ArrayRemove"
           ? 400
           : event?.kind === "ArrayRead"
             ? 180

@@ -1,3 +1,5 @@
+import { binding, preview } from "./visualization/model";
+import { jump, stops } from "./playback/focus";
 import { create } from "zustand";
 import { execute, cancel } from "./engine";
 import { samples } from "./samples";
@@ -14,6 +16,9 @@ type Session = {
   busy: boolean;
   error?: Diagnostic;
   speed: number;
+  focus: boolean;
+  points: number[];
+  move: (dir: number) => void;
   animate: boolean;
   font: number;
   edit: (source: string) => void;
@@ -27,6 +32,7 @@ type Session = {
 const empty = new History([]);
 let generation = 0;
 const clean = {
+  points: [] as number[],
   history: empty,
   step: 0,
   playing: false,
@@ -39,6 +45,11 @@ export const useSession = create<Session>((set, get) => ({
   source: samples[0].source,
   drafts: samples.map((s) => s.source),
   speed: 1,
+  focus: true,
+  move(dir) {
+    const s = get();
+    s.seek(s.focus ? jump(s.points, s.step, dir) : s.step + dir);
+  },
   animate: localStorage.motion !== "off",
   font: Number(localStorage.font) || 15,
   edit(source) {
@@ -55,7 +66,7 @@ export const useSession = create<Session>((set, get) => ({
     set({ ...clean, sample, source: get().drafts[sample] });
     void get().run(true);
   },
-  async run(preview = false) {
+  async run(previewOnly = false) {
     const id = ++generation;
     set({ ...clean, busy: true });
     try {
@@ -66,15 +77,13 @@ export const useSession = create<Session>((set, get) => ({
         return;
       }
       const history = new History(result.Ok);
-      const comparison = result.Ok.find(
-        (e) => e.kind === "Comparison" && e.left && e.right,
-      );
-      const init = result.Ok.find((e) => e.kind === "ArrayCreated");
+      const spec = binding(get().source);
       set({
         busy: false,
         history,
-        step: preview ? ((comparison ?? init)?.step ?? 0) : 0,
-        playing: !preview,
+        points: stops(result.Ok, spec),
+        step: previewOnly ? preview(result.Ok, spec) : 0,
+        playing: !previewOnly,
       });
     } catch (error) {
       if (id === generation)
@@ -113,7 +122,9 @@ export const useSession = create<Session>((set, get) => ({
     const next =
       speed === 0
         ? history.events.length
-        : Math.min(history.events.length, step + 1);
+        : get().focus
+          ? jump(get().points, step, 1)
+          : Math.min(history.events.length, step + 1);
     set({ step: next, playing: next < history.events.length });
   },
 }));

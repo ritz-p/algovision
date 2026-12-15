@@ -6,6 +6,7 @@ pub enum Value {
     Int(i64),
     Bool(bool),
     Array(Vec<i64>),
+    Matrix { data: Vec<i64>, cols: usize },
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -23,6 +24,7 @@ pub struct Diagnostic {
 pub struct Access {
     pub name: String,
     pub index: usize,
+    pub label: Option<String>,
 }
 #[derive(Debug, Serialize)]
 pub struct Event {
@@ -64,6 +66,11 @@ pub enum Action {
         name: String,
         index: usize,
         value: Option<i64>,
+    },
+    ArrayRemove {
+        name: String,
+        index: usize,
+        value: i64,
     },
     ArraySwap {
         name: String,

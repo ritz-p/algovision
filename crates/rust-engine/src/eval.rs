@@ -54,6 +54,11 @@ impl Machine {
                 Some(Access {
                     name: name.clone(),
                     index: *index,
+                    label: if let Expr::Index(i) = e {
+                        i.index.span().source_text().filter(|t| t.len() <= 18)
+                    } else {
+                        None
+                    },
                 })
             }
             _ => None,
@@ -106,16 +111,6 @@ impl Machine {
         )?;
         Ok(Value::Bool(result))
     }
-    fn list<'a>(&mut self, items: impl Iterator<Item = &'a Expr>, s: Span) -> Result<Value> {
-        let mut v = vec![];
-        for e in items {
-            if v.len() >= MAX_ARRAY {
-                return Err(err(s, "配列は 1,024 要素までです"));
-            }
-            v.push(self.integer(e)?)
-        }
-        Ok(Value::Array(v))
-    }
     pub fn eval(&mut self, e: &Expr) -> Result<Value> {
         let s = e.span();
         match e {
@@ -152,27 +147,23 @@ impl Machine {
                     .map_err(syntax)?;
                 self.eval(&array)
             }
-            Expr::Repeat(r) => {
-                let v = self.integer(&r.expr)?;
-                let count = self.index(&r.len)?;
-                if count > MAX_ARRAY {
-                    return Err(err(s, "配列は 1,024 要素までです"));
-                }
-                Ok(Value::Array(vec![v; count]))
-            }
+            Expr::Repeat(r) => self.repeat(r),
             Expr::Index(i) => {
-                let name = ident(&i.expr)?;
-                let index = self.index(&i.index)?;
-                let value = *self
-                    .array(&name, s)?
+                let (name, index) = self.cell(i)?;
+                let data = match &self.variable(&name, s)?.value {
+                    Value::Array(data) | Value::Matrix { data, .. } => data,
+                    _ => return Err(err(s, "配列が必要です")),
+                };
+                let value = *data
                     .get(index)
                     .ok_or_else(|| err(s, format!("添字 {index} は配列の範囲外です")))?;
                 self.emit(s, Action::ArrayRead { name, index, value })?;
                 Ok(Value::Int(value))
             }
             Expr::MethodCall(m) if m.method == "len" && m.args.is_empty() => {
-                Ok(Value::Int(self.array(&ident(&m.receiver)?, s)?.len() as i64))
+                self.length(&m.receiver)
             }
+            Expr::MethodCall(m) if m.method == "remove" => self.remove(m),
             _ => Err(err(
                 s,
                 "未対応の式です。整数・bool・配列・len() などを使用してください",

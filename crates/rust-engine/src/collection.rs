@@ -1,0 +1,107 @@
+use super::*;
+
+// Matrix coordinates are checked separately and flattened only for trace deltas.
+impl Machine {
+    pub fn cell(&mut self, i: &syn::ExprIndex) -> Result<(String, usize)> {
+        let s = i.span();
+        if let Expr::Index(row) = &*i.expr {
+            let name = ident(&row.expr)?;
+            let r = self.index(&row.index)?;
+            let c = self.index(&i.index)?;
+            if let Value::Matrix { data, cols } = &self.variable(&name, s)?.value {
+                if r >= data.len() / cols || c >= *cols {
+                    return Err(err(s, format!("添字 [{r}][{c}] は二次元配列の範囲外です")));
+                }
+                return Ok((name, r * cols + c));
+            }
+            return Err(err(s, "二次元配列が必要です"));
+        }
+        let name = ident(&i.expr)?;
+        let index = self.index(&i.index)?;
+        self.array(&name, s)?;
+        Ok((name, index))
+    }
+
+    pub fn list<'a>(&mut self, items: impl Iterator<Item = &'a Expr>, s: Span) -> Result<Value> {
+        let mut values = vec![];
+        let mut width = None;
+        for expr in items {
+            match self.eval(expr)? {
+                Value::Int(n) if width.is_none() => values.push(n),
+                Value::Array(row)
+                    if !row.is_empty() && width.map_or(values.is_empty(), |w| w == row.len()) =>
+                {
+                    width = Some(row.len());
+                    values.extend(row)
+                }
+                _ => {
+                    return Err(err(
+                        expr.span(),
+                        "同じ長さの空でない整数行、または整数を並べてください",
+                    ))
+                }
+            }
+            if values.len() > MAX_ARRAY {
+                return Err(err(s, "配列は合計 1,024 要素までです"));
+            }
+        }
+        Ok(match width {
+            Some(cols) => Value::Matrix { data: values, cols },
+            None => Value::Array(values),
+        })
+    }
+    pub fn repeat(&mut self, r: &syn::ExprRepeat) -> Result<Value> {
+        let v = self.eval(&r.expr)?;
+        let n = self.index(&r.len)?;
+        match v {
+            Value::Int(x) if n <= MAX_ARRAY => Ok(Value::Array(vec![x; n])),
+            Value::Array(row) if !row.is_empty() && n <= MAX_ARRAY / row.len() => {
+                Ok(Value::Matrix {
+                    data: row.repeat(n),
+                    cols: row.len(),
+                })
+            }
+            _ => Err(err(
+                r.span(),
+                "配列は合計 1,024 要素までです。空の行や三次元以上には未対応です",
+            )),
+        }
+    }
+    pub fn length(&mut self, e: &Expr) -> Result<Value> {
+        let s = e.span();
+        let n = if let Expr::Index(row) = e {
+            let r = self.index(&row.index)?;
+            match &self.variable(&ident(&row.expr)?, s)?.value {
+                Value::Matrix { data, cols } if r < data.len() / cols => *cols,
+                _ => return Err(err(s, "二次元配列の行が見つかりません")),
+            }
+        } else {
+            match &self.variable(&ident(e)?, s)?.value {
+                Value::Array(a) => a.len(),
+                Value::Matrix { data, cols } => data.len() / cols,
+                _ => return Err(err(s, "配列が必要です")),
+            }
+        };
+        Ok(Value::Int(n as i64))
+    }
+    pub fn remove(&mut self, m: &syn::ExprMethodCall) -> Result<Value> {
+        let s = m.span();
+        let name = ident(&m.receiver)?;
+        if m.args.len() != 1 {
+            return Err(err(s, "remove には添字を 1 つ指定してください"));
+        }
+        let index = self.index(&m.args[0])?;
+        let var = self.writable(&name, s)?;
+        match &mut var.value {
+            Value::Array(a) if !var.fixed => {
+                if index >= a.len() {
+                    return Err(err(s, "削除位置が配列の範囲外です"));
+                }
+                let value = a.remove(index);
+                self.emit(s, Action::ArrayRemove { name, index, value })?;
+                Ok(Value::Int(value))
+            }
+            _ => Err(err(s, "remove は一次元 Vec 専用です")),
+        }
+    }
+}

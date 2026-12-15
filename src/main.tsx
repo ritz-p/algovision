@@ -187,7 +187,8 @@ function App() {
       }
       if (["ArrowLeft", "ArrowRight"].includes(e.key)) {
         const d = e.key === "ArrowLeft" ? -1 : 1;
-        s.seek(e.shiftKey ? s.history.line(s.step, d) : s.step + d);
+        if (e.shiftKey) s.seek(s.history.line(s.step, d));
+        else s.move(d);
       }
     }
     window.addEventListener("keydown", handle);
@@ -254,7 +255,7 @@ function App() {
                 "%,calc(100% - 105px)) 1px minmax(0,1fr)",
             }}
           >
-            <ArrayView vars={state.vars} event={event} />
+            <ArrayView key={sample} vars={state.vars} event={event} />
             <Divider
               resize={(v) => chartHeight(Math.max(0.36, Math.min(0.8, v)))}
             />

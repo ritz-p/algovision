@@ -1,36 +1,33 @@
 import { useEffect, useRef, useState } from "react";
-import { ChartColumn, Grid2X2, ChevronDown, ScanLine } from "lucide-react";
+import {
+  ChartColumn,
+  ChevronDown,
+  ScanLine,
+  Maximize2,
+  Minimize2,
+} from "lucide-react";
 import type { Variable, Event } from "../playback/types";
 import { duration } from "../playback/history";
 import { detail, labels } from "../playback/describe";
 import { useSession } from "../store";
+import {
+  arrayFocus,
+  binding,
+  colors,
+  highlights,
+  modes,
+  overlay,
+  type Mode,
+  type ArrayVar,
+  type ViewProps,
+} from "./model";
+import { Sequence } from "./Sequence";
+import { Network } from "./Network";
+import { Grid } from "./Grid";
+import "./views.css";
 
-function highlights(e: Event | undefined, name: string) {
-  if (e?.kind === "Comparison")
-    return [e.left, e.right]
-      .filter((a) => a?.name === name)
-      .map((a) => a!.index);
-  if (e?.kind === "ArraySwap" && e.name === name) return [e.left, e.right];
-  if ((e?.kind === "ArrayRead" || e?.kind === "ArrayWrite") && e.name === name)
-    return [e.index];
-  return [];
-}
-const colors: Record<string, string> = {
-  Comparison: "var(--yellow)",
-  ArraySwap: "var(--red)",
-  ArrayWrite: "var(--purple)",
-  ArrayRead: "var(--mint)",
-  ExecutionFinished: "var(--mint)",
-};
-function Plot({
-  v,
-  event,
-  cells,
-}: {
-  v: Variable;
-  event?: Event;
-  cells: boolean;
-}) {
+function Plot({ v, event, info, mode }: ViewProps) {
+  const cells = mode === "cells";
   const host = useRef<HTMLDivElement>(null);
   const [size, set] = useState({ w: 480, h: 180 });
   const { speed, animate, playing } = useSession();
@@ -49,11 +46,11 @@ function Plot({
     Math.min(cells ? 86 : 102, (size.w - 48) / a.length),
   );
   const width = Math.max(size.w, gap * a.length + 40),
-    height = Math.max(100, size.h - (width > size.w ? 10 : 0));
+    height = Math.max(145, size.h - (width > size.w ? 10 : 0));
   const start = (width - gap * a.length) / 2;
   const max = Math.max(0, ...a),
     min = Math.min(0, ...a);
-  const top = 34,
+  const top = 56,
     bottom = height - 34 - (min < 0 ? 20 : 0);
   const scale = (bottom - top) / (max - min || 1);
   const zero = top + (max === 0 && min === 0 ? bottom - top : max * scale);
@@ -80,6 +77,21 @@ function Plot({
           role="img"
           aria-label={v.name + " " + a.join(", ")}
         >
+          {info.lo !== undefined &&
+            info.hi !== undefined &&
+            info.hi > info.lo && (
+              <rect
+                x={start + gap * info.lo}
+                y={height / 2 - 44}
+                width={gap * (info.hi - info.lo)}
+                height="88"
+                rx="8"
+                fill="var(--mint)"
+                fillOpacity=".05"
+                stroke="var(--mint)"
+                strokeDasharray="4 4"
+              />
+            )}
           {!cells &&
             [0, 1, 2, 3, 4].map((n) => (
               <line
@@ -102,8 +114,15 @@ function Plot({
             />
           )}
           {a.map((value, index) => {
-            const active = high.includes(index);
-            const fill = active && event ? colors[event.kind] : "var(--blue)";
+            const { outside, hit } = arrayFocus(event, v.name, info, index);
+            const active = high.includes(index) || hit;
+            const fill = hit
+              ? "var(--mint)"
+              : active && event
+                ? colors[event.kind]
+                : outside
+                  ? "#65728a"
+                  : "var(--blue)";
             const h = cells
               ? Math.min(62, gap * 0.78)
               : Math.max(3, Math.abs(value) * scale);
@@ -113,6 +132,7 @@ function Plot({
               <g
                 key={v.keys?.[index] ?? index}
                 style={{
+                  opacity: outside && !active ? 0.42 : 1,
                   transform: "translateX(" + x + "px)",
                   transition: time
                     ? "transform " + time + "ms cubic-bezier(.22,.72,.25,1)"
@@ -149,6 +169,32 @@ function Plot({
               </g>
             );
           })}
+          {a.map((_, i) => {
+            const { label, hit } = arrayFocus(event, v.name, info, i);
+            if (!label) return null;
+            const tone = hit ? "var(--mint)" : "var(--yellow)";
+            const y = cells ? height / 2 - 46 : 29;
+            return (
+              <g
+                key={"label-" + i}
+                transform={
+                  "translate(" + (start + gap * (i + 0.5)) + " " + y + ")"
+                }
+              >
+                <text
+                  y="-9"
+                  textAnchor="middle"
+                  fill={tone}
+                  fontSize="13"
+                  textLength={label.length * 8 > gap - 6 ? gap - 6 : undefined}
+                  lengthAdjust="spacingAndGlyphs"
+                >
+                  {label}
+                </text>
+                <path d="M -5 -4 L 5 -4 L 0 2 Z" fill={tone} />
+              </g>
+            );
+          })}
           {a.map((_, i) => (
             <text
               key={i}
@@ -166,6 +212,82 @@ function Plot({
     </div>
   );
 }
+
+function Drawing(props: ViewProps) {
+  switch (props.mode) {
+    case "bars":
+    case "cells":
+      return <Plot {...props} />;
+    case "stack":
+    case "queue":
+    case "list":
+      return <Sequence {...props} />;
+    case "tree":
+    case "graph":
+      return <Network {...props} />;
+    default:
+      return <Grid {...props} />;
+  }
+}
+
+function summary({ v, event, info, mode }: ViewProps) {
+  const notes: string[] = [];
+  if (info.target !== undefined) notes.push("探索値 " + info.target);
+  if (info.lo !== undefined && info.hi !== undefined)
+    notes.push("範囲 [" + info.lo + ", " + info.hi + ")");
+  if (
+    info.found !== undefined &&
+    info.found >= 0 &&
+    info.found < v.value.length
+  )
+    notes.push("一致 [" + info.found + "]");
+  if (mode === "graph" || mode === "maze" || mode === "tree") {
+    if (info.current !== undefined)
+      notes.push(
+        mode === "maze" && v.cols
+          ? "現在 [" +
+              Math.floor(info.current / v.cols) +
+              "][" +
+              (info.current % v.cols) +
+              "]"
+          : "現在 " + info.current,
+      );
+    if (info.seen.length)
+      notes.push(
+        "訪問 " + info.seen.filter(Boolean).length + " / " + info.seen.length,
+      );
+    if (
+      mode === "maze" &&
+      info.goal !== undefined &&
+      info.distance[info.goal] >= 0
+    )
+      notes.push("距離 " + info.distance[info.goal]);
+    if (info.frontier.length && !info.path.length)
+      notes.push("待機 [" + info.frontier.join(", ") + "]");
+    if (mode === "maze" && info.path.length)
+      notes.push("経路 " + info.path.length + " マス");
+    else if (info.path.length)
+      notes.push(
+        "経路 " +
+          info.path.map((i) => (mode === "tree" ? v.value[i] : i)).join(" → "),
+      );
+  }
+  if (event?.kind === "Comparison" && highlights(event, v.name).length)
+    notes.push(
+      event.lhs + " " + event.op + " " + event.rhs + " → " + event.result,
+    );
+  if (event?.kind === "ArraySwap" && v.name === event.name)
+    notes.push(v.value[event.right] + " ↔ " + v.value[event.left]);
+  if (mode === "grid" && event?.kind === "ArrayWrite" && event.name === v.name)
+    notes.push("破線は直前の参照");
+  if (mode === "grid" || mode === "heat")
+    notes.push(
+      v.cols
+        ? v.value.length / v.cols + " 行 × " + v.cols + " 列"
+        : "正方形に折り返し",
+    );
+  return notes.join("　·　");
+}
 export function ArrayView({
   vars,
   event,
@@ -173,67 +295,106 @@ export function ArrayView({
   vars: Variable[];
   event?: Event;
 }) {
-  const [cells, mode] = useState(false),
-    [choice, select] = useState("");
+  const { source } = useSession();
+  const spec = binding(source);
+  const [choice, select] = useState("");
+  const [override, setMode] = useState<Mode | "">("");
+  const [expanded, expand] = useState(false);
   const arrays = vars.filter(
-    (v, i) =>
+    (v, i): v is ArrayVar =>
       Array.isArray(v.value) &&
       vars.findLastIndex((w) => w.name === v.name) === i,
   );
-  const target =
+  const v =
     arrays.find((v) => v.name === choice) ??
+    arrays.find((v) => v.name === spec?.name) ??
     arrays.find((v) => highlights(event, v.name).length) ??
     arrays[0];
+  const bound = spec && spec.name === v?.name ? spec : undefined;
+  const mode = override || bound?.mode || (v?.cols ? "grid" : "bars");
+  const info = overlay(vars, bound);
+  const context = v ? summary({ v, event, mode, info }) : "";
   const color = event ? (colors[event.kind] ?? "var(--muted)") : "var(--muted)";
+  const text =
+    event &&
+    v?.cols &&
+    (event.kind === "ArrayRead" || event.kind === "ArrayWrite") &&
+    event.name === v.name
+      ? v.name +
+        "[" +
+        Math.floor(event.index / v.cols) +
+        "][" +
+        (event.index % v.cols) +
+        "] " +
+        (event.kind === "ArrayWrite" ? "← " : "= ") +
+        event.value
+      : event
+        ? detail(event)
+        : "";
   return (
-    <section className="visual">
+    <section className={"visual" + (expanded ? " expanded-view" : "")}>
       <div className="panelhead">
         <ChartColumn size={17} />
-        可視化
-        {target && (
+        <span className="view-title">可視化</span>
+        {v && (
           <label className="choose">
-            <span>{target.name}</span>
+            <span>{v.name}</span>
             <ChevronDown size={14} />
             <select
               aria-label="対象変数"
+              title="対象変数"
               value={choice}
-              onChange={(e) => select(e.target.value)}
+              onChange={(e) => {
+                select(e.target.value);
+                setMode("");
+              }}
             >
               <option value="">自動選択</option>
-              {arrays.map((v) => (
-                <option key={v.name} value={v.name}>
-                  {v.name}
+              {arrays.map((a) => (
+                <option key={a.name} value={a.name}>
+                  {a.name}
                 </option>
               ))}
             </select>
           </label>
         )}
         <span className="spacer" />
-        <div className="switch">
-          <button
-            className={!cells ? "selected" : ""}
-            onClick={() => mode(false)}
-            title="棒グラフ"
+        <label className="choose layout">
+          <span>{modes[mode]}</span>
+          <ChevronDown size={14} />
+          <select
+            aria-label="表示方法"
+            title="表示方法"
+            value={override}
+            onChange={(e) => setMode(e.target.value as Mode | "")}
           >
-            <ChartColumn size={14} />
-            棒グラフ
-          </button>
-          <button
-            className={cells ? "selected" : ""}
-            onClick={() => mode(true)}
-            title="セル表示"
-          >
-            <Grid2X2 size={14} />
-            セル
-          </button>
-        </div>
+            <option value="">自動選択</option>
+            {Object.entries(modes).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          title={expanded ? "元のサイズに戻す" : "可視化を拡大"}
+          onClick={() => expand(!expanded)}
+        >
+          {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+        </button>
       </div>
-      {target ? (
-        <Plot key={target.name} v={target} event={event} cells={cells} />
+      {v ? (
+        <Drawing
+          key={v.name + v.scope + mode}
+          v={v}
+          mode={mode}
+          event={event}
+          info={info}
+        />
       ) : (
         <div className="empty">
           <ScanLine size={24} />
-          配列が作成されるとここに表示されます
+          配列の作成を待っています
         </div>
       )}
       <div className="legend">
@@ -241,21 +402,29 @@ export function ArrayView({
           {event ? (
             <>
               <strong>{labels[event.kind]}</strong>
-              <code>{detail(event)}</code>
+              <code title={text}>{text}</code>
             </>
           ) : (
             "実行待ち"
           )}
         </div>
         <span className="spacer" />
-        <i />
-        通常
-        <i className="yellow" />
-        比較
-        <i className="red" />
-        交換
-        <i className="purple" />
-        更新
+        {context ? (
+          <code className="context" title={context}>
+            {context}
+          </code>
+        ) : (
+          <span className="key">
+            <i />
+            通常
+            <i className="yellow" />
+            比較
+            <i className="red" />
+            交換
+            <i className="purple" />
+            更新
+          </span>
+        )}
       </div>
     </section>
   );

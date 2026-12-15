@@ -14,14 +14,28 @@ import {
 import { useSession } from "../store";
 import { duration } from "../playback/history";
 export function Transport() {
-  const { history, playing, step, speed, tick, seek, toggle, busy } =
-    useSession();
+  const {
+    history,
+    playing,
+    step,
+    speed,
+    tick,
+    seek,
+    toggle,
+    busy,
+    focus,
+    move,
+  } = useSession();
   const total = history.events.length;
   useEffect(() => {
     if (!playing) return;
-    const timer = setTimeout(tick, duration(history.events[step - 1], speed));
+    const delay = duration(history.events[step - 1], speed);
+    const timer = setTimeout(
+      tick,
+      focus && speed ? Math.max(delay, 440 / speed) : delay,
+    );
     return () => clearTimeout(timer);
-  }, [playing, step, speed, history, tick]);
+  }, [playing, step, speed, history, tick, focus]);
   return (
     <footer>
       <div className="buttons">
@@ -36,9 +50,9 @@ export function Transport() {
           <StepBack />
         </button>
         <button
-          title="1 ステップ戻る (←)"
+          title={focus ? "前の要点 (←)" : "1 ステップ戻る (←)"}
           disabled={!step}
-          onClick={() => seek(step - 1)}
+          onClick={() => move(-1)}
         >
           <ChevronLeft />
         </button>
@@ -55,9 +69,9 @@ export function Transport() {
           )}
         </button>
         <button
-          title="1 ステップ進む (→)"
+          title={focus ? "次の要点 (→)" : "1 ステップ進む (→)"}
           disabled={step >= total}
-          onClick={() => seek(step + 1)}
+          onClick={() => move(1)}
         >
           <ChevronRight />
         </button>
@@ -76,6 +90,14 @@ export function Transport() {
           <SkipForward />
         </button>
       </div>
+      <button
+        className="focus-toggle"
+        aria-pressed={focus}
+        title="要点再生では比較・交換・探索などに絞って進みます。クリックで全ステップに切り替え"
+        onClick={() => useSession.setState({ focus: !focus })}
+      >
+        {focus ? "要点再生" : "全ステップ"}
+      </button>
       <span className="step">
         ステップ <b>{step}</b> / {total}
       </span>

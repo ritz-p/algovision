@@ -1,0 +1,241 @@
+main .visual {
+  container-type: inline-size;
+}
+main .visual.expanded-view {
+  position: fixed;
+  inset: 57px 0 93px;
+  z-index: 10;
+}
+main .visual .layout {
+  font:
+    12px "Yu Gothic UI",
+    sans-serif;
+  min-width: 95px;
+  height: 28px;
+}
+main .visual .panelhead {
+  padding-right: 8px;
+}
+.visual .legend {
+  gap: 6px;
+  border-top: 1px solid #222c3c;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+.legend .key {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.context {
+  min-width: 0;
+  color: #cbd8f1;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  flex-shrink: 0.65;
+}
+.instruction strong {
+  flex: none;
+}
+@container (max-width:460px) {
+  .visual .view-title,
+  .visual .key {
+    display: none;
+  }
+  .visual .legend {
+    padding: 0 8px;
+  }
+  .visual .instruction code,
+  .visual .context {
+    font-size: 11px;
+  }
+}
+.scene,
+.sequence {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  min-width: 0;
+}
+.scene svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  font: 600 14px var(--mono);
+  text-anchor: middle;
+  dominant-baseline: central;
+  touch-action: none;
+}
+.scene .coord {
+  fill: #91a6c8;
+  font-size: 12px;
+  font-weight: 400;
+}
+.scene .node {
+  cursor: grab;
+}
+.scene .node:active {
+  cursor: grabbing;
+}
+.scene .weight {
+  paint-order: stroke;
+  stroke: #111622;
+  stroke-width: 5;
+  fill: #f0f4ff;
+}
+.sequence {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  position: relative;
+}
+.sequence-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 20px;
+}
+.sequence .items {
+  margin: auto;
+  display: flex;
+  gap: 9px;
+}
+.sequence.list .items {
+  gap: 34px;
+}
+.sequence .item {
+  color: #a9caff;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-direction: column;
+  position: relative;
+  animation: arrive ease-out;
+}
+.sequence .item b {
+  font: 600 17px var(--mono);
+  display: grid;
+  place-items: center;
+  min-width: 66px;
+  background: #213453;
+  border: 1px solid var(--blue);
+  border-radius: 6px;
+  padding: 12px 8px;
+}
+.sequence .item span {
+  font: 12px var(--mono);
+  color: var(--muted);
+}
+.sequence .item em {
+  position: absolute;
+  right: -27px;
+  top: 36px;
+  font: 18px var(--mono);
+  color: var(--mint);
+}
+.sequence .item small {
+  color: var(--mint);
+  font: 13px var(--mono);
+  height: 16px;
+  white-space: nowrap;
+}
+.sequence .hot b {
+  background: #493362;
+  border-color: var(--purple);
+  color: #f3e4ff;
+}
+.stack .items {
+  flex-direction: column-reverse;
+  gap: 5px;
+}
+.stack .item {
+  flex-direction: row;
+  gap: 14px;
+  min-height: 29px;
+}
+.stack .item b {
+  min-width: 148px;
+  padding: 5px;
+}
+.stack .item small {
+  width: 38px;
+}
+.stack .item span {
+  min-width: 38px;
+}
+.stack .item:first-child b {
+  border-bottom: 3px solid var(--blue);
+}
+.sequence-note {
+  display: flex;
+  justify-content: center;
+  gap: 14px;
+  padding: 4px 0 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.sequence-note strong {
+  animation: arrive ease-out;
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+footer .focus-toggle {
+  font-size: 12px;
+  border: 1px solid var(--line);
+  padding: 6px 10px;
+  min-width: 85px;
+}
+footer .focus-toggle[aria-pressed="true"] {
+  color: var(--mint);
+  background: #17332f;
+  border-color: #27534e;
+}
+@media (max-width: 1050px) {
+  main footer {
+    gap: 10px;
+    padding: 0 12px;
+  }
+}
+@media (max-height: 710px) {
+  main .visual.expanded-view {
+    inset: 48px 0 74px;
+  }
+}
+.removed-value {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+  top: 50%;
+  left: 20%;
+  padding: 5px 12px;
+  font: bold 16px var(--mono);
+  color: var(--red);
+  border-radius: 6px;
+  border: 1px solid;
+  background: var(--bg);
+  animation: take-out ease-in forwards;
+}
+.stack .removed-value {
+  left: calc(50% - 20px);
+  top: 18%;
+}
+@keyframes take-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-32px);
+  }
+}

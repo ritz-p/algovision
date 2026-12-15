@@ -45,6 +45,17 @@ pub struct Event {
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind")]
 pub enum Action {
+    FunctionEntered {
+        id: usize,
+        parent: usize,
+        function: String,
+        args: Vec<(String, Value)>,
+    },
+    FunctionReturned {
+        id: usize,
+        function: String,
+        result: Option<Value>,
+    },
     LineExecuted,
     LoopStarted,
     LoopIteration,

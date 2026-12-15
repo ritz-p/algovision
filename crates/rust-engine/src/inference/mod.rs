@@ -26,9 +26,26 @@ struct Observed {
     write: bool,
     read: bool,
 }
+// A helper's local array can have the same name as an unrelated variable in main.
+fn main_events<T: std::borrow::Borrow<Event>>(
+    events: impl Iterator<Item = T>,
+) -> impl Iterator<Item = T> {
+    let mut depth = 0;
+    events.filter(move |e| match &e.borrow().action {
+        Action::FunctionEntered { .. } => {
+            depth += 1;
+            false
+        }
+        Action::FunctionReturned { .. } => {
+            depth -= 1;
+            false
+        }
+        _ => depth == 0,
+    })
+}
 fn observe(events: &[Event]) -> HashMap<String, Observed> {
     let mut result = HashMap::<String, Observed>::new();
-    for event in events {
+    for event in main_events(events.iter()) {
         match &event.action {
             Action::ArrayCreated { name, value, .. } => {
                 let o = result.entry(name.clone()).or_default();
@@ -207,7 +224,7 @@ pub fn annotate(block: &Block, events: &mut [Event]) {
         return;
     }
     let mut observed = observe(events);
-    for event in events {
+    for event in main_events(events.iter_mut()) {
         if let Action::ArrayCreated {
             name, value, hint, ..
         } = &mut event.action

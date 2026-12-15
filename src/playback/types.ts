@@ -2,6 +2,19 @@ export type Value = number | boolean | number[];
 type Access = { name: string; index: number; label?: string | null };
 type Action =
   | {
+      kind: "FunctionEntered";
+      id: number;
+      parent: number;
+      function: string;
+      args: [string, Value][];
+    }
+  | {
+      kind: "FunctionReturned";
+      id: number;
+      function: string;
+      result: Value | null;
+    }
+  | {
       kind:
         | "LineExecuted"
         | "LoopStarted"
@@ -51,6 +64,10 @@ export type Variable = {
   changed: number;
 };
 export type State = {
+  calls: {
+    entry: Extract<Event, { kind: "FunctionEntered" }>;
+    caller: Variable[];
+  }[];
   vars: Variable[];
   comparisons: number;
   swaps: number;

@@ -2,9 +2,9 @@ use super::*;
 use crate::eval::{args, int, math};
 use syn::{BinOp, Stmt};
 
-impl Machine {
-    pub fn block(&mut self, b: &syn::Block) -> Result<()> {
-        for stmt in &b.stmts {
+impl Machine<'_> {
+    pub fn block(&mut self, b: &syn::Block, tail: bool) -> Result<()> {
+        for (index, stmt) in b.stmts.iter().enumerate() {
             let s = stmt.span();
             self.emit(s, Action::LineExecuted)?;
             match stmt {
@@ -31,14 +31,19 @@ impl Machine {
                         s,
                     )?
                 }
-                Stmt::Expr(e, _) => self.statement(e)?,
+                Stmt::Expr(e, semi) => {
+                    self.statement(e, tail && semi.is_none() && index + 1 == b.stmts.len())?
+                }
                 Stmt::Macro(m) if m.mac.path.is_ident("println") => self.print(&m.mac)?,
                 _ => return Err(err(s, "未対応の文です")),
+            }
+            if self.returning.is_some() {
+                break;
             }
         }
         Ok(())
     }
-    fn scoped(&mut self, b: &syn::Block, counter: Option<(&Pat, i64)>) -> Result<()> {
+    fn scoped(&mut self, b: &syn::Block, counter: Option<(&Pat, i64)>, tail: bool) -> Result<()> {
         self.sequence += 1;
         self.frames.push(Frame {
             id: self.sequence,
@@ -56,7 +61,7 @@ impl Machine {
                 p.span(),
             )?;
         }
-        self.block(b)?;
+        self.block(b, tail)?;
         let frame = self
             .frames
             .pop()
@@ -69,7 +74,7 @@ impl Machine {
         }
         Ok(())
     }
-    fn statement(&mut self, e: &Expr) -> Result<()> {
+    fn statement(&mut self, e: &Expr, tail: bool) -> Result<()> {
         let s = e.span();
         match e {
             Expr::ForLoop(f) => {
@@ -85,24 +90,41 @@ impl Machine {
                 self.emit(s, Action::LoopStarted)?;
                 for i in first..end {
                     self.emit(s, Action::LoopIteration)?;
-                    self.scoped(&f.body, Some((&f.pat, i)))?
+                    self.scoped(&f.body, Some((&f.pat, i)), false)?;
+                    if self.returning.is_some() {
+                        break;
+                    }
                 }
             }
             Expr::While(w) => {
                 self.emit(s, Action::LoopStarted)?;
                 while self.condition(&w.cond)? {
                     self.emit(s, Action::LoopIteration)?;
-                    self.scoped(&w.body, None)?
+                    self.scoped(&w.body, None, false)?;
+                    if self.returning.is_some() {
+                        break;
+                    }
                 }
             }
             Expr::If(i) => {
                 if self.condition(&i.cond)? {
-                    self.scoped(&i.then_branch, None)?
+                    self.scoped(&i.then_branch, None, tail)?
                 } else if let Some((_, branch)) = &i.else_branch {
-                    self.statement(branch)?
+                    self.statement(branch, tail)?
                 }
             }
-            Expr::Block(b) => self.scoped(&b.block, None)?,
+            Expr::Block(b) => self.scoped(&b.block, None, tail)?,
+            Expr::Return(r) => {
+                let value = r.expr.as_ref().map(|e| self.eval(e)).transpose()?;
+                self.returning = Some((s, value));
+            }
+            _ if tail => {
+                let value = self.eval(e)?;
+                self.returning = Some((s, Some(value)));
+            }
+            Expr::Call(c) => {
+                self.call(c)?;
+            }
             Expr::Assign(a) => self.assign(&a.left, &a.right, None)?,
             Expr::Binary(b)
                 if matches!(
@@ -118,12 +140,7 @@ impl Machine {
             }
             Expr::MethodCall(m) => self.method(m)?,
             Expr::Macro(m) if m.mac.path.is_ident("println") => self.print(&m.mac)?,
-            _ => {
-                return Err(err(
-                    s,
-                    "未対応の構文です。関数呼び出しや loop などは実行できません",
-                ))
-            }
+            _ => return Err(err(s, "未対応の構文です。loop などは実行できません")),
         }
         Ok(())
     }

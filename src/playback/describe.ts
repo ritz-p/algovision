@@ -1,5 +1,7 @@
 import { format, type Event } from "./types";
 export const labels = {
+  FunctionEntered: "呼び出し",
+  FunctionReturned: "復帰",
   ArrayRemove: "取り出し",
   ArraySwap: "交換",
   ArrayRead: "読み取り",
@@ -18,6 +20,15 @@ export const labels = {
 };
 export function detail(e: Event) {
   switch (e.kind) {
+    case "FunctionEntered":
+      return (
+        e.function +
+        "(" +
+        e.args.map(([key, value]) => key + " = " + format(value)).join(", ") +
+        ")"
+      );
+    case "FunctionReturned":
+      return e.function + " → " + (e.result === null ? "()" : format(e.result));
     case "ArraySwap":
       return e.name + "[" + e.left + "] ↔ " + e.name + "[" + e.right + "]";
     case "ArrayRead":

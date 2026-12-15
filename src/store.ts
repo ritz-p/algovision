@@ -99,12 +99,18 @@ export const useSession = create<Session>((set, get) => ({
       const history = new History(result.Ok);
       const views = infer(get().source, result.Ok);
       const spec = views.primary;
+      const tree = history.tree;
+      const useTree = tree.automatic && spec?.origin !== "comment";
       set({
         busy: false,
         history,
         views,
-        points: stops(result.Ok, spec),
-        step: previewOnly ? preview(result.Ok, spec) : 0,
+        points: stops(result.Ok, spec, useTree),
+        step: previewOnly
+          ? useTree
+            ? tree.preview
+            : preview(result.Ok, spec)
+          : 0,
         playing: !previewOnly,
       });
     } catch (error) {

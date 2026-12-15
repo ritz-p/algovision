@@ -1,7 +1,7 @@
 use super::*;
 
 // Matrix coordinates are checked separately and flattened only for trace deltas.
-impl Machine {
+impl Machine<'_> {
     pub fn cell(&mut self, i: &syn::ExprIndex) -> Result<(String, usize)> {
         let s = i.span();
         if let Expr::Index(row) = &*i.expr {

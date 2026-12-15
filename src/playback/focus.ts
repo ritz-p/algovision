@@ -2,7 +2,7 @@ import type { Event } from "./types";
 import type { Binding } from "../visualization/model";
 
 // Filter viewing stops only. State replay still applies every event in the trace.
-export function stops(events: Event[], spec?: Binding) {
+export function stops(events: Event[], spec?: Binding, tree = false) {
   const roles = spec?.fields ?? {};
   const updates = [
     roles.seen,
@@ -13,6 +13,13 @@ export function stops(events: Event[], spec?: Binding) {
   ];
   return events
     .filter((e) => {
+      if (tree)
+        return (
+          e.kind === "FunctionEntered" ||
+          e.kind === "FunctionReturned" ||
+          e.kind === "Output" ||
+          e.kind === "ExecutionFinished"
+        );
       switch (e.kind) {
         case "ArrayCreated":
           return !spec || e.name === spec.name;
@@ -31,6 +38,8 @@ export function stops(events: Event[], spec?: Binding) {
         case "VariableDeclared":
         case "VariableChanged":
           return e.name === roles.current || updates.includes(e.name);
+        case "FunctionEntered":
+        case "FunctionReturned":
         case "Output":
         case "ExecutionFinished":
           return true;

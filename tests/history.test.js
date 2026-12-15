@@ -1,3 +1,5 @@
+import { countAt } from "../src/playback/calls";
+import { stops } from "../src/playback/focus";
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import { History, apply, duration } from "../src/playback/history";
@@ -67,5 +69,70 @@ describe("実エンジンと履歴の整合性", () => {
       duration({ kind: "ArraySwap" }, 1) / 2,
     );
     expect(duration(undefined, 0)).toBe(0);
+  });
+});
+describe("呼び出しの再生", () => {
+  it("全呼び出しの位置と親を保持し、未来の呼び出しを除外する", () => {
+    const h = new History(
+      execute(samples.find((s) => s.file === "fibonacci.rs").source),
+    );
+    const { nodes, recursive, maxDepth, columns } = h.tree;
+    expect(recursive).toBe(true);
+    expect(nodes).toHaveLength(15);
+    expect([maxDepth, columns]).toEqual([5, 8]);
+    expect(nodes[0].children.map((n) => n.entry.args[0][1])).toEqual([4, 3]);
+    expect(nodes[0].exit.result).toBe(5);
+    const points = stops(h.events, undefined, true);
+    expect(points).toHaveLength(32);
+    nodes.forEach(({ entry, exit, depth }, i) => {
+      expect(countAt(nodes, entry.step - 1)).toBe(i);
+      expect(countAt(nodes, entry.step)).toBe(i + 1);
+      expect(h.at(entry.step).calls).toHaveLength(depth);
+      expect(h.at(exit.step).calls).toHaveLength(depth - 1);
+      expect(points).toContain(entry.step);
+      expect(points).toContain(exit.step);
+    });
+  });
+  it("巻き戻し中の引数と同名の変数を復元し、配列の履歴を壊さない", () => {
+    const h = new History(
+      execute(samples.find((s) => s.file === "merge_sort.rs").source),
+    );
+    const { nodes } = h.tree;
+    expect(nodes[0].exit.result).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(nodes[0].entry.args[0][1]).toEqual([4, 2, 6, 1, 3, 7, 5]);
+    const child = nodes[0].children[1];
+    expect(h.at(child.entry.step).vars.map((v) => v.value)).toEqual([
+      [1, 3, 7, 5],
+    ]);
+    expect(h.at(child.exit.step).vars).toEqual(h.at(child.entry.step - 1).vars);
+    for (const n of [
+      h.events.length,
+      129,
+      child.entry.step,
+      256,
+      55,
+      child.exit.step,
+      128,
+      129,
+    ]) {
+      const initial = h.at(0);
+      h.events.slice(0, n).forEach((e) => apply(initial, e));
+      expect(h.at(n)).toEqual(initial);
+    }
+  });
+  it("連続呼び出しと相互再帰を区別する", () => {
+    const ordinary = new History(
+      execute("fn foo(n:i32)->i32{n+1}fn main(){let x=foo(foo(0));}"),
+    );
+    expect(ordinary.tree.recursive).toBe(false);
+    expect(ordinary.tree.automatic).toBe(true);
+    expect(ordinary.tree.maxDepth).toBe(1);
+    const mutual = new History(
+      execute(
+        "fn foo(n:i32){if n>0{bar(n-1);}} fn bar(n:i32){foo(n);} fn main(){foo(1);}",
+      ),
+    );
+    expect(mutual.tree.recursive).toBe(true);
+    expect(mutual.tree.maxDepth).toBe(3);
   });
 });

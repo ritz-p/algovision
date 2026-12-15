@@ -35,7 +35,7 @@ pub fn math(op: &B, a: i64, b: i64, s: Span) -> Result<i64> {
     x.filter(|i| i.unsigned_abs() <= MAX_INT as u64)
         .ok_or_else(|| err(s, "ゼロ除算または整数の範囲超過です"))
 }
-impl Machine {
+impl Machine<'_> {
     pub fn integer(&mut self, e: &Expr) -> Result<i64> {
         int(self.eval(e)?, e.span())
     }
@@ -139,6 +139,9 @@ impl Machine {
             {
                 Ok(Value::Array(vec![]))
             }
+            Expr::Call(c) => self
+                .call(c)?
+                .ok_or_else(|| err(s, "この関数には戻り値がありません")),
             Expr::Macro(m) if m.mac.path.is_ident("vec") => {
                 let mut group =
                     proc_macro2::Group::new(proc_macro2::Delimiter::Bracket, m.mac.tokens.clone());

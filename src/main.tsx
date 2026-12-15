@@ -278,11 +278,16 @@ function App() {
                 "%,calc(100% - 105px)) 1px minmax(0,1fr)",
             }}
           >
-            <ArrayView key={sample} vars={state.vars} event={event} />
+            <ArrayView
+              calls={state.calls}
+              key={sample}
+              vars={state.vars}
+              event={event}
+            />
             <Divider
               resize={(v) => chartHeight(Math.max(0.36, Math.min(0.8, v)))}
             />
-            <Variables vars={state.vars} step={step} />
+            <Variables calls={state.calls} vars={state.vars} step={step} />
           </div>
         </div>
         <Divider resize={(v) => height(Math.max(0.65, Math.min(0.9, v)))} />

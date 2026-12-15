@@ -55,11 +55,18 @@ describe("可視化と履歴", () => {
       maze: "maze",
       astar_maze: "maze",
       knapsack: "grid",
+      quick_sort: "calls",
+      merge_sort: "calls",
+      fibonacci: "calls",
     };
     for (const sample of samples.filter((s) => s.file !== "main.rs")) {
       const id = sample.file.slice(0, -3);
       expect(sample.source).not.toContain("@viz");
-      const { spec } = trace(id);
+      const { spec, h } = trace(id);
+      if (expected[id] === "calls") {
+        expect(h.tree.recursive, id).toBe(true);
+        continue;
+      }
       expect(spec, id).toMatchObject({ origin: "auto", mode: expected[id] });
     }
   }, 60000);

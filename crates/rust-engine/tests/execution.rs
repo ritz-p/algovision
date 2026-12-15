@@ -166,3 +166,35 @@ fn bitwise_operators_and_limits() {
         );
     }
 }
+#[test]
+fn additional_collections_and_iteration() {
+    let src = r#"use std::collections::{BinaryHeap,HashSet};
+ fn main(){
+ let mut heap=BinaryHeap::new();let mut seen=HashSet::new();
+ let data=[2,5,2,4]; for &v in data.iter() { if seen.insert(v) {heap.push(v);} }
+ let top=*heap.peek().unwrap(); let mut out=vec![];
+ while let Some(x)=heap.pop(){out.push(x);}
+ let mut pair=(top,0);let (a,b)=pair;
+ for (i,v) in out.iter().copied().rev().enumerate(){pair.1+=v*i;}
+ let sum=out.iter().sum::<i32>();let removed=seen.remove(&2);
+ println!("{:?} {} {} {} {} {} {}",out,a+b,pair.1,sum,removed,seen.contains(&2),seen.len());
+ }"#;
+    assert_eq!(
+        output(&execute(src).unwrap()),
+        "[5, 4, 2] 5 14 11 true false 2"
+    );
+    for bad in [
+        "let mut h=BinaryHeap::new();let x=h.pop().unwrap();",
+        "let t=(1,2); let x=t.2;",
+        "let s=HashSet::new();s.insert(2);",
+        "let v=[2];for x in v.iter().enumerate() {}",
+    ] {
+        assert!(execute(&format!("fn main(){{{bad}}}")).is_err());
+    }
+}
+#[test]
+fn longer_history() {
+    let t = execute("fn main(){let mut x=0;for i in 0..5500{x+=1;}println!(\"{}\",x);}").unwrap();
+    assert!(t.len() > 20000);
+    assert_eq!(output(&t), "5500");
+}

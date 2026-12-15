@@ -4,6 +4,7 @@ mod containers;
 use containers::Shape;
 mod collection;
 mod eval;
+mod extra;
 mod flow;
 mod inference;
 use algovision_trace::{Flow, Inputs, Origin};
@@ -15,7 +16,7 @@ use syn::{spanned::Spanned, Expr, Pat};
 
 pub const MAX_SOURCE: usize = 32768;
 const MAX_ARRAY: usize = 1024;
-const MAX_EVENTS: usize = 20000;
+const MAX_EVENTS: usize = 60000;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_INT: i64 = 9007199254740991;
 type Result<T> = std::result::Result<T, Diagnostic>;
@@ -86,7 +87,7 @@ impl Machine<'_> {
         if self.events.len() >= MAX_EVENTS || self.start.elapsed().as_secs() >= 2 {
             return Err(err(
                 s,
-                "実行上限（20,000 ステップまたは 2 秒）に達しました。ループ条件を確認してください",
+                "実行上限（60,000 ステップまたは 2 秒）に達しました。ループ条件を確認してください",
             ));
         }
         let cost = match &a {

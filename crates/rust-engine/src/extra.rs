@@ -1,0 +1,204 @@
+use super::*;
+use std::collections::BinaryHeap;
+
+impl Machine<'_> {
+    pub(super) fn extra_method(
+        &mut self,
+        m: &syn::ExprMethodCall,
+        n: &str,
+        shape: Shape,
+        unwrap: bool,
+    ) -> Result<Option<Value>> {
+        let s = m.span();
+        let invalid = || err(s, "このコレクションでは使用できない操作です");
+        let op = m.method.to_string();
+        self.note(n, None);
+        if op == "len" && m.args.is_empty() && !unwrap {
+            return Ok(Some(Value::Int(self.array(n, s)?.len() as i64)));
+        }
+        if shape == Shape::Heap && op == "peek" && unwrap && m.args.is_empty() {
+            let value = *self
+                .array(n, s)?
+                .first()
+                .ok_or_else(|| err(s, "空のヒープです"))?;
+            self.emit(
+                s,
+                Action::ArrayRead {
+                    name: n.into(),
+                    index: 0,
+                    value,
+                },
+            )?;
+            return Ok(Some(Value::Int(value)));
+        }
+        let arg = match (op.as_str(), m.args.len(), unwrap) {
+            ("push" | "insert", 1, false) => self.integer(&m.args[0])?,
+            ("contains" | "remove", 1, false) => self.map_key(&m.args[0])?,
+            ("pop", 0, _) => 0,
+            _ => return Err(invalid()),
+        };
+        if shape == Shape::Set && op == "contains" {
+            return Ok(Some(Value::Bool(self.array(n, s)?.contains(&arg))));
+        }
+        let Value::Array(a) = &mut self.writable(n, s)?.value else {
+            return Err(invalid());
+        };
+        let result = if shape == Shape::Heap {
+            let mut heap = BinaryHeap::from(std::mem::take(a));
+            let result = match op.as_str() {
+                "push" if heap.len() < MAX_ARRAY => {
+                    heap.push(arg);
+                    None
+                }
+                "pop" => {
+                    let value = heap.pop();
+                    if unwrap && value.is_none() {
+                        return Err(err(s, "空のヒープです"));
+                    }
+                    value.filter(|_| unwrap).map(Value::Int)
+                }
+                _ => return Err(invalid()),
+            };
+            *a = heap.into_vec();
+            result
+        } else {
+            let i = a.iter().position(|&x| x == arg);
+            match (op.as_str(), i) {
+                ("insert", None) if a.len() < MAX_ARRAY => a.push(arg),
+                ("remove", Some(j)) => {
+                    a.remove(j);
+                }
+                ("insert", Some(_)) | ("remove", None) => return Ok(Some(Value::Bool(false))),
+                _ => return Err(invalid()),
+            }
+            Some(Value::Bool(true))
+        };
+        let value = Value::Array(a.clone());
+        self.emit(
+            s,
+            Action::VariableChanged {
+                name: n.into(),
+                value,
+            },
+        )?;
+        Ok(result)
+    }
+    pub(super) fn unpack(&mut self, t: &syn::PatTuple, values: &[i64]) -> Result<()> {
+        if t.elems.len() != values.len() {
+            return Err(err(t.span(), "タプルの要素数が一致しません"));
+        }
+        let captured = self.pending.clone();
+        for (i, (pat, &v)) in t.elems.iter().zip(values).enumerate() {
+            if matches!(pat, Pat::Wild(_)) {
+                continue;
+            }
+            let p = if let Pat::Reference(r) = pat {
+                &*r.pat
+            } else {
+                pat
+            };
+            let (name, mutable) = binding(p)?;
+            if let Some(inputs) = captured.cells.get(i) {
+                self.pending.inputs = inputs.clone()
+            }
+            self.declare(
+                name,
+                Variable {
+                    shape: Shape::Plain,
+                    mutable,
+                    value: Value::Int(v),
+                    fixed: false,
+                },
+                pat.span(),
+            )?
+        }
+        Ok(())
+    }
+    // Keep the original index for ArrayRead, including reverse iteration.
+    fn iterator(&self, e: &Expr) -> Result<(String, Vec<usize>, bool)> {
+        let mut current = e;
+        let mut indexed = false;
+        let mut reverse = false;
+        if let Expr::MethodCall(m) = current {
+            if m.method == "enumerate" && m.args.is_empty() {
+                indexed = true;
+                current = &m.receiver;
+            }
+        }
+        while let Expr::MethodCall(m) = current {
+            if !m.args.is_empty() {
+                return Err(err(e.span(), "反復の引数は未対応です"));
+            }
+            current = &m.receiver;
+            match m.method.to_string().as_str() {
+                "rev" => reverse = !reverse,
+                "copied" | "cloned" => (),
+                "iter" | "into_iter" => break,
+                _ => return Err(err(e.span(), "対応していないイテレータです")),
+            }
+        }
+        if let Expr::Reference(r) = current {
+            current = &r.expr;
+        }
+        let n = ident(current)?;
+        if !matches!(
+            self.variable(&n, e.span())?.shape,
+            Shape::Plain | Shape::Deque | Shape::Reference
+        ) {
+            return Err(err(e.span(), "配列またはキューが必要です"));
+        }
+        let mut indices: Vec<_> = (0..self.array(&n, e.span())?.len()).collect();
+        if reverse {
+            indices.reverse();
+        }
+        Ok((n, indices, indexed))
+    }
+    fn iter_read(&mut self, n: &str, index: usize, s: Span) -> Result<i64> {
+        let value = *self
+            .array(n, s)?
+            .get(index)
+            .ok_or_else(|| err(s, "反復中に長さが変わりました"))?;
+        self.emit(
+            s,
+            Action::ArrayRead {
+                name: n.into(),
+                index,
+                value,
+            },
+        )?;
+        Ok(value)
+    }
+    pub(super) fn iterate(&mut self, f: &syn::ExprForLoop) -> Result<()> {
+        let (name, indices, indexed) = self.iterator(&f.expr)?;
+        let s = f.span();
+        self.emit(s, Action::LoopStarted { depth: 1 })?;
+        for (j, i) in indices.into_iter().enumerate() {
+            self.pending = Inputs::default();
+            self.emit(s, Action::LoopIteration)?;
+            let v = self.iter_read(&name, i, s)?;
+            self.scoped(&f.body, Some((&f.pat, v, indexed.then_some(j))), false)?;
+            if self.returning.is_some() {
+                break;
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn reduce(&mut self, m: &syn::ExprMethodCall) -> Result<Value> {
+        let (name, indices, indexed) = self.iterator(&m.receiver)?;
+        self.note(&name, None);
+        if m.method == "count" {
+            return Ok(Value::Int(indices.len() as i64));
+        }
+        if indexed {
+            return Err(err(m.span(), "タプルの合計は未対応です"));
+        }
+        let mut sum = 0i64;
+        for i in indices {
+            sum += self.iter_read(&name, i, m.span())?;
+            if sum.unsigned_abs() > MAX_INT as u64 {
+                return Err(err(m.span(), "合計が整数の範囲を超えました"));
+            }
+        }
+        Ok(Value::Int(sum))
+    }
+}

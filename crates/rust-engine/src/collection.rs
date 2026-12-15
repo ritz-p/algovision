@@ -25,7 +25,9 @@ impl Machine<'_> {
                     .ok_or_else(|| err(s, "キーが見つかりません"))?;
                 return Ok((name, idx));
             }
-            Shape::Record(_) => return Err(err(s, "フィールド名を指定してください")),
+            Shape::Heap | Shape::Set | Shape::Tuple(_) | Shape::Record(_) => {
+                return Err(err(s, "フィールド名を指定してください"))
+            }
             _ => (),
         }
         let index = self.index(&i.index)?;

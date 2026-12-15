@@ -7,11 +7,27 @@ pub(super) enum Shape {
     Reference,
     Map,
     Deque,
+    Heap,
+    Set,
+    Tuple(usize),
     Record(String),
 }
 impl Shape {
     pub fn hint(&self, defs: &HashMap<String, Vec<String>>) -> Option<ViewHint> {
         let (mode, reason, kind, labels) = match self {
+            Self::Heap => (
+                "heap",
+                "BinaryHeap の最大値を根に保持",
+                "BinaryHeap",
+                "".into(),
+            ),
+            Self::Set => ("cells", "HashSet の重複しない要素", "HashSet", "".into()),
+            Self::Tuple(n) => (
+                "record",
+                "タプルの位置フィールド",
+                "tuple",
+                (0..*n).map(|i| i.to_string()).collect::<Vec<_>>().join(","),
+            ),
             Self::Map => ("record", "HashMap のキーと値", "HashMap", "".into()),
             Self::Deque => ("queue", "VecDeque の先頭と末尾", "VecDeque", "".into()),
             Self::Record(n) => (
@@ -44,10 +60,10 @@ pub fn definitions(file: &syn::File) -> Result<HashMap<String, Vec<String>>> {
                     }
                     return Err(err(
                         u.span(),
-                        "std::collections の HashMap と VecDeque のみ使用できます",
+                        "std::collections の HashMap・HashSet・BinaryHeap・VecDeque のみ使用できます",
                     ));
                 }
-                let allowed = |t: &syn::UseTree| matches!(t,syn::UseTree::Name(a) if a.ident=="HashMap"||a.ident=="VecDeque");
+                let allowed = |t: &syn::UseTree| matches!(t,syn::UseTree::Name(a) if a.ident=="HashMap"||a.ident=="VecDeque"||a.ident=="BinaryHeap"||a.ident=="HashSet");
                 if !allowed(path)
                     && !matches!(path,syn::UseTree::Group(g) if g.items.iter().all(allowed))
                 {
@@ -89,6 +105,16 @@ pub fn definitions(file: &syn::File) -> Result<HashMap<String, Vec<String>>> {
 impl Machine<'_> {
     pub fn initializer(&mut self, e: &Expr) -> Result<(Value, Shape)> {
         let s = e.span();
+        if let Expr::Tuple(t) = e {
+            if t.elems.is_empty() || t.elems.len() > 64 {
+                return Err(err(s, "タプルは整数 1 ～ 64 要素です"));
+            }
+            let value = self.list(t.elems.iter(), s)?;
+            if !matches!(value, Value::Array(_)) {
+                return Err(err(s, "整数タプルが必要です"));
+            }
+            return Ok((value, Shape::Tuple(t.elems.len())));
+        }
         if let Expr::Struct(st) = e {
             let n = st
                 .path
@@ -132,6 +158,8 @@ impl Machine<'_> {
                     .join("::");
                 if c.args.is_empty() {
                     match path.strip_prefix("std::collections::").unwrap_or(&path) {
+                        "BinaryHeap::new" => return Ok((Value::Array(vec![]), Shape::Heap)),
+                        "HashSet::new" => return Ok((Value::Array(vec![]), Shape::Set)),
                         "HashMap::new" => return Ok((Value::Array(vec![]), Shape::Map)),
                         "VecDeque::new" => return Ok((Value::Array(vec![]), Shape::Deque)),
                         _ => (),
@@ -152,6 +180,13 @@ impl Machine<'_> {
     pub fn field(&self, f: &syn::ExprField) -> Result<(String, usize)> {
         let n = ident(&f.base)?;
         let s = f.span();
+        if let (Shape::Tuple(len), syn::Member::Unnamed(i)) =
+            (&self.variable(&n, s)?.shape, &f.member)
+        {
+            if (i.index as usize) < *len {
+                return Ok((n, i.index as usize));
+            }
+        }
         if let (Shape::Record(t), syn::Member::Named(id)) =
             (&self.variable(&n, s)?.shape, &f.member)
         {
@@ -195,6 +230,9 @@ impl Machine<'_> {
         }
         if op == "is_empty" && args.is_empty() && !unwrap && !matches!(shape, Shape::Record(_)) {
             return Ok(Some(Value::Bool(self.array(&name, s)?.is_empty())));
+        }
+        if matches!(shape, Shape::Heap | Shape::Set) {
+            return self.extra_method(m, &name, shape, unwrap);
         }
         if shape == Shape::Map {
             if op == "len" && args.is_empty() {
@@ -332,7 +370,7 @@ pub(super) fn queue_loop(w: &syn::ExprWhile) -> Option<(&syn::Pat, &syn::ExprMet
     if pat.path.is_ident("Some")
         && pat.elems.len() == 1
         && call.args.is_empty()
-        && (call.method == "pop_front" || call.method == "pop_back")
+        && (call.method == "pop_front" || call.method == "pop_back" || call.method == "pop")
     {
         return Some((&pat.elems[0], call));
     }

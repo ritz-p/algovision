@@ -2,11 +2,18 @@ import { changes, highlights, type ViewProps } from "./model";
 import { useSession } from "../store";
 import { useEffect, useRef } from "react";
 
-export function Sequence({ v, mode, event }: ViewProps) {
+export function Sequence({ v, mode, event, info }: ViewProps) {
   const vertical = mode === "stack";
   const list = mode === "list";
   const { animate, playing, speed } = useSession();
-  const delta = changes(v, event);
+  const start =
+    mode === "queue"
+      ? Math.min(v.value.length, Math.max(0, info.head ?? 0))
+      : 0;
+  const delta =
+    start && event?.kind === "VariableChanged" && event.name === info.headName
+      ? { added: false, index: 0, value: v.value[start - 1] }
+      : changes(v, event);
   const high = highlights(event, v.name);
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -33,34 +40,37 @@ export function Sequence({ v, mode, event }: ViewProps) {
   return (
     <div className={"sequence " + mode}>
       <div className="sequence-body" ref={host}>
-        {v.value.length === 0 ? (
+        {v.value.length === start ? (
           <span className="muted">空です</span>
         ) : (
           <div className="items">
-            {v.value.map((value, i) => (
-              <div
-                key={v.keys?.[i] ?? i}
-                className={"item " + (high.includes(i) ? "hot" : "")}
-                style={{ animationDuration: duration }}
-              >
-                <small>
-                  {vertical
-                    ? i === end
-                      ? "Top"
-                      : ""
-                    : i === 0 && i === end
-                      ? "Front / Back"
-                      : i === 0
-                        ? "Front"
-                        : i === end
-                          ? "Back"
-                          : ""}
-                </small>
-                <b title={"[" + i + "] = " + value}>{value}</b>
-                <span>[{i}]</span>
-                {list && i !== end && <em>→</em>}
-              </div>
-            ))}
+            {v.value.slice(start).map((value, offset) => {
+              const i = start + offset;
+              return (
+                <div
+                  key={v.keys?.[i] ?? i}
+                  className={"item " + (high.includes(i) ? "hot" : "")}
+                  style={{ animationDuration: duration }}
+                >
+                  <small>
+                    {vertical
+                      ? i === end
+                        ? "Top"
+                        : ""
+                      : i === start && i === end
+                        ? "Front / Back"
+                        : i === start
+                          ? "Front"
+                          : i === end
+                            ? "Back"
+                            : ""}
+                  </small>
+                  <b title={"[" + i + "] = " + value}>{value}</b>
+                  <span>[{i}]</span>
+                  {list && i !== end && <em>→</em>}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
@@ -74,7 +84,7 @@ export function Sequence({ v, mode, event }: ViewProps) {
         </div>
       )}
       <div className="sequence-note">
-        <span>{v.value.length} 要素</span>
+        <span>{v.value.length - start} 要素</span>
         {delta && (
           <strong
             key={event?.step}

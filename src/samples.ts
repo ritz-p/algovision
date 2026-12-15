@@ -1,3 +1,4 @@
+import neighbors from "../examples/neighbors.rs?raw";
 import heap from "../examples/heap.rs?raw";
 import unionFind from "../examples/union_find.rs?raw";
 import avl from "../examples/avl.rs?raw";
@@ -52,6 +53,7 @@ export const samples = [
   { name: "ベルマンフォード法", file: "bellman_ford.rs", source: bellman },
   { name: "最小全域木（プリム法）", file: "prim.rs", source: prim },
   { name: "トポロジカルソート", file: "topological.rs", source: topo },
+  { name: "幅優先探索（隣接リスト）", file: "neighbors.rs", source: neighbors },
   { name: "自由入力", file: "main.rs", source: "fn main() {\n    \n}\n" },
 ];
 export const scratch = samples.length - 1;

@@ -111,6 +111,17 @@ fn midpoint(expr: &Expr) -> Option<(String, String)> {
     None
 }
 
+fn minus_one(e: &Expr) -> Option<&Expr> {
+    if let Expr::Binary(b) = simple(e) {
+        if matches!(b.op, BinOp::Sub(_)) && integer(&b.right, 1) {
+            return Some(simple(&b.left));
+        }
+    }
+    None
+}
+fn sentinel(e: &Expr) -> bool {
+    matches!(simple(e),Expr::Unary(u) if matches!(u.op,syn::UnOp::Neg(_)) && integer(&u.expr,1))
+}
 impl Facts<'_> {
     fn search(&self, array: &str) -> Option<ViewHint> {
         let equality = self.equalities.iter().find(|(a, _, _)| a == array);
@@ -125,21 +136,37 @@ impl Facts<'_> {
             if i != idx {
                 return None;
             }
-            let (lo, hi) = midpoint(e)?;
-            let upper = self
-                .defs
-                .iter()
-                .any(|(n, rhs)| n == &hi && receiver(rhs, "len").as_deref() == Some(array));
+            let (mut lo, mut hi) = midpoint(e)?;
+            let length = |id: &str| {
+                self.defs.iter().any(|(n, rhs)| {
+                    n == id
+                        && receiver(minus_one(rhs).unwrap_or(rhs), "len").as_deref() == Some(array)
+                })
+            };
+            if !length(&hi) && length(&lo) {
+                std::mem::swap(&mut lo, &mut hi);
+            }
+            let inclusive = self.defs.iter().any(|(n, rhs)| {
+                n == &hi
+                    && minus_one(rhs).and_then(|r| receiver(r, "len")).as_deref() == Some(array)
+            });
+            let upper = length(&hi);
             let advances = self.defs.iter().any(|(n, e)| {
                 n == &lo
                     && plus(e).is_some_and(|(a, b)| name(a).as_ref() == Some(idx) && integer(b, 1))
             });
-            let shrinks = self
-                .defs
-                .iter()
-                .any(|(n, e)| n == &hi && name(e).as_ref() == Some(idx));
+            let shrinks = self.defs.iter().any(|(n, e)| {
+                n == &hi
+                    && (if inclusive {
+                        minus_one(e).and_then(name)
+                    } else {
+                        name(e)
+                    })
+                    .as_ref()
+                        == Some(idx)
+            });
             if upper && advances && shrinks {
-                Some(format!("{lo},{hi}"))
+                Some((format!("{lo},{hi}"), inclusive))
             } else {
                 None
             }
@@ -148,15 +175,14 @@ impl Facts<'_> {
             equality.is_some()
                 && n != idx
                 && name(e).as_ref() == Some(idx)
-                && self
-                    .defs
-                    .iter()
-                    .any(|(k, init)| k == n && receiver(init, "len").as_deref() == Some(array))
+                && self.defs.iter().any(|(k, init)| {
+                    k == n && (receiver(init, "len").as_deref() == Some(array) || sentinel(init))
+                })
         });
         let mut h = if tree {
             hint("tree", "比較した位置から 2i+1 と 2i+2 の子へ移動")
         } else if range.is_some() {
-            hint("cells", "配列の長さを上限に中央の添字で比較")
+            hint("cells", "二分探索：中央の添字で比較し、上下の境界を更新")
         } else if found.is_some() {
             hint("cells", "配列の要素と探索値を比較して位置を記録")
         } else {
@@ -167,7 +193,10 @@ impl Facts<'_> {
         if let Some((hit, _)) = found {
             h.fields.insert("found", hit.clone());
         }
-        if let Some(bounds) = range {
+        if let Some((bounds, inclusive)) = range {
+            if inclusive {
+                h.fields.insert("inclusive", "true".into());
+            }
             h.fields.insert("range", bounds);
         }
         if tree {
@@ -183,6 +212,9 @@ impl Facts<'_> {
         }
         if let Value::Matrix { data, cols } = value {
             if o.read && !o.write {
+                if let Some(h) = self.neighbors(n, data, *cols) {
+                    return Some(h);
+                }
                 if let Some(h) = self.traversal(n, data.len() / cols == *cols) {
                     return Some(h);
                 }
@@ -208,6 +240,13 @@ impl Facts<'_> {
             }
         }
         let push = o.pushed && self.calls.iter().any(|(a, m)| a == n && m.method == "push");
+        if push && o.read && !o.pop && !o.front && !o.other_remove {
+            if let Some(index) = self.queue_head(n) {
+                let mut h = hint("queue", "先頭の添字を進め、末尾に追加");
+                h.fields.insert("head", index);
+                return Some(h);
+            }
+        }
         if push && o.pop && !o.front && !o.other_remove {
             return Some(hint("stack", "push で追加し、pop で末尾から取り出す"));
         }

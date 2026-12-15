@@ -6,6 +6,7 @@ export function stops(events: Event[], spec?: Binding, tree = false) {
   const roles = spec?.fields ?? {};
   const updates = [
     roles.seen,
+    roles.head,
     roles.root,
     roles.left,
     roles.right,

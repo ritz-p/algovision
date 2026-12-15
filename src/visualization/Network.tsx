@@ -1,3 +1,4 @@
+import { matrixFrom } from "./adjacency";
 import { treeEdge } from "./structures";
 import { useState } from "react";
 import {
@@ -11,23 +12,31 @@ import {
 import { knownDistance, highlights, type ViewProps } from "./model";
 export function Network({ v, mode, event, info }: ViewProps) {
   const tree = mode === "tree";
-  const n = tree ? v.value.length : (v.cols ?? Math.sqrt(v.value.length));
+  const cols = v.cols ?? Math.sqrt(v.value.length);
+  const matrix = tree ? v.value : matrixFrom(v.value, cols, info.neighbors);
+  const n = tree ? v.value.length : Math.sqrt(matrix?.length ?? 0);
   const [moved, set] = useState<Record<number, Point>>({});
   const [drag, start] = useState<number>();
-  if (!n) return <div className="empty">空の配列</div>;
-  if (!tree && (!Number.isInteger(n) || n * n !== v.value.length))
+  if (matrix && !n) return <div className="empty">空の配列</div>;
+  if (!matrix || !Number.isInteger(n))
     return (
       <div className="empty">グラフには正方形の隣接行列を指定してください</div>
     );
   const levels = Math.floor(Math.log2(n)) + 1;
-  const edges = edgesFor(v.value, tree, n);
+  const edges = edgesFor(matrix, tree, n);
   const layout = tree ? undefined : graphLayout(n, edges);
   const width = layout?.width ?? Math.max(520, 2 ** (levels - 1) * 56);
   const height = layout?.height ?? Math.max(225, levels * 60);
   const points = (layout?.points ?? positions(n, true, width, height)).map(
     (p, i) => moved[i] ?? p,
   );
-  const active = highlights(event, v.name);
+  const active = highlights(event, v.name).map((i) =>
+    info.neighbors && !tree
+      ? v.value[i] < 0
+        ? -1
+        : Math.floor(i / cols) * n + v.value[i]
+      : i,
+  );
   const changed =
     event?.kind === "ArrayWrite" && event.name === info.distanceName
       ? event.index
@@ -113,7 +122,7 @@ export function Network({ v, mode, event, info }: ViewProps) {
               : current
                 ? "var(--yellow)"
                 : "#536887";
-          const offset = directed && v.value[b * n + a] ? 6 : 0;
+          const offset = directed && matrix[b * n + a] ? 6 : 0;
           const bend =
             !tree && blocked(points, a, b)
               ? 65

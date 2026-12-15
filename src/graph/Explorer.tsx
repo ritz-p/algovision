@@ -1,3 +1,4 @@
+import { Writeback } from "./Writeback";
 import { useEditor } from "./useEditor";
 import { useEffect, useRef, useState, useMemo } from "react";
 import {
@@ -88,6 +89,12 @@ export function Explorer({
         <button onClick={read} title="実行履歴からグラフの初期値をコピー">
           コードから読込
         </button>
+        <Writeback
+          key={JSON.stringify(graph.weights)}
+          graph={graph}
+          leave={close}
+          report={report}
+        />
         <button onClick={() => change(example())}>例に戻す</button>
         <button onClick={close} aria-label="閉じる">
           <X size={18} />

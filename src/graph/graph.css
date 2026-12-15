@@ -245,3 +245,23 @@
     padding: 5px;
   }
 }
+.explorer.patch {
+  width: min(880px, 92vw);
+  padding: 22px;
+}
+.patch pre {
+  overflow: auto;
+  max-height: 48vh;
+  background: var(--bg);
+  padding: 12px;
+  user-select: text;
+}
+.patch .g-row button.run {
+  background: var(--mint);
+  color: var(--bg);
+}
+@media (max-width: 1000px) {
+  .g-head .muted {
+    display: none;
+  }
+}

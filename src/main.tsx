@@ -1,3 +1,6 @@
+import { Inspector } from "./inspector/Inspector";
+import type { Target } from "./inspector/flow";
+import { Network } from "lucide-react";
 import { Explorer } from "./graph/Explorer";
 import { example } from "./graph/search";
 import { Waypoints } from "lucide-react";
@@ -215,6 +218,8 @@ function App() {
   const [graph, setGraph] = useState(example),
     [exploring, explore] = useState(false);
   const { comparing, setComparing } = useSession();
+  const [inspect, openInspector] = useState<{ initial?: Target }>();
+  useEffect(() => openInspector(undefined), [history, comparing]);
   const [cursor, position] = useState("行 1  列 1");
   const [left, width] = useState(0.49),
     [upper, height] = useState(0.8),
@@ -319,6 +324,15 @@ function App() {
               >
                 ● {breaks[sample].length || "F9"}
               </button>
+              <button
+                className="open-inspector"
+                disabled={!history.events.length}
+                onClick={() => openInspector({})}
+                title="値の依存関係・メモリ・実行の解説"
+              >
+                <Network size={15} />
+                解析ビュー
+              </button>
               <button title="検索 (Ctrl + F)" onClick={find}>
                 <Search size={16} />
               </button>
@@ -347,12 +361,24 @@ function App() {
             <Divider
               resize={(v) => chartHeight(Math.max(0.36, Math.min(0.8, v)))}
             />
-            <Variables calls={state.calls} vars={state.vars} step={step} />
+            <Variables
+              trace={(initial) => openInspector({ initial })}
+              calls={state.calls}
+              vars={state.vars}
+              step={step}
+            />
           </div>
         </div>
         <Divider resize={(v) => height(Math.max(0.65, Math.min(0.9, v)))} />
         <Console state={state} />
       </div>
+      {inspect && !comparing && (
+        <Inspector
+          state={state}
+          initial={inspect.initial}
+          close={() => openInspector(undefined)}
+        />
+      )}
       <Transport />
       <div className="status">
         <span className={error ? "error" : "success"}>

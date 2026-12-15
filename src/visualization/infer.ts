@@ -99,9 +99,22 @@ function linearChains(events: Event[], all: Event[]) {
   }
   return found;
 }
+// The UI shares one view per function. Evidence about a local binding
+// must still come from a single invocation, including across recursive calls.
+type FunctionHistory = { events: Event[]; calls: Event[][] };
+
+function detectFold(calls: Event[][], all: Event[]) {
+  for (const detect of [reduction, extrema, reversal]) {
+    for (const call of calls) {
+      const match = detect(call, all);
+      if (match) return match;
+    }
+  }
+}
+
 function identify(
   source: string,
-  events: Event[],
+  { events, calls }: FunctionHistory,
   all: Event[],
   main: boolean,
 ) {
@@ -215,8 +228,7 @@ function identify(
       byName.set(graph.name, graph);
     }
   }
-  const fold =
-    reduction(events, all) ?? extrema(events, all) ?? reversal(events, all);
+  const fold = detectFold(calls, all);
   if (
     fold &&
     (!primary ||
@@ -240,20 +252,25 @@ function identify(
 }
 
 export function infer(source: string, events: Event[]) {
-  const stack = ["main"],
-    groups = new Map<string, Event[]>([["main", []]]);
+  const groups = new Map<string, FunctionHistory>();
+  function enter(fn: string) {
+    const group: FunctionHistory = groups.get(fn) ?? { events: [], calls: [] };
+    groups.set(fn, group);
+    const call: Event[] = [];
+    group.calls.push(call);
+    return { group, call };
+  }
+  const stack = [enter("main")];
   for (const e of events) {
     if (e.kind === "FunctionEntered") {
-      stack.push(e.function);
-      continue;
-    }
-    if (e.kind === "FunctionReturned") {
+      stack.push(enter(e.function));
+    } else if (e.kind === "FunctionReturned") {
       stack.pop();
-      continue;
+    } else {
+      const { group, call } = stack.at(-1)!;
+      group.events.push(e);
+      call.push(e);
     }
-    const key = stack.at(-1)!;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key)!.push(e);
   }
   const frames = new Map(
     Array.from(groups, ([fn, group]) => [

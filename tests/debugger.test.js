@@ -230,3 +230,16 @@ it("内外の配列の交換を合算しない", () => {
     "reverse",
   );
 });
+it("再帰の内外で同名配列の部分交換を合算せず、復帰後は呼び出し元を追跡する", () => {
+  const method = (body) => {
+    const src = `fn f(n:i32){let mut a=[1,2,3,4];${body}} fn main(){f(1);}`;
+    return infer(src, run(src).h.events).frames.get("f").primary?.fields.method;
+  };
+  expect(method("if n==0{a.swap(0,3);}else{f(n-1);a.swap(1,2);}")).not.toBe(
+    "reverse",
+  );
+  expect(method("if n>0{a.swap(0,3);f(n-1);a.swap(1,2);}")).toBe("reverse");
+  expect(
+    method("if n>0{let t=a[0];a[0]=a[3];f(n-1);a[3]=t;a.swap(1,2);}"),
+  ).toBe("reverse");
+});

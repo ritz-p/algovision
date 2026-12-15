@@ -1,3 +1,4 @@
+import { Generate } from "../comparison/Generate";
 import { useEffect, useRef, useState } from "react";
 import { cancel, execute } from "../engine";
 import {
@@ -207,6 +208,17 @@ export function Compare({ dp }: { dp: boolean }) {
           {busy ? "実行中…" : "比較を開始"}
         </button>
       </div>
+      {!dp && (
+        <Generate
+          disabled={busy}
+          onInput={(next) => {
+            input(next);
+            show(undefined);
+            play(false);
+            report("");
+          }}
+        />
+      )}
       {error && <p role="alert">{error}</p>}
       {data && (
         <>

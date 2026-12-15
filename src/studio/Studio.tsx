@@ -1,3 +1,4 @@
+import { CheckPanel } from "./CheckPanel";
 import { Compare } from "./Compare";
 import { Quiz } from "./Quiz";
 import { verified, limit } from "./archive";
@@ -41,6 +42,7 @@ function Tools({ close }: { close: () => void }) {
           "ソート比較",
           "DP 比較",
           "学習",
+          "不変条件",
         ].map((title, i) => (
           <button
             key={title}
@@ -63,6 +65,8 @@ function Tools({ close }: { close: () => void }) {
         <Edit done={close} />
       ) : tab === 1 ? (
         <Memo />
+      ) : tab === 7 ? (
+        <CheckPanel done={close} />
       ) : tab === 6 ? (
         <Quiz done={close} />
       ) : tab === 4 || tab === 5 ? (

@@ -17,5 +17,21 @@ fn main() {
             dp[i][c] = best;
         }
     }
+    // 左上へ戻りながら採用した品物を復元
+    let width = cap + 1;
+    let mut row = weight.len();
+    let mut col = cap;
+    let mut trail = vec![];
+    let mut found = vec![];
+    while row > 0 {
+        trail.push(row * width + col);
+        if dp[row][col] != dp[row-1][col] {
+            found.push(row-1);
+            col -= weight[row-1];
+        }
+        row -= 1;
+    }
+    trail.push(row * width + col);
+    println!("採用品の添字 = {:?}", found);
     println!("最大価値 = {}", dp[weight.len()][cap]);
 }

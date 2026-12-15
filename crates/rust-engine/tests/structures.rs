@@ -58,8 +58,11 @@ fn traversals() {
 #[test]
 fn matrix() {
     let dp = include_str!("../../../examples/knapsack.rs");
-    assert_eq!(run(dp), ["最大価値 = 12"]);
-    assert_eq!(run(&dp.replace("cap = 8", "cap = 4")), ["最大価値 = 5"]);
+    assert_eq!(run(dp), ["採用品の添字 = [3, 1]", "最大価値 = 12"]);
+    assert_eq!(
+        run(&dp.replace("cap = 8", "cap = 4")),
+        ["採用品の添字 = [2]", "最大価値 = 5"]
+    );
     assert_eq!(
         run(r#"fn main(){let mut a=[[1,2,3],[4,5,6]];a[1][2]+=4;println!("{:?}",a);}"#),
         ["[[1, 2, 3], [4, 5, 10]]"]

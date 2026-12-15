@@ -1,6 +1,9 @@
 import type { Event, Variable } from "../playback/types";
 export const modes = {
   bars: "棒グラフ",
+  record: "フィールド",
+  trie: "Trie",
+  chain: "連結リスト",
   cells: "セル",
   stack: "スタック",
   queue: "キュー",
@@ -73,6 +76,16 @@ export function overlay(vars: Variable[], spec?: Binding) {
   const [lo, hi] = (fields.range ?? "").split(",").map(number);
   return {
     lo,
+    kind: fields.kind,
+    labels: (fields.labels ?? "").split(","),
+    red: array("red"),
+    chosen: array("chosen"),
+    other: scalar("other"),
+    next: array("next"),
+    nextName: fields.next,
+    terminal: array("terminal"),
+    segment: fields.segment === "true",
+    matched: scalar("matched"),
     hi: hi !== undefined && fields.inclusive === "true" ? hi + 1 : hi,
     head: scalar("head"),
     headName: fields.head,
@@ -202,6 +215,20 @@ export function preview(events: Event[], spec?: Binding) {
         );
       return (moments[Math.floor(moments.length * 0.68)] ?? first)?.step ?? 0;
     }
+    if (["chain", "trie", "record"].includes(spec.mode) || spec.fields.chosen) {
+      const hits = events.filter(
+        (e) =>
+          "name" in e &&
+          (e.kind === "ArrayWrite" || e.kind === "VariableChanged") &&
+          [
+            spec.name,
+            spec.fields.chosen,
+            spec.fields.current,
+            spec.fields.terminal,
+          ].includes(e.name),
+      );
+      return (hits[Math.floor(hits.length * 0.72)] ?? first)?.step ?? 0;
+    }
     if (spec.mode === "grid")
       return (
         (
@@ -210,6 +237,14 @@ export function preview(events: Event[], spec?: Binding) {
             .find((e) => e.kind === "ArrayWrite" && e.value !== 0) ??
           changed[0] ??
           first
+        )?.step ?? 0
+      );
+    if (spec.fields.pattern)
+      return (
+        (
+          events.find(
+            (e) => e.kind === "Comparison" && highlights(e, spec.name).length,
+          ) ?? first
         )?.step ?? 0
       );
     if (spec.mode === "queue" || spec.mode === "stack")

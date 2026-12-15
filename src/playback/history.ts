@@ -53,15 +53,17 @@ export function apply(s: State, e: Event) {
           ? e.value
           : undefined;
       const value = matrix?.data ?? (e.value as Variable["value"]);
-      const type = matrix
-        ? matrix.data.length / matrix.cols + " × " + matrix.cols
-        : e.kind === "ArrayCreated"
-          ? e.fixed
-            ? "[int; " + (value as number[]).length + "]"
-            : "Vec<int>"
-          : typeof e.value === "boolean"
-            ? "bool"
-            : "int";
+      const type =
+        (e.kind === "ArrayCreated" && e.hint?.fields.kind) ||
+        (matrix
+          ? matrix.data.length / matrix.cols + " × " + matrix.cols
+          : e.kind === "ArrayCreated"
+            ? e.fixed
+              ? "[int; " + (value as number[]).length + "]"
+              : "Vec<int>"
+            : typeof e.value === "boolean"
+              ? "bool"
+              : "int");
       s.vars.push({
         scope: e.scope,
         name: e.name,

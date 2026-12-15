@@ -3,10 +3,13 @@ import { binding, modes, type Binding, type Mode } from "./model";
 
 const priority: Record<Mode, number> = {
   linked: 6,
+  chain: 6,
+  trie: 6,
+  record: 3,
   forest: 6,
   heap: 6,
   maze: 5,
-  graph: 5,
+  graph: 7,
   tree: 4,
   cells: 3,
   grid: 3,
@@ -32,7 +35,11 @@ export function infer(source: string, events: Event[]) {
       origin: "auto",
     };
     byName.set(e.name, view);
-    if (!primary || priority[view.mode] > priority[primary.mode])
+    if (
+      !primary ||
+      priority[view.mode] > priority[primary.mode] ||
+      (view.mode === "grid" && view.fields.path && primary.mode === "grid")
+    )
       primary = view;
   }
   if (explicit && declared.has(explicit.name)) {

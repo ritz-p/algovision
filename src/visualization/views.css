@@ -339,3 +339,118 @@ footer .focus-toggle[aria-pressed="true"] {
 .structure-status b {
   color: var(--mint);
 }
+.companions {
+  flex: none;
+  max-height: 24%;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+  background: #131a27;
+  padding: 3px 10px;
+}
+.companions.all {
+  max-height: 39%;
+}
+.aux-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  min-height: 27px;
+}
+.aux-row button {
+  width: 104px;
+  padding: 2px 4px;
+  overflow: hidden;
+  justify-content: flex-start;
+  color: #aac1eb;
+}
+.aux-row > div {
+  display: flex;
+  gap: 4px;
+  overflow: auto;
+  flex: 1;
+}
+.aux-row span {
+  display: block;
+  background: #222f46;
+  color: #ddedff;
+  border-radius: 4px;
+  min-width: 25px;
+  padding: 3px 5px;
+  text-align: center;
+  font: 13px var(--mono);
+}
+.aux-row span.hot,
+.fields .hot {
+  color: var(--yellow);
+  background: #584222;
+}
+.aux-row .cursor {
+  box-shadow: inset 0 0 0 1px var(--mint);
+}
+.aux-toggle {
+  font-size: 12px;
+  color: var(--mint);
+  padding: 3px;
+}
+.extra-rows {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  overflow: auto;
+  gap: 12px;
+  padding: 16px;
+}
+.fields {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.fields > div {
+  display: grid;
+  gap: 5px;
+  text-align: center;
+  border-radius: 8px;
+  background: #20304b;
+  border: 1px solid #416493;
+  min-width: 63px;
+  padding: 8px;
+  color: var(--blue);
+}
+.fields b {
+  font: 600 19px var(--mono);
+  color: var(--ink);
+}
+@container (max-width:530px) {
+  .visual .view-title {
+    display: none;
+  }
+  .visual .panelhead {
+    gap: 5px;
+    padding-left: 8px;
+  }
+  .visual .panelhead > .inference {
+    display: none;
+  }
+  .visual .panelhead .choose {
+    padding: 0 5px;
+  }
+}
+.dp-step {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 6px 12px;
+  background: #162335;
+  white-space: nowrap;
+  overflow: auto;
+  color: #cadaef;
+  min-height: 28px;
+  flex: none;
+  font-size: 12px;
+}
+.dp-step b {
+  color: var(--mint);
+}

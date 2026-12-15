@@ -1,3 +1,9 @@
+import heap from "../examples/heap.rs?raw";
+import unionFind from "../examples/union_find.rs?raw";
+import avl from "../examples/avl.rs?raw";
+import bellman from "../examples/bellman_ford.rs?raw";
+import prim from "../examples/prim.rs?raw";
+import topo from "../examples/topological.rs?raw";
 import quick from "../examples/quick_sort.rs?raw";
 import merge from "../examples/merge_sort.rs?raw";
 import fibonacci from "../examples/fibonacci.rs?raw";
@@ -35,6 +41,17 @@ export const samples = [
   { name: "クイックソート", file: "quick_sort.rs", source: quick },
   { name: "マージソート", file: "merge_sort.rs", source: merge },
   { name: "フィボナッチ数列", file: "fibonacci.rs", source: fibonacci },
+  { name: "最大ヒープ", file: "heap.rs", source: heap },
+  { name: "Union-Find", file: "union_find.rs", source: unionFind },
+  {
+    name: "二分探索木の更新",
+    file: "bst.rs",
+    source: avl.replace("let avl = true;", "let avl = false;"),
+  },
+  { name: "AVL 木", file: "avl.rs", source: avl },
+  { name: "ベルマンフォード法", file: "bellman_ford.rs", source: bellman },
+  { name: "最小全域木（プリム法）", file: "prim.rs", source: prim },
+  { name: "トポロジカルソート", file: "topological.rs", source: topo },
   { name: "自由入力", file: "main.rs", source: "fn main() {\n    \n}\n" },
 ];
 export const scratch = samples.length - 1;

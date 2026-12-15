@@ -1,3 +1,5 @@
+import { Structures } from "./LinkView";
+import { knownDistance } from "./model";
 import { CallTree } from "./CallTree";
 import type { State } from "../playback/types";
 import { useEffect, useRef, useState } from "react";
@@ -224,6 +226,10 @@ function Drawing(props: ViewProps) {
     case "queue":
     case "list":
       return <Sequence {...props} />;
+    case "heap":
+    case "linked":
+    case "forest":
+      return <Structures {...props} />;
     case "tree":
     case "graph":
       return <Network {...props} />;
@@ -234,7 +240,8 @@ function Drawing(props: ViewProps) {
 
 function summary({ v, event, info, mode }: ViewProps) {
   const notes: string[] = [];
-  if (info.target !== undefined) notes.push("探索値 " + info.target);
+  if (info.target !== undefined && mode !== "linked")
+    notes.push("探索値 " + info.target);
   if (info.lo !== undefined && info.hi !== undefined)
     notes.push("範囲 [" + info.lo + ", " + info.hi + ")");
   if (
@@ -244,7 +251,9 @@ function summary({ v, event, info, mode }: ViewProps) {
   )
     notes.push("一致 [" + info.found + "]");
   if (mode === "graph" || mode === "maze" || mode === "tree") {
-    if (info.current !== undefined)
+    if (info.total !== undefined) notes.push("合計 " + info.total);
+    if (info.order.length) notes.push("順序 " + info.order.join(" → "));
+    if (info.current !== undefined && !info.spanning.length)
       notes.push(
         mode === "maze" && v.cols
           ? "現在 [" +
@@ -261,7 +270,7 @@ function summary({ v, event, info, mode }: ViewProps) {
     if (
       mode === "maze" &&
       info.goal !== undefined &&
-      info.distance[info.goal] >= 0
+      knownDistance(info, info.goal)
     )
       notes.push("距離 " + info.distance[info.goal]);
     if (info.frontier.length && !info.path.length)
@@ -270,7 +279,7 @@ function summary({ v, event, info, mode }: ViewProps) {
       mode === "graph" &&
       info.distance.length > 0 &&
       info.goal !== undefined &&
-      info.distance[info.goal] >= 0
+      knownDistance(info, info.goal)
     )
       notes.unshift("ゴールまで " + info.distance[info.goal]);
     if (mode === "maze" && info.path.length)
@@ -295,6 +304,7 @@ function summary({ v, event, info, mode }: ViewProps) {
         ? v.value.length / v.cols + " 行 × " + v.cols + " 列"
         : "正方形に折り返し",
     );
+  if (event?.kind === "Output") return "";
   return notes.join("　·　");
 }
 export function ArrayView({

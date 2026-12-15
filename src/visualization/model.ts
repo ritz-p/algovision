@@ -6,6 +6,9 @@ export const modes = {
   queue: "キュー",
   list: "リスト",
   tree: "二分木",
+  heap: "ヒープ",
+  forest: "Union-Find",
+  linked: "動的な木",
   graph: "グラフ",
   grid: "グリッド",
   heat: "ヒートマップ",
@@ -83,6 +86,21 @@ export function overlay(vars: Variable[], spec?: Binding) {
     distanceName: fields.distance,
     previousName: fields.previous,
     pointer: fields.current,
+    root: scalar("root"),
+    left: array("left"),
+    right: array("right"),
+    leftName: fields.left,
+    rightName: fields.right,
+    rootName: fields.root,
+    operations: array("operations"),
+    row: scalar("row"),
+    reached: array("reached"),
+    spanning: array("spanning"),
+    degree: array("degree"),
+    order: array("order"),
+    total: scalar("total"),
+    degreeName: fields.degree,
+    spanningName: fields.spanning,
   };
 }
 export type Overlay = ReturnType<typeof overlay>;
@@ -141,6 +159,46 @@ export function preview(events: Event[], spec?: Binding) {
     const changed = events.filter(
       (e) => e.kind === "ArrayWrite" && e.name === spec.name,
     );
+    if (
+      spec.mode === "linked" ||
+      spec.mode === "forest" ||
+      spec.mode === "heap" ||
+      spec.fields.degree ||
+      spec.fields.spanning ||
+      spec.fields.reached
+    ) {
+      const keys = [
+        spec.fields.root,
+        spec.fields.left,
+        spec.fields.right,
+        spec.fields.total,
+        spec.fields.order,
+        spec.fields.reached,
+      ];
+      const moments = events.filter(
+        (e) =>
+          (e.kind === "ArraySwap" && e.name === spec.name) ||
+          ((e.kind === "VariableChanged" || e.kind === "ArrayWrite") &&
+            (keys.includes(e.name) ||
+              (spec.mode === "forest" && e.name === spec.name))),
+      );
+      if (spec.mode === "linked" && moments.length) {
+        // Prefer a checkpoint emitted by the program after relinking. Avoid
+        // showing a partially detached branch during a multi-write rotation.
+        const checkpoints = events.filter(
+          (e) =>
+            e.kind === "Output" && e.step < moments[moments.length - 1].step,
+        );
+        if (checkpoints.length)
+          return checkpoints[Math.floor(checkpoints.length * 0.68)].step;
+      }
+      if (spec.mode === "heap")
+        return (
+          (events.find((e) => e.kind === "Output") ?? moments[0] ?? first)
+            ?.step ?? 0
+        );
+      return (moments[Math.floor(moments.length * 0.68)] ?? first)?.step ?? 0;
+    }
     if (spec.mode === "grid")
       return (
         (
@@ -177,4 +235,10 @@ export function recentReads(
     read.add(e.index);
   }
   return read;
+}
+export function knownDistance(info: Overlay, i: number) {
+  return (
+    Number.isFinite(info.distance[i]) &&
+    (info.reached.length ? !!info.reached[i] : info.distance[i] >= 0)
+  );
 }

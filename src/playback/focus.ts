@@ -6,6 +6,15 @@ export function stops(events: Event[], spec?: Binding, tree = false) {
   const roles = spec?.fields ?? {};
   const updates = [
     roles.seen,
+    roles.root,
+    roles.left,
+    roles.right,
+    roles.spanning,
+    roles.degree,
+    roles.total,
+    roles.order,
+    roles.reached,
+    roles.target,
     roles.path,
     roles.distance,
     roles.found,
@@ -37,7 +46,10 @@ export function stops(events: Event[], spec?: Binding, tree = false) {
           );
         case "VariableDeclared":
         case "VariableChanged":
-          return e.name === roles.current || updates.includes(e.name);
+          return (
+            (!roles.spanning && e.name === roles.current) ||
+            updates.includes(e.name)
+          );
         case "FunctionEntered":
         case "FunctionReturned":
         case "Output":

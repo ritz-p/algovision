@@ -182,6 +182,14 @@ impl Machine<'_> {
                 self.call(&call)?
                     .ok_or_else(|| err(s, "戻り値がありません"))
             }
+            Expr::MethodCall(m)
+                if matches!(
+                    m.method.to_string().as_str(),
+                    "map" | "map_err" | "and_then" | "any" | "all" | "find"
+                ) =>
+            {
+                self.transform(m)
+            }
             Expr::MethodCall(m) if m.args.is_empty() && m.method == "clone" => {
                 let name = ident(&m.receiver)?;
                 if self.variable(&name, s)?.shape != Shape::Plain {
@@ -259,7 +267,8 @@ impl Machine<'_> {
                 if matches!(
                     m.method.to_string().as_str(),
                     "is_some" | "is_none" | "is_ok" | "is_err" | "unwrap_or" | "unwrap"
-                ) && !(m.method == "unwrap" && matches!(&*m.receiver, Expr::MethodCall(_))) =>
+                ) && !(m.method == "unwrap"
+                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"map"|"map_err"|"and_then"|"find"))) =>
             {
                 self.variant_method(m)
             }

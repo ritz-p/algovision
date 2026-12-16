@@ -60,13 +60,23 @@ function Links(props: ViewProps) {
     (changed &&
       [info.leftName, info.rightName, v.name].includes(changed.name)) ||
     (event?.kind === "VariableChanged" && event.name === info.rootName);
-  const { from, t } = useMotion(
-    coords,
+  const { from: prior, t } = useMotion(
+    { coords, edges: points.map((b) => [b.id, b.parent] as const) },
     event?.step ?? 0,
     playing && animate && speed && relink
       ? (focus ? 370 : changed ? 330 : 70) / speed
       : 0,
   );
+  const from = prior?.coords;
+  const rewired =
+    binary && prior
+      ? prior.edges.filter(
+          ([child, parent]) =>
+            parent !== undefined &&
+            nodes.has(child) &&
+            nodes.get(child)?.parent !== parent,
+        )
+      : [];
   const position = (b: Branch) => {
     const old = from?.get(b.id),
       end = { x: targetX(b), y: targetY(b) };
@@ -99,7 +109,10 @@ function Links(props: ViewProps) {
   return (
     <>
       <div className="structure-status">
-        <b>{header}</b>
+        <b>
+          {header}
+          {rewired.length > 0 ? "　親子関係を変更" : ""}
+        </b>
         <span>
           {binary
             ? nodes.size + " ノード　高さ " + (nodes.size ? depth + 1 : 0)
@@ -130,6 +143,24 @@ function Links(props: ViewProps) {
                 <path d="M0 0L6 3L0 6Z" fill="#9fbddd" />
               </marker>
             </defs>
+            {from &&
+              rewired.map(([child, parent]) => {
+                const a = from.get(child),
+                  b = parent === undefined ? undefined : from.get(parent);
+                return a && b ? (
+                  <line
+                    key={"old" + child}
+                    x1={a.x * width}
+                    y1={a.y * height}
+                    x2={b.x * width}
+                    y2={b.y * height}
+                    stroke="#fbba72"
+                    strokeWidth="2.5"
+                    opacity={1 - t}
+                    strokeDasharray="6 4"
+                  />
+                ) : null;
+              })}
             {from &&
               binary &&
               points.map((b) => {
@@ -191,6 +222,9 @@ function Links(props: ViewProps) {
                           ? "#576e8c"
                           : paint[b.group % paint.length]
                     }
+                    pathLength={1}
+                    strokeDasharray={isNew ? "1 1" : undefined}
+                    strokeDashoffset={isNew ? 1 - t : 0}
                     strokeWidth={isNew ? 3 : 1.7}
                     markerEnd={binary ? undefined : "url(#parentArrow)"}
                   />

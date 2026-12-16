@@ -1,3 +1,4 @@
+import { selection } from "./selection";
 import { traversal } from "./traversal";
 import { reduction, extrema, reversal } from "./reduction";
 import { diagram, sweeps } from "./patterns";
@@ -104,7 +105,7 @@ function linearChains(events: Event[], all: Event[]) {
 type FunctionHistory = { events: Event[]; calls: Event[][] };
 
 function detectFold(calls: Event[][], all: Event[]) {
-  for (const detect of [reduction, extrema, reversal]) {
+  for (const detect of [selection, reduction, extrema, reversal]) {
     for (const call of calls) {
       const match = detect(call, all);
       if (match) return match;
@@ -221,7 +222,11 @@ function identify(
     !primary?.fields.method &&
     primary?.mode !== "maze"
   ) {
-    const graph = traversal(events);
+    let graph: Binding | undefined;
+    for (const call of calls) {
+      graph = traversal(call, all);
+      if (graph) break;
+    }
     if (graph) {
       graph.fields = { ...byName.get(graph.name)?.fields, ...graph.fields };
       primary = graph;
@@ -253,17 +258,19 @@ function identify(
 
 export function infer(source: string, events: Event[]) {
   const groups = new Map<string, FunctionHistory>();
-  function enter(fn: string) {
+  const callsById = new Map<number, { fn: string; events: Event[] }>();
+  function enter(fn: string, id = 0) {
     const group: FunctionHistory = groups.get(fn) ?? { events: [], calls: [] };
     groups.set(fn, group);
     const call: Event[] = [];
     group.calls.push(call);
+    if (id) callsById.set(id, { fn, events: call });
     return { group, call };
   }
   const stack = [enter("main")];
   for (const e of events) {
     if (e.kind === "FunctionEntered") {
-      stack.push(enter(e.function));
+      stack.push(enter(e.function, e.id));
     } else if (e.kind === "FunctionReturned") {
       stack.pop();
     } else {
@@ -319,7 +326,26 @@ export function infer(source: string, events: Event[]) {
   const nested = [...frames.values()].find(
     (f) => f.primary?.mode === "graph" || f.primary?.fields.method,
   );
-  return { ...root, primary: root.primary ?? nested?.primary, frames };
+  const instances = new Map<number, ReturnType<typeof identify>>();
+  for (const [id, { fn, events: local }] of callsById) {
+    if (
+      groups.get(fn)!.calls.length === 1 ||
+      !local.some((e) => e.kind === "ArrayCreated")
+    )
+      continue;
+    const common = frames.get(fn)?.primary;
+    if (common?.fields.atlas || common?.fields.method === "bubble") continue;
+    instances.set(
+      id,
+      identify(source, { events: local, calls: [local] }, events, false),
+    );
+  }
+  return {
+    ...root,
+    primary: root.primary ?? nested?.primary,
+    frames,
+    instances,
+  };
 }
 export const methods: Record<string, string> = {
   backward: "後ろからの動的計画法",
@@ -331,6 +357,7 @@ export const methods: Record<string, string> = {
   xor: "累積 XOR",
   twoBack: "直前2項の漸化式",
   scan: "累積計算",
+  selection: "選択ソート",
   bubble: "バブルソート",
   bfs: "幅優先探索",
   dfs: "深さ優先探索",

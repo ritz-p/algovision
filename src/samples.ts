@@ -1,3 +1,21 @@
+import tarjan from "../examples/tarjan.rs?raw";
+import dominators from "../examples/dominators.rs?raw";
+import blossom from "../examples/blossom.rs?raw";
+import sqrtblocks from "../examples/sqrtblocks.rs?raw";
+import mo from "../examples/mo.rs?raw";
+import kth from "../examples/kth.rs?raw";
+import distances from "../examples/distances.rs?raw";
+import probability from "../examples/probability.rs?raw";
+import expected from "../examples/expected.rs?raw";
+import runs from "../examples/runs.rs?raw";
+import lyndon from "../examples/lyndon.rs?raw";
+import rotation from "../examples/rotation.rs?raw";
+import determinant from "../examples/determinant.rs?raw";
+import generalcrt from "../examples/generalcrt.rs?raw";
+import minimax from "../examples/minimax.rs?raw";
+import calipers from "../examples/calipers.rs?raw";
+import halfplanes from "../examples/halfplanes.rs?raw";
+import inside from "../examples/inside.rs?raw";
 import independent from "../examples/independent.rs?raw";
 import mst_edges from "../examples/mst_edges.rs?raw";
 import mincut from "../examples/mincut.rs?raw";
@@ -280,6 +298,24 @@ export const samples = [
   { name: "離散対数（Baby-step Giant-step）", file: "dlog.rs", source: dlog },
   { name: "原始根", file: "primitive.rs", source: primitive },
   { name: "所有権と反復子", file: "ownership.rs", source: ownership },
+  { name: "Tarjan 法（強連結成分）", file: "tarjan.rs", source: tarjan },
+  { name: "支配木", file: "dominators.rs", source: dominators },
+  { name: "Blossom 法", file: "blossom.rs", source: blossom },
+  { name: "平方分割", file: "sqrtblocks.rs", source: sqrtblocks },
+  { name: "Mo 法", file: "mo.rs", source: mo },
+  { name: "永続セグメント木（区間 k 番目）", file: "kth.rs", source: kth },
+  { name: "全方位木 DP（距離和）", file: "distances.rs", source: distances },
+  { name: "確率 DP", file: "probability.rs", source: probability },
+  { name: "期待値 DP", file: "expected.rs", source: expected },
+  { name: "Run Enumeration", file: "runs.rs", source: runs },
+  { name: "Lyndon 分解", file: "lyndon.rs", source: lyndon },
+  { name: "最小辞書順巡回シフト", file: "rotation.rs", source: rotation },
+  { name: "行列式（Bareiss 法）", file: "determinant.rs", source: determinant },
+  { name: "一般化中国剰余定理", file: "generalcrt.rs", source: generalcrt },
+  { name: "ミニマックス法", file: "minimax.rs", source: minimax },
+  { name: "回転キャリパー法", file: "calipers.rs", source: calipers },
+  { name: "半平面交差", file: "halfplanes.rs", source: halfplanes },
+  { name: "多角形の内外判定", file: "inside.rs", source: inside },
   { name: "自由入力", file: "main.rs", source: "fn main() {\n    \n}\n" },
 ];
 export const scratch = samples.length - 1;

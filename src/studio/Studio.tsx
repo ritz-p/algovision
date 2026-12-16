@@ -1,3 +1,5 @@
+import { Construct } from "./Construct";
+import { Practice } from "./Practice";
 import { Memory } from "./Memory";
 import { Theory } from "./Theory";
 import { BoardSettings } from "./Board";
@@ -30,7 +32,8 @@ function Tools({ close }: { close: () => void }) {
   return (
     <dialog
       className={
-        "studio " + ([1, 4, 5, 8, 9, 10, 11].includes(tab) ? "wide" : "")
+        "studio " +
+        ([1, 4, 5, 8, 9, 10, 11, 13, 14].includes(tab) ? "wide" : "")
       }
       ref={dialog}
       aria-label="実験ツール"
@@ -54,6 +57,8 @@ function Tools({ close }: { close: () => void }) {
           "原因追跡",
           "メモリ図",
           "計算量",
+          "作図",
+          "自作演習",
         ].map((title, i) => (
           <button
             key={title}
@@ -72,7 +77,11 @@ function Tools({ close }: { close: () => void }) {
           <X size={18} />
         </button>
       </div>
-      {tab === 11 ? (
+      {tab === 13 ? (
+        <Construct done={close} lock={lock} />
+      ) : tab === 14 ? (
+        <Practice lock={lock} />
+      ) : tab === 11 ? (
         <Memory />
       ) : tab === 12 ? (
         <Theory />

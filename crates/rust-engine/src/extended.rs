@@ -8,6 +8,64 @@ fn value_arg(p: &Pat) -> Result<(String, bool)> {
 }
 
 impl Machine<'_> {
+    // Accepted closures run synchronously once per selected payload. No escaping values.
+    pub(super) fn transform(&mut self, m: &syn::ExprMethodCall) -> Result<Value> {
+        let s = m.span();
+        let [Expr::Closure(c)] = m.args.iter().collect::<Vec<_>>()[..] else {
+            return Err(err(s, "クロージャを一つ指定してください"));
+        };
+        if c.inputs.len() != 1 || c.asyncness.is_some() || c.capture.is_some() {
+            return Err(err(s, "引数 1 個のクロージャを指定してください"));
+        }
+        let op = m.method.to_string();
+        let invoke = |vm: &mut Self, x: i64| -> Result<Value> {
+            vm.push_binding(&c.inputs[0], Value::Int(x))?;
+            let value = vm.eval(&c.body)?;
+            vm.leave_binding(c.body.span())?;
+            Ok(value)
+        };
+        if matches!(op.as_str(), "all" | "any" | "find") {
+            let (name, indices, indexed) = self.iterator(&m.receiver)?;
+            if indexed {
+                return Err(err(s, "添字付き反復は未対応です"));
+            }
+            for i in indices {
+                let x = self.iter_read(&name, i, s)?;
+                let Value::Bool(test) = invoke(self, x)? else {
+                    return Err(err(s, "条件には bool が必要です"));
+                };
+                self.emit(c.body.span(), Action::ConditionEvaluated { result: test })?;
+                if op == "find" && test {
+                    return Ok(Value::Optional(Some(x)));
+                }
+                if op == "all" && !test || op == "any" && test {
+                    return Ok(Value::Bool(test));
+                }
+            }
+            return Ok(if op == "find" {
+                Value::Optional(None)
+            } else {
+                Value::Bool(op == "all")
+            });
+        }
+        let v = self.eval(&m.receiver)?;
+        let x = match (&v, op.as_str()) {
+            (Value::Optional(Some(x)) | Value::Outcome(Ok(x)), "map" | "and_then")
+            | (Value::Outcome(Err(x)), "map_err") => *x,
+            (Value::Optional(None) | Value::Outcome(Err(_)), "map" | "and_then")
+            | (Value::Outcome(Ok(_)), "map_err") => return Ok(v),
+            _ => return Err(err(s, "Option / Result の種類を確認してください")),
+        };
+        let out = invoke(self, x)?;
+        match (v, op.as_str(), out) {
+            (Value::Optional(_), "map", Value::Int(y)) => Ok(Value::Optional(Some(y))),
+            (Value::Outcome(_), "map", Value::Int(y)) => Ok(Value::Outcome(Ok(y))),
+            (Value::Outcome(_), "map_err", Value::Int(y)) => Ok(Value::Outcome(Err(y))),
+            (Value::Optional(_), "and_then", y @ Value::Optional(_))
+            | (Value::Outcome(_), "and_then", y @ Value::Outcome(_)) => Ok(y),
+            _ => Err(err(s, "クロージャの戻り値を確認してください")),
+        }
+    }
     fn push_binding(&mut self, p: &Pat, value: Value) -> Result<()> {
         let (name, mutable) = value_arg(p)?;
         self.sequence += 1;

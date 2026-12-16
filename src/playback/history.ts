@@ -98,7 +98,7 @@ export function apply(s: State, e: Event) {
     case "ArrayRemove":
     case "ArrayWrite":
     case "ArraySwap": {
-      const idx = s.vars.map((v) => v.name).lastIndexOf(e.name);
+      const idx = s.vars.findLastIndex((v) => v.name === e.name);
       const old = s.vars[idx];
       if (!old) throw new Error("変数の宣言が履歴にありません");
       const next: Variable = {
@@ -123,7 +123,12 @@ export function apply(s: State, e: Event) {
           s.swaps++;
         } else {
           const a = old.value.slice(),
-            k = old.keys.slice();
+            k =
+              e.kind === "ArrayWrite" &&
+              e.value !== null &&
+              e.index < old.keys.length
+                ? old.keys
+                : old.keys.slice();
           if (e.kind === "ArrayRemove") {
             cells.splice(e.index, 1);
             a.splice(e.index, 1);
@@ -159,12 +164,19 @@ export function apply(s: State, e: Event) {
 export class History {
   private checkpoints = new Map<number, State>();
   private readonly interval: number;
+  // Short replay blocks for reverse stepping. Pin only eight evenly spaced states.
+  private readonly stride = 32;
+  private replays = 0;
+  get replayedEvents() {
+    return this.replays;
+  }
   private readonly recent = new Map<number, State>();
   private readonly outputSteps: number[] = [];
   private remember(step: number, s: State) {
     // Consecutive windows share one output index. Only materialize the prefix on seek.
     const snapshot = copy({ ...s, outputs: [] });
-    if (step % (8 * this.interval) === 0) this.checkpoints.set(step, snapshot);
+    if (step % (this.stride * this.interval) === 0)
+      this.checkpoints.set(step, snapshot);
     else {
       this.recent.set(step, snapshot);
       if (this.recent.size > 8)
@@ -182,7 +194,7 @@ export class History {
   }
   readonly tree: ReturnType<typeof indexCalls>;
   constructor(readonly events: Event[]) {
-    this.interval = Math.max(128, Math.ceil(events.length / 64));
+    this.interval = Math.max(32, Math.ceil(events.length / (8 * this.stride)));
     this.tree = indexCalls(events);
     const state = initial();
     this.checkpoints.set(0, copy(state));
@@ -197,7 +209,8 @@ export class History {
       }
       apply(state, e);
       if (e.kind === "Output") this.outputSteps.push(i);
-      if ((i + 1) % (8 * this.interval) === 0) this.remember(i + 1, state);
+      if ((i + 1) % (this.stride * this.interval) === 0)
+        this.remember(i + 1, state);
     });
   }
   at(step: number) {
@@ -220,6 +233,7 @@ export class History {
         state.outputs.push(index);
       }
     }
+    this.replays += pos - start;
     for (let i = start; i < pos; i++) {
       apply(state, this.events[i]);
       if ((i + 1) % this.interval === 0) this.remember(i + 1, state);

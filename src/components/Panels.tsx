@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import {
   variableText,
-  format,
+  cellText,
   type State,
   type Variable,
 } from "../playback/types";
@@ -82,6 +82,10 @@ export function Variables({
             {vars.map((v) => {
               const a = Array.isArray(v.value);
               const key = v.scope + ":" + v.name;
+              const previous =
+                v.previous === undefined
+                  ? ""
+                  : variableText({ ...v, value: v.previous });
               return (
                 <tr key={key} className={v.changed === step ? "changed" : ""}>
                   <td title={"スコープ " + v.scope}>
@@ -135,17 +139,13 @@ export function Variables({
                             {v.cols
                               ? Math.floor(i / v.cols) + "][" + (i % v.cols)
                               : i}
-                            ]　{n}
+                            ]　{cellText(v.type, n)}
                           </button>
                         ))}
                       </div>
                     )}
                   </td>
-                  <td
-                    title={v.previous === undefined ? "" : format(v.previous)}
-                  >
-                    {v.previous === undefined ? "—" : format(v.previous)}
-                  </td>
+                  <td title={previous}>{previous || "—"}</td>
                 </tr>
               );
             })}

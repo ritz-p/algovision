@@ -1,4 +1,4 @@
-import { format, type State, type Variable } from "../playback/types";
+import { variableText, type State, type Variable } from "../playback/types";
 import { keyOf, type Target } from "./flow";
 
 export function memory(state: State) {
@@ -59,16 +59,16 @@ export function Memory({
                 key={keyOf(v)}
                 className={active(v)}
                 onClick={() => select(v)}
-                title={v.type + "　" + format(v.value)}
+                title={v.type + "　" + variableText(v)}
               >
                 <small>S{v.scope}</small>
                 <code>{v.name}</code>
                 {target ? (
                   <span className={borrow ? "reference" : ""}>→ {target}</span>
                 ) : (
-                  <code>{format(v.value)}</code>
+                  <code>{variableText(v)}</code>
                 )}
-                {borrow && <code>{format(v.value)}</code>}
+                {borrow && <code>{variableText(v)}</code>}
               </button>
             ))}
           </div>
@@ -84,11 +84,11 @@ export function Memory({
           className={"heap-row " + active(v)}
           key={keyOf(v)}
           onClick={() => select(v)}
-          title={format(v.value)}
+          title={variableText(v)}
         >
           <span>H{i + 1}</span>
           <code>{v.name}</code>
-          <code>{format(v.value)}</code>
+          <code>{variableText(v)}</code>
         </button>
       ))}
       <div className="mem-note">

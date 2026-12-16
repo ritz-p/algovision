@@ -68,7 +68,7 @@ type Action =
 export type Event = Action & {
   input_span?: [number, number];
   row_offsets?: number[];
-  layout?: "minPairs" | "weighted";
+  layout?: "minPairs" | "weighted" | "chars";
   flow?: Flow;
   step: number;
   scope: number;
@@ -109,12 +109,47 @@ export type State = {
 };
 export const format = (value: Value) =>
   Array.isArray(value) ? "[" + value.join(", ") + "]" : String(value);
+export function charText(code: number) {
+  if (
+    !Number.isInteger(code) ||
+    code < 0 ||
+    code > 0x10ffff ||
+    (code >= 0xd800 && code <= 0xdfff)
+  )
+    return "�";
+  const ch = String.fromCodePoint(code);
+  return ch === " "
+    ? "␣"
+    : JSON.stringify(ch).slice(1, -1).replace(/\\"/g, '"');
+}
+export function cellText(type: string, value: number) {
+  return type === "Vec<char>" ||
+    type === "Vec<Vec<char>>" ||
+    type === "Vec<String>"
+    ? charText(value)
+    : value;
+}
+export function charsText(data: number[]) {
+  return (
+    "[" +
+    data.map((n) => "'" + charText(n).replace(/'/g, "\\'") + "'").join(", ") +
+    "]"
+  );
+}
 export function variableText(v: Variable) {
   const data = v.value;
+  if (v.type === "Vec<char>" && Array.isArray(data)) return charsText(data);
+  if (v.type === "Vec<Vec<char>>" && v.cols && Array.isArray(data)) {
+    const rows = [];
+    for (let i = 0; i < data.length; i += v.cols)
+      rows.push(charsText(data.slice(i, i + v.cols)));
+    return "[" + rows.join(", ") + "]";
+  }
   if (!v.rowOffsets || !Array.isArray(data)) return format(data);
   const offsets = v.rowOffsets;
   const rows = offsets.slice(1).map((end, i) => {
     const row = data.slice(offsets[i], end);
+    if (v.type === "Vec<Vec<char>>") return charsText(row);
     return v.type === "Vec<Vec<int>>"
       ? format(row)
       : JSON.stringify(String.fromCodePoint(...row));

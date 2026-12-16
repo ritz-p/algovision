@@ -1,4 +1,4 @@
-import { format, type Event } from "./types";
+import { format, charText, charsText, type Event } from "./types";
 export const labels = {
   FunctionEntered: "呼び出し",
   FunctionReturned: "復帰",
@@ -32,7 +32,13 @@ export function detail(e: Event) {
     case "ArraySwap":
       return e.name + "[" + e.left + "] ↔ " + e.name + "[" + e.right + "]";
     case "ArrayRead":
-      return e.name + "[" + e.index + "] = " + e.value;
+      return (
+        e.name +
+        "[" +
+        e.index +
+        "] = " +
+        (e.layout === "chars" ? charText(e.value) : e.value)
+      );
     case "ArrayRemove":
       return e.name + "[" + e.index + "] → " + e.value;
     case "ArrayWrite":
@@ -41,7 +47,9 @@ export function detail(e: Event) {
         "[" +
         e.index +
         "] " +
-        (e.value === null ? "削除" : "← " + e.value)
+        (e.value === null
+          ? "削除"
+          : "← " + (e.layout === "chars" ? charText(e.value) : e.value))
       );
     case "Comparison":
       return (
@@ -64,7 +72,13 @@ export function detail(e: Event) {
           " × " +
           e.value.cols
         );
-      return e.name + " = " + format(e.value);
+      return (
+        e.name +
+        " = " +
+        (e.hint?.fields.kind === "Vec<char>"
+          ? charsText(e.value)
+          : format(e.value))
+      );
     case "VariableDeclared":
     case "VariableChanged":
       return e.name + " = " + format(e.value);

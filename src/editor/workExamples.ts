@@ -241,4 +241,23 @@ fn main() {
     println!("{}", answer);
 }`,
   },
+  {
+    title: "Chars と累積和",
+    stdin: "5\n10101\n",
+    source: `use proconio::{input, marker::Chars};
+fn main() {
+    input! { n: usize, s: Chars }
+    let mut d = vec![0; n+1];
+    for i in 0..n {
+        let add = if s[i] == '1' { 1 } else { 0 };
+        d[i+1] = d[i] + add;
+    }
+    let m = d[n];
+    let mut res = 0;
+    for i in m..=n {
+        res = res.max(d[i] - d[i-m]);
+    }
+    println!("{}", res);
+}`,
+  },
 ];

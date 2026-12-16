@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useSession } from "../store";
-import type { Event, Variable } from "../playback/types";
+import { charText, type Event, type Variable } from "../playback/types";
 import { transition } from "../explore/transition";
 import { reads } from "../explore/explain";
 type Write = Extract<Event, { kind: "ArrayWrite" }>;
@@ -65,7 +65,10 @@ function caption(e: Event) {
     name +
     ("index" in e ? "[" + e.index + "]" : "") +
     ("value" in e && ["number", "boolean"].includes(typeof e.value)
-      ? " = " + e.value
+      ? " = " +
+        (e.layout === "chars" && typeof e.value === "number"
+          ? charText(e.value)
+          : e.value)
       : "")
   );
 }
@@ -112,7 +115,8 @@ export function Lineage({ v, auto }: { v?: Variable; auto: boolean }) {
   const deps = open ? links(events, step) : [];
   const node = (t: Node, key: string) => (
     <button key={key} title={"ステップ " + t.step} onClick={() => seek(t.step)}>
-      {label(t.index, cols)} = {t.value}
+      {label(t.index, cols)} ={" "}
+      {events[t.step - 1]?.layout === "chars" ? charText(t.value) : t.value}
     </button>
   );
   return (

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import license from "../../src-tauri/vendor/proconio/LICENSE-MIT?raw";
 import { cancel } from "../engine";
+import { charText } from "../playback/types";
 import { byteLength, compareOutput, newCase } from "../editor/inputLab";
 import {
   defaults,
@@ -96,13 +97,7 @@ function ArrayView({ a }: { a: Snapshot }) {
               <tr key={r}>
                 <th>{a.cols ? row + r : row + r * width}</th>
                 {cells.map(({ index, value }) => {
-                  const display =
-                    view === "グリッド" &&
-                    a.chars &&
-                    value >= 0 &&
-                    value <= 1114111
-                      ? String.fromCodePoint(value)
-                      : value;
+                  const display = a.chars ? charText(value) : value;
                   return (
                     <td
                       key={index}
@@ -116,9 +111,9 @@ function ArrayView({ a }: { a: Snapshot }) {
                             "]"
                           : "[" + index + "]") +
                         " = " +
-                        value
+                        display
                       }
-                      data-on={value !== 0}
+                      data-on={a.chars ? display !== "0" : value !== 0}
                       data-wall={display === "#"}
                     >
                       {display}

@@ -1,5 +1,6 @@
 import { changes, highlights, type ViewProps } from "./model";
 import { useSession } from "../store";
+import { cellText } from "../playback/types";
 import { useEffect, useRef } from "react";
 
 export function Sequence({ v, mode, event, info }: ViewProps) {
@@ -73,7 +74,9 @@ export function Sequence({ v, mode, event, info }: ViewProps) {
                             ? "Back"
                             : ""}
                   </small>
-                  <b title={"[" + i + "] = " + value}>{value}</b>
+                  <b title={"[" + i + "] = " + cellText(v.type, value)}>
+                    {cellText(v.type, value)}
+                  </b>
                   <span>[{i}]</span>
                   {list && i !== end && <em>→</em>}
                 </div>

@@ -1,6 +1,8 @@
 import { apply, initial, type History } from "../playback/history";
 import {
   format,
+  cellText,
+  charsText,
   type Event,
   type Variable,
   type Value,
@@ -17,8 +19,19 @@ const lookup = (vars: Variable[], name: string) =>
   vars.findLast((v) => v.name === name);
 const cell = (v: Value | undefined, i?: number) =>
   Array.isArray(v) && i !== undefined ? v[i] : v;
-function short(v: Value | undefined) {
+function short(v: Value | undefined, type: string) {
   if (v === undefined) return "—";
+  if (typeof v === "number") return String(cellText(type, v));
+  if (
+    Array.isArray(v) &&
+    (type === "Vec<char>" ||
+      type === "Vec<Vec<char>>" ||
+      type === "Vec<String>")
+  ) {
+    return v.length > 12
+      ? charsText(v.slice(0, 10)) + " … " + v.length + "件"
+      : charsText(v);
+  }
   if (Array.isArray(v) && v.length > 12)
     return "[" + v.slice(0, 10).join(", ") + " … " + v.length + "件]";
   return format(v);
@@ -58,7 +71,7 @@ export function rows(h: History, t: Selection): Row[] {
               "][" +
               (e.index % v.cols) +
               "] = " +
-              e.value
+              cellText(v.type, e.value)
             : detail(e),
         });
       continue;
@@ -87,8 +100,8 @@ export function rows(h: History, t: Selection): Row[] {
       read: false,
       change:
         before === undefined
-          ? "初期値 " + short(after)
-          : short(before) + " → " + short(after),
+          ? "初期値 " + short(after, v.type)
+          : short(before, previous?.type ?? "") + " → " + short(after, v.type),
     });
   }
   return out;

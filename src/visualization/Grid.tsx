@@ -1,4 +1,5 @@
 import { editCell } from "../studio/Direct";
+import { cellText } from "../playback/types";
 import { transition } from "../explore/transition";
 import { colors, highlights, recentReads, type ViewProps } from "./model";
 import { useSession } from "../store";
@@ -125,7 +126,7 @@ export function Grid({ v, info, event, mode }: ViewProps) {
                     : d >= 0
                       ? String(d)
                       : ""
-              : String(n);
+              : String(cellText(v.type, n));
             const alpha = maze
               ? wall
                 ? 0.9
@@ -154,7 +155,7 @@ export function Grid({ v, info, event, mode }: ViewProps) {
                 }
               >
                 <title>
-                  {v.name}[{r}][{c}] = {n}
+                  {v.name}[{r}][{c}] = {cellText(v.type, n)}
                   {!maze ? "　クリックで直近の更新へ" : ""}
                   {maze && d >= 0 ? "　距離 " + d : ""}
                 </title>

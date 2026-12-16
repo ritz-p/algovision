@@ -1,6 +1,6 @@
 import { useSession } from "../store";
 import { highlights, type ArrayVar, type Binding } from "./model";
-import type { Event, Variable } from "../playback/types";
+import { cellText, type Event, type Variable } from "../playback/types";
 const roles: Record<string, string> = {
   frontier: "待機列",
   distance: "距離",
@@ -95,7 +95,14 @@ export function Companions({
                         index: i,
                       })
                     }
-                    title={a.name + "[" + i + "] = " + v + "　更新履歴"}
+                    title={
+                      a.name +
+                      "[" +
+                      i +
+                      "] = " +
+                      cellText(a.type, v) +
+                      "　更新履歴"
+                    }
                   >
                     {role === "red"
                       ? v
@@ -103,7 +110,7 @@ export function Companions({
                         : "黒"
                       : role === "distance" && v === -1 && !fields.reached
                         ? "∞"
-                        : v}
+                        : cellText(a.type, v)}
                   </span>
                 );
               })}

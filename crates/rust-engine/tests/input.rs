@@ -12,6 +12,41 @@ fn output(src: &str, stdin: &str) -> String {
         .collect::<Vec<_>>()
         .join(",")
 }
+
+#[test]
+fn local_stdin_shadows_only_the_unqualified_reader() {
+    let src = r#"use std::io;
+        fn stdin() -> i32 { 7 }
+        fn main() {
+            let n = stdin();
+            let mut s = String::new();
+            io::stdin().read_line(&mut s).unwrap();
+            let rest = std::io::read_to_string(std::io::stdin()).unwrap();
+            println!("{} {} {}", n, s.trim(), rest);
+        }"#;
+    assert_eq!(output(src, "first\nlast"), "7 first last");
+}
+
+#[test]
+fn tail_reads_return_byte_counts_and_advance_once() {
+    let src = r#"use std::io::{stdin, Read};
+        fn line() -> usize {
+            let mut s = String::new();
+            stdin().read_line(&mut s).unwrap()
+        }
+        fn rest() -> usize {
+            let mut s = String::new();
+            stdin().read_to_string(&mut s).expect("read")
+        }
+        fn main() {
+            let first = line();
+            let remaining = rest();
+            let eof = line();
+            println!("{} {} {}", first, remaining, eof);
+        }"#;
+    assert_eq!(output(src, "猫\nab"), "4 2 0");
+}
+
 #[test]
 fn whitespace_methods_on_records_are_not_input_iterators() {
     let src = r#"

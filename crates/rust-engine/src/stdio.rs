@@ -17,9 +17,6 @@ fn unwrap(m: &Method) -> bool {
             && m.args.len() == 1
             && matches!(&m.args[0],Expr::Lit(l) if matches!(l.lit,syn::Lit::Str(_))))
 }
-fn stdin_call(e: &Expr) -> bool {
-    matches!(e,Expr::Call(c) if c.args.is_empty()&&matches!(&*c.func,Expr::Path(p) if matches!(path(&p.path).as_str(),"stdin"|"io::stdin"|"std::io::stdin")))
-}
 fn type_name(t: &Type) -> Option<String> {
     if let Type::Path(p) = t {
         let segment = p.path.segments.last()?;
@@ -72,8 +69,16 @@ fn split(m: &Method) -> bool {
 }
 impl Machine<'_> {
     fn reader(&self, e: &Expr) -> bool {
-        if stdin_call(e) {
-            return true;
+        if let Expr::Call(c) = e {
+            let Expr::Path(p) = &*c.func else {
+                return false;
+            };
+            return c.args.is_empty()
+                && match path(&p.path).as_str() {
+                    "stdin" => !self.functions.contains_key("stdin"),
+                    "io::stdin" | "std::io::stdin" => true,
+                    _ => false,
+                };
         }
         if let Some(m) = method(e) {
             return m.method == "lock" && m.args.is_empty() && self.reader(&m.receiver);
@@ -119,8 +124,7 @@ impl Machine<'_> {
         }
         Ok(None)
     }
-    pub fn io_statement(&mut self, e: &Expr) -> Result<bool> {
-        let Some(m) = method(e) else { return Ok(false) };
+    pub fn io_statement(&mut self, m: &Method) -> Result<bool> {
         if unwrap(m)
             && method(&m.receiver)
                 .is_some_and(|n| n.method == "read_line" || n.method == "read_to_string")

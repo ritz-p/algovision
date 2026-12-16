@@ -147,9 +147,6 @@ impl Machine<'_> {
         ) {
             self.pending = flow::expression(e);
         }
-        if self.io_statement(e)? {
-            return Ok(());
-        }
         match e {
             Expr::Match(m) => {
                 self.choose(m, Some(tail))?;
@@ -391,6 +388,9 @@ impl Machine<'_> {
     fn method(&mut self, m: &syn::ExprMethodCall) -> Result<()> {
         if let Some(call) = self.record_call(m) {
             self.call(&call)?;
+            return Ok(());
+        }
+        if self.io_statement(m)? {
             return Ok(());
         }
         let s = m.span();

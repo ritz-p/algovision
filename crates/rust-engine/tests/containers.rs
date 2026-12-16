@@ -43,7 +43,8 @@ fn reject_invalid_containers() {
         assert!(execute(&format!("fn main(){{{code}}}")).is_err(), "{code}")
     }
     assert!(execute("struct Point{x:i32}fn main(){let p=Point{x:2};p.x=3;}").is_err());
-    assert!(execute("use std::io;fn main(){}").is_err());
+    assert!(execute("use std::io;fn main(){}").is_ok());
+    assert!(execute("use std::fs;fn main(){}").is_err());
 }
 #[test]
 fn deque_iteration_and_search_hint() {

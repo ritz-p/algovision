@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { useSession } from "./store";
 import { samples, scratch } from "./samples";
+import { Stdin } from "./components/Stdin";
 import { CodeEditor, find } from "./editor/CodeEditor";
 import { ArrayView } from "./visualization/ArrayView";
 import { Variables, Console } from "./components/Panels";
@@ -39,6 +40,7 @@ import "./style.css";
 function Header({ compare }: { compare: (graph: boolean) => void }) {
   const {
     sample,
+    inputs,
     auto,
     setAuto,
     source,
@@ -55,9 +57,11 @@ function Header({ compare }: { compare: (graph: boolean) => void }) {
   const [open, settings] = useState(false);
   function reset() {
     if (
-      window.confirm("このサンプルの編集内容を破棄して初期状態に戻しますか？")
+      window.confirm(
+        "このサンプルの編集内容と標準入力を破棄して初期状態に戻しますか？",
+      )
     ) {
-      edit(samples[sample].source);
+      edit(samples[sample].source, "");
       void run(true);
     }
   }
@@ -91,7 +95,7 @@ function Header({ compare }: { compare: (graph: boolean) => void }) {
       </label>
       <button
         title="サンプルを初期状態に戻す"
-        disabled={source === samples[sample].source}
+        disabled={source === samples[sample].source && !inputs[sample]}
         onClick={reset}
       >
         <RotateCcw size={15} />
@@ -289,7 +293,7 @@ function App() {
       onPointerDown={(e) => {
         if (
           !(e.target as HTMLElement).closest(
-            "button,input,select,.monaco-editor",
+            "button,input,textarea,select,.monaco-editor",
           )
         )
           (document.activeElement as HTMLElement)?.blur();
@@ -368,6 +372,7 @@ function App() {
             </div>
             <WatchLine vars={state.vars} />
             <CodeEditor line={event?.line} onCursor={position} />
+            <Stdin key={sample} />
           </section>
           <Divider
             vertical

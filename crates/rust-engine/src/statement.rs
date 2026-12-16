@@ -39,7 +39,11 @@ impl Machine<'_> {
                         _ => false,
                     };
                     self.pending = flow::expression(&init.expr);
-                    let (value, shape) = self.initializer(&init.expr)?;
+                    let (value, shape) = if let Some(value) = self.io_local(&init.expr, &l.pat)? {
+                        (value, Shape::Plain)
+                    } else {
+                        self.initializer(&init.expr)?
+                    };
                     if matches!(&*init.expr, Expr::Path(_))
                         && !fixed
                         && shape == Shape::Plain
@@ -59,6 +63,9 @@ impl Machine<'_> {
                             self.pending.moved = Some((src, owner.id));
                         }
                     }
+                    if self.shadows_buffer(&init.expr, &name) {
+                        self.frames.last_mut().unwrap().vars.remove(&name);
+                    }
                     self.declare(
                         name,
                         Variable {
@@ -73,6 +80,7 @@ impl Machine<'_> {
                 Stmt::Expr(e, semi) => {
                     self.statement(e, tail && semi.is_none() && index + 1 == b.stmts.len())?
                 }
+                Stmt::Macro(m) if input::macro_path(&m.mac.path) => self.input_macro(&m.mac)?,
                 Stmt::Macro(m) if m.mac.path.is_ident("println") => self.print(&m.mac)?,
                 _ => return Err(err(s, "未対応の文です")),
             }
@@ -99,7 +107,7 @@ impl Machine<'_> {
                     return Err(err(p.span(), "enumerate には (位置, 値) が必要です"));
                 };
                 self.unpack(t, &[k, i])?;
-            } else {
+            } else if !matches!(p, Pat::Wild(_)) {
                 let p = if let Pat::Reference(r) = p {
                     &*r.pat
                 } else {
@@ -269,6 +277,7 @@ impl Machine<'_> {
                 self.assign(&b.left, &b.right, Some(&b.op))?
             }
             Expr::MethodCall(m) => self.method(m)?,
+            Expr::Macro(m) if input::macro_path(&m.mac.path) => self.input_macro(&m.mac)?,
             Expr::Macro(m) if m.mac.path.is_ident("println") => self.print(&m.mac)?,
             _ => {
                 return Err(err(
@@ -299,9 +308,14 @@ impl Machine<'_> {
                 _ => unreachable!(),
             };
             self.pending.operands = operands;
-            if self.variable(&name, s)?.shape == Shape::Map {
-                return Err(err(s, "HashMap の更新は insert を使用してください"));
-            }
+            let mut v = match self.variable(&name, s)?.shape {
+                Shape::Map => return Err(err(s, "HashMap の更新は insert を使用してください")),
+                Shape::Chars => match value {
+                    Value::Character(c) if op.is_none() => c as i64,
+                    _ => return Err(err(s, "Chars の要素には文字を代入してください")),
+                },
+                _ => int(value, s)?,
+            };
             if op.is_some() {
                 self.note(&name, Some(index));
             }
@@ -311,7 +325,6 @@ impl Machine<'_> {
                 return Err(err(s, "配列が必要です"));
             };
             let elem = a.get_mut(index).ok_or_else(|| err(s, "配列の範囲外です"))?;
-            let mut v = int(value, s)?;
             let args = [*elem, v];
             if let Some(op) = op {
                 v = math(op, *elem, v, s)?
@@ -377,15 +390,17 @@ impl Machine<'_> {
             self.call(&call)?;
             return Ok(());
         }
+        if self.io_statement(m)? {
+            return Ok(());
+        }
         let s = m.span();
         let name = ident(&m.receiver)?;
         if matches!(self.variable(&name, s)?.value, Value::Text(_)) {
             return self.append_text(name, m);
         }
-        if !matches!(
-            self.variable(&name, s)?.shape,
-            Shape::Plain | Shape::Reference
-        ) {
+        let shape = &self.variable(&name, s)?.shape;
+        let char_swap = *shape == Shape::Chars && m.method == "swap";
+        if !matches!(shape, Shape::Plain | Shape::Reference) && !char_swap {
             self.container_method(m, false)?;
             return Ok(());
         }

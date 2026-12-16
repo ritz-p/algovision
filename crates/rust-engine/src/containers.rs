@@ -4,6 +4,9 @@ use algovision_trace::ViewHint;
 pub(super) enum Shape {
     #[default]
     Plain,
+    Words(input::Cursor, Option<String>),
+    Reader,
+    Chars,
     Reference,
     Map,
     Deque,
@@ -63,6 +66,7 @@ pub fn definitions(file: &syn::File) -> Result<HashMap<String, Vec<String>>> {
     let mut defs = HashMap::new();
     for item in &file.items {
         match item {
+            syn::Item::Use(u) if input::allowed(&u.tree) => (),
             syn::Item::Use(u) => {
                 let mut path = &u.tree;
                 for part in ["std", "collections"] {
@@ -121,6 +125,9 @@ pub fn definitions(file: &syn::File) -> Result<HashMap<String, Vec<String>>> {
 }
 impl Machine<'_> {
     pub fn initializer(&mut self, e: &Expr) -> Result<(Value, Shape)> {
+        if let Some(value) = self.io_binding(e)? {
+            return Ok(value);
+        }
         let s = e.span();
         if let Expr::Macro(m) = e {
             if m.mac.path.is_ident("vec") {
@@ -229,13 +236,19 @@ impl Machine<'_> {
         if matches!(e,Expr::Path(p) if p.path.is_ident("None")) {
             return Ok((Value::Optional(None), Shape::Plain));
         }
-        let shape = if let Expr::Path(_) = e {
-            match self.variable(&ident(e)?, s)?.shape.clone() {
+        let shape = match e {
+            Expr::Path(_) => match self.variable(&ident(e)?, s)?.shape.clone() {
                 Shape::Reference => Shape::Plain,
                 k => k,
+            },
+            Expr::MethodCall(m)
+                if m.method == "clone"
+                    && m.args.is_empty()
+                    && self.variable(&ident(&m.receiver)?, s)?.shape == Shape::Chars =>
+            {
+                Shape::Chars
             }
-        } else {
-            Shape::Plain
+            _ => Shape::Plain,
         };
         Ok((self.eval(e)?, shape))
     }

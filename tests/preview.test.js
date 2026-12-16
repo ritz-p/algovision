@@ -22,7 +22,7 @@ it("最後の編集から750ms後に1度だけプレビューする", async () =
   expect(execute).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   expect(execute).toHaveBeenCalledTimes(1);
-  expect(execute).toHaveBeenCalledWith("b");
+  expect(execute).toHaveBeenCalledWith("b", "");
   expect(session().playing).toBe(false);
 });
 it("停止、自動解析オフ、明示実行で予約済みの解析を破棄する", async () => {
@@ -35,7 +35,7 @@ it("停止、自動解析オフ、明示実行で予約済みの解析を破棄�
   expect(execute).not.toHaveBeenCalled();
   session().setAuto(true);
   await vi.advanceTimersByTimeAsync(1);
-  expect(execute).toHaveBeenCalledWith("off");
+  expect(execute).toHaveBeenCalledWith("off", "");
   session().edit("manual");
   await session().run();
   await vi.advanceTimersByTimeAsync(800);
@@ -68,7 +68,7 @@ it("比較中に通常の評価を割り込ませず、閉じた後に保留し�
   expect(execute).not.toHaveBeenCalled();
   session().setComparing(false);
   await vi.advanceTimersByTimeAsync(1);
-  expect(execute).toHaveBeenCalledWith("new");
+  expect(execute).toHaveBeenCalledWith("new", "");
   expect(execute).toHaveBeenCalledTimes(1);
 });
 it("要点間の行で停止し、再開するとループ内で再度停止する", async () => {
@@ -100,4 +100,17 @@ it("要点間の行で停止し、再開するとループ内で再度停止す�
     step: 4,
     stoppedAt: undefined,
   });
+});
+it("標準入力だけの変更を再実行し、サンプル別の入力を保持する", async () => {
+  const src = session().source;
+  session().edit(src, "old");
+  await vi.advanceTimersByTimeAsync(600);
+  session().edit(src, "new");
+  await vi.advanceTimersByTimeAsync(750);
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(execute).toHaveBeenCalledWith(src, "new");
+  session().load(1);
+  expect(execute).toHaveBeenLastCalledWith(session().source, "");
+  session().load(0);
+  expect(execute).toHaveBeenLastCalledWith(src, "new");
 });

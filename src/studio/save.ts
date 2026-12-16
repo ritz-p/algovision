@@ -198,13 +198,16 @@ export async function save(
   format: "png" | "svg" | "html" | "gif" | "webm" | "json",
   status: (msg: string) => void = () => {},
 ) {
-  const { source, history, focus } = useSession.getState();
+  const { source, history, focus, inputs, sample } = useSession.getState();
   const step = useSession.getState().step;
   const blob =
     format === "json"
-      ? new Blob([archive(source, history.events, step, focus)], {
-          type: "application/json",
-        })
+      ? new Blob(
+          [archive(source, history.events, step, focus, inputs[sample])],
+          {
+            type: "application/json",
+          },
+        )
       : format === "gif" || format === "webm"
         ? await record(format, picture, status)
         : format === "html"

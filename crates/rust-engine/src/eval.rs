@@ -137,6 +137,14 @@ impl Machine<'_> {
         Ok(Value::Bool(result))
     }
     pub fn eval(&mut self, e: &Expr) -> Result<Value> {
+        self.eval_with_hint(e, None)
+    }
+    pub(super) fn eval_with_hint(&mut self, e: &Expr, hint: Option<&str>) -> Result<Value> {
+        if let Expr::MethodCall(m) = e {
+            if let Some(value) = self.io_value(m, hint)? {
+                return Ok(value);
+            }
+        }
         let s = e.span();
         match e {
             Expr::Lit(l) => match &l.lit {
@@ -146,6 +154,7 @@ impl Machine<'_> {
                     .filter(|v| *v <= MAX_INT)
                     .map(Value::Int)
                     .ok_or_else(|| err(s, "整数の範囲超過です")),
+                Lit::Byte(b) => Ok(Value::Int(i64::from(b.value()))),
                 Lit::Char(c) => Ok(Value::Character(c.value())),
                 Lit::Str(t) => Ok(Value::Text(t.value())),
                 Lit::Bool(b) => Ok(Value::Bool(b.value)),
@@ -182,6 +191,9 @@ impl Machine<'_> {
                 self.call(&call)?
                     .ok_or_else(|| err(s, "戻り値がありません"))
             }
+            Expr::MethodCall(m) if m.method == "trim" && m.args.is_empty() => {
+                Ok(Value::Text(self.text_value(&m.receiver)?.trim().to_owned()))
+            }
             Expr::MethodCall(m)
                 if matches!(
                     m.method.to_string().as_str(),
@@ -192,7 +204,7 @@ impl Machine<'_> {
             }
             Expr::MethodCall(m) if m.args.is_empty() && m.method == "clone" => {
                 let name = ident(&m.receiver)?;
-                if self.variable(&name, s)?.shape != Shape::Plain {
+                if !matches!(self.variable(&name, s)?.shape, Shape::Plain | Shape::Chars) {
                     return Err(err(s, "通常の変数のみ複製できます"));
                 }
                 let v = self.eval(&m.receiver)?;
@@ -232,7 +244,7 @@ impl Machine<'_> {
             {
                 self.pipeline(m)
             }
-            Expr::Paren(p) => self.eval(&p.expr),
+            Expr::Paren(p) => self.eval_with_hint(&p.expr, hint),
             Expr::Unary(u) => match u.op {
                 syn::UnOp::Deref(_) => match &*u.expr {
                     Expr::Path(_)
@@ -328,7 +340,15 @@ impl Machine<'_> {
                 let value = *data
                     .get(index)
                     .ok_or_else(|| err(s, format!("添字 {index} は配列の範囲外です")))?;
+                let is_char = self.variable(&name, s)?.shape == Shape::Chars;
                 self.emit_with_address(s, Action::ArrayRead { name, index, value }, Some(address))?;
+                if is_char {
+                    return u32::try_from(value)
+                        .ok()
+                        .and_then(char::from_u32)
+                        .map(Value::Character)
+                        .ok_or_else(|| err(s, "文字コードが不正です"));
+                }
                 Ok(Value::Int(value))
             }
             Expr::MethodCall(m)

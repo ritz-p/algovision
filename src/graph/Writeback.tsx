@@ -31,13 +31,13 @@ export function Writeback({
     [],
   );
   async function check() {
-    const { source, views } = useSession.getState();
+    const { source, views, inputs, sample } = useSession.getState();
     report("");
     wait(true);
     checking.current = true;
     try {
       const patch = rewrite(source, views.primary, graph);
-      const result = await execute(patch.source);
+      const result = await execute(patch.source, inputs[sample]);
       if (!checking.current) return;
       if ("Err" in result)
         throw Error(
@@ -49,7 +49,11 @@ export function Writeback({
         fromCode(result.Ok, parsed).weights.join() !== graph.weights.join()
       )
         throw Error("変更後のコードで同じグラフを確認できませんでした");
-      if (useSession.getState().source !== source)
+      if (
+        useSession.getState().source !== source ||
+        useSession.getState().inputs[sample] !== inputs[sample] ||
+        useSession.getState().sample !== sample
+      )
         throw Error("元のコードが変更されました");
       set(patch);
     } catch (e) {

@@ -5,13 +5,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 #[tauri::command]
-async fn execute(source: String) -> Result<tauri::ipc::Response, String> {
+async fn execute(source: String, stdin: Option<String>) -> Result<tauri::ipc::Response, String> {
     if source.len() > rust_engine::MAX_SOURCE {
         return Err("ソースは 32 KiB 以内にしてください".into());
     }
+    let stdin = stdin.unwrap_or_default();
+    if stdin.len() > rust_engine::MAX_STDIN {
+        return Err("標準入力は 32 KiB 以内にしてください".into());
+    }
     let id = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     tauri::async_runtime::spawn_blocking(move || {
-        worker::run(source, || GENERATION.load(Ordering::SeqCst) != id)
+        worker::run(source, stdin, || GENERATION.load(Ordering::SeqCst) != id)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -24,8 +28,8 @@ fn cancel() {
 }
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("--interpret") {
-        if worker::interpret().is_err() {
+    if let Some(mode @ ("--interpret" | "--interpret-input")) = std::env::args().nth(1).as_deref() {
+        if worker::interpret(mode == "--interpret-input").is_err() {
             std::process::exit(1)
         }
         return;

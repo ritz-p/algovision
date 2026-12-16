@@ -1,0 +1,63 @@
+.stdin {
+  flex: none;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 12px;
+  color: var(--muted);
+}
+.stdin-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  flex-wrap: wrap;
+}
+.stdin-bar button {
+  padding: 4px;
+  gap: 4px;
+  height: 26px;
+  font-size: 12px;
+}
+.stdin-bar button[aria-expanded="true"] svg {
+  color: var(--mint);
+}
+.stdin-bar select {
+  margin-left: auto;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 3px 6px;
+  cursor: pointer;
+}
+.stdin .overflow {
+  color: var(--red);
+}
+.stdin textarea {
+  display: block;
+  resize: vertical;
+  width: calc(100% - 24px);
+  margin: 0 12px;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 6px 8px;
+  height: clamp(54px, 9vh, 110px);
+  min-height: 42px;
+  max-height: 20vh;
+  font: 14px/1.4 var(--mono);
+  user-select: text;
+  white-space: pre;
+}
+.stdin textarea:focus {
+  outline: 1px solid var(--mint);
+}
+.stdin textarea[aria-invalid="true"] {
+  border-color: var(--red);
+}
+.stdin-note {
+  padding: 4px 12px 6px;
+  font-size: 11px;
+}

@@ -45,9 +45,12 @@ export function Construct({
   async function apply() {
     const s = useSession.getState();
     if (
-      s.drafts[scratch] !== samples[scratch].source &&
-      s.drafts[scratch] !== code &&
-      !window.confirm("自由入力の下書きを生成したコードで置き換えますか？")
+      ((s.drafts[scratch] !== samples[scratch].source &&
+        s.drafts[scratch] !== code) ||
+        s.inputs[scratch]) &&
+      !window.confirm(
+        "自由入力の下書きと標準入力を生成したコードで置き換えますか？",
+      )
     )
       return;
     lock(true);

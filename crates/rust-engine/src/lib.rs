@@ -1,7 +1,9 @@
 //! Bounded evaluator. Only main is an entry point; no code generation.
 mod calls;
 mod containers;
+mod input;
 mod recursive;
+mod stdio;
 mod syntax_ext;
 use containers::Shape;
 mod collection;
@@ -23,6 +25,7 @@ use proc_macro2::Span;
 use std::{collections::HashMap, time::Instant};
 use syn::{spanned::Spanned, Expr, Pat};
 
+pub const MAX_STDIN: usize = 32768;
 pub const MAX_SOURCE: usize = 32768;
 const MAX_ARRAY: usize = 1024;
 const MAX_EVENTS: usize = 60000;
@@ -77,6 +80,7 @@ struct Frame {
     vars: HashMap<String, Variable>,
 }
 struct Machine<'a> {
+    stdin: input::Cursor,
     pending: Inputs,
     guard: Option<usize>,
     links: HashMap<String, Vec<usize>>,
@@ -244,11 +248,23 @@ pub fn execute(src: &str) -> Result<Vec<Event>> {
     execute_recorded(src).map_err(|failure| failure.error)
 }
 pub fn execute_recorded(src: &str) -> std::result::Result<Vec<Event>, algovision_trace::Failure> {
+    execute_with_input(src, "")
+}
+pub fn execute_with_input(
+    src: &str,
+    stdin: &str,
+) -> std::result::Result<Vec<Event>, algovision_trace::Failure> {
     let mut history = Vec::new();
-    let result = execute_inner(src, &mut history);
+    let result = execute_inner(src, stdin, &mut history);
     result.map_err(|error| algovision_trace::Failure { error, history })
 }
-fn execute_inner(src: &str, partial: &mut Vec<Event>) -> Result<Vec<Event>> {
+fn execute_inner(src: &str, stdin: &str, partial: &mut Vec<Event>) -> Result<Vec<Event>> {
+    if stdin.len() > MAX_STDIN {
+        return Err(err(
+            Span::call_site(),
+            "標準入力は 32 KiB 以内にしてください",
+        ));
+    }
     if src.len() > MAX_SOURCE {
         return Err(err(Span::call_site(), "ソースは 32 KiB 以内にしてください"));
     }
@@ -257,13 +273,13 @@ fn execute_inner(src: &str, partial: &mut Vec<Event>) -> Result<Vec<Event>> {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(32 * 1024 * 1024)
-            .spawn_scoped(scope, || run(src, partial))
+            .spawn_scoped(scope, || run(src, stdin, partial))
             .map_err(|_| err(Span::call_site(), "評価スレッドを開始できません"))?
             .join()
             .map_err(|_| err(Span::call_site(), "評価中にエラーが発生しました"))?
     })
 }
-fn run(src: &str, partial: &mut Vec<Event>) -> Result<Vec<Event>> {
+fn run(src: &str, stdin: &str, partial: &mut Vec<Event>) -> Result<Vec<Event>> {
     if let Ok(stream) = src.parse::<proc_macro2::TokenStream>() {
         check_depth(stream, 0)?;
     }
@@ -275,6 +291,7 @@ fn run(src: &str, partial: &mut Vec<Event>) -> Result<Vec<Event>> {
         .get("main")
         .ok_or_else(|| err(file.span(), "fn main() が必要です"))?;
     let mut vm = Machine {
+        stdin: input::Cursor::new(stdin, false),
         pending: Inputs::default(),
         guard: None,
         links: recursive::definitions(&file),

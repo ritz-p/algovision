@@ -154,8 +154,20 @@ export function apply(s: State, e: Event) {
 export class History {
   private checkpoints = new Map<number, State>();
   private readonly interval: number;
+  private readonly recent = new Map<number, State>();
+  private readonly outputSteps: number[] = [];
+  private remember(step: number, s: State) {
+    // Consecutive windows share one output index. Only materialize the prefix on seek.
+    const snapshot = copy({ ...s, outputs: [] });
+    if (step % (8 * this.interval) === 0) this.checkpoints.set(step, snapshot);
+    else {
+      this.recent.set(step, snapshot);
+      if (this.recent.size > 8)
+        this.recent.delete(this.recent.keys().next().value!);
+    }
+  }
   get checkpointCount() {
-    return this.checkpoints.size;
+    return this.checkpoints.size + this.recent.size;
   }
   // Reuse a forward cursor for playback. Checkpoints remain authoritative on rewind.
   private cursor?: { pos: number; state: State };
@@ -179,22 +191,34 @@ export class History {
         group.push(e);
       }
       apply(state, e);
-      if ((i + 1) % this.interval === 0)
-        this.checkpoints.set(i + 1, copy(state));
+      if (e.kind === "Output") this.outputSteps.push(i);
+      if ((i + 1) % (8 * this.interval) === 0) this.remember(i + 1, state);
     });
   }
   at(step: number) {
-    const pos = Math.min(this.events.length, Math.max(0, Math.trunc(step)));
-    const start = pos - (pos % this.interval);
-    const prior =
-      this.cursor && this.cursor.pos >= start && this.cursor.pos <= pos
-        ? this.cursor
-        : undefined;
-    const state = copy(
-      prior?.state ?? this.checkpoints.get(start) ?? initial(),
+    const pos = Math.min(
+      this.events.length,
+      Math.max(0, Math.trunc(step) || 0),
     );
-    for (let i = prior?.pos ?? start; i < pos; i++)
+    let start = pos - (pos % this.interval);
+    while (!this.checkpoints.has(start) && !this.recent.has(start))
+      start -= this.interval;
+    const prev = this.cursor;
+    let state: State;
+    if (prev && prev.pos >= start && prev.pos <= pos) {
+      start = prev.pos;
+      state = prev.state;
+    } else {
+      state = copy((this.recent.get(start) ?? this.checkpoints.get(start))!);
+      for (const index of this.outputSteps) {
+        if (index >= start) break;
+        state.outputs.push(index);
+      }
+    }
+    for (let i = start; i < pos; i++) {
       apply(state, this.events[i]);
+      if ((i + 1) % this.interval === 0) this.remember(i + 1, state);
+    }
     this.cursor = { pos, state };
     return copy(state);
   }

@@ -1,3 +1,5 @@
+import { Details } from "./Details";
+import { Lessons, lessonIds } from "./Lessons";
 import { Study, studyIds } from "./Study";
 import type { ReactNode } from "react";
 import type { Props } from "./Advanced";
@@ -15,6 +17,7 @@ const indices = (n: number) =>
   Array.from({ length: Math.max(0, Math.min(n, 1024)) }, (_, i) => i);
 export function Atlas({ vars, fields: f, event, v }: Props) {
   const id = f.atlas;
+  if (lessonIds.has(id)) return <Lessons {...{ vars, event, fields: f, v }} />;
   if (studyIds.has(id))
     return <Study fields={f} vars={vars} event={event} v={v} key={id} />;
   const get = (k: string) => vars.findLast((w) => w.name === f[k]);
@@ -842,19 +845,22 @@ export function Atlas({ vars, fields: f, event, v }: Props) {
     }
   }
   return (
-    <div className="plot atlas" style={{ display: "flex" }}>
-      <svg
-        aria-label={id}
-        viewBox={"0 0 " + w + " " + h}
-        style={{
-          width: "100%",
-          height: "100%",
-          minWidth: w > 760 ? w : 0,
-          minHeight: h > 430 ? h : 0,
-        }}
-      >
-        {shapes}
-      </svg>
-    </div>
+    <>
+      <Details id={id} arr={arr} num={num} />
+      <div className="plot atlas" style={{ display: "flex" }}>
+        <svg
+          aria-label={id}
+          viewBox={"0 0 " + w + " " + h}
+          style={{
+            width: "100%",
+            height: "100%",
+            minWidth: w > 760 ? w : 0,
+            minHeight: h > 430 ? h : 0,
+          }}
+        >
+          {shapes}
+        </svg>
+      </div>
+    </>
   );
 }

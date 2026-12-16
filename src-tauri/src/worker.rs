@@ -11,7 +11,7 @@ pub fn interpret() -> io::Result<()> {
     io::stdin()
         .take(rust_engine::MAX_SOURCE as u64 + 1)
         .read_to_string(&mut src)?;
-    let result = rust_engine::execute(&src);
+    let result = rust_engine::execute_recorded(&src);
     serde_json::to_writer(io::stdout().lock(), &result)?;
     Ok(())
 }

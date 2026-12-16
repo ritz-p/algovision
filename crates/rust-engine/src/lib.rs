@@ -1,6 +1,7 @@
 //! Bounded evaluator. Only main is an entry point; no code generation.
 mod calls;
 mod containers;
+mod syntax_ext;
 use containers::Shape;
 mod collection;
 mod eval;
@@ -215,6 +216,14 @@ fn check_depth(stream: proc_macro2::TokenStream, depth: usize) -> Result<()> {
 }
 
 pub fn execute(src: &str) -> Result<Vec<Event>> {
+    execute_recorded(src).map_err(|failure| failure.error)
+}
+pub fn execute_recorded(src: &str) -> std::result::Result<Vec<Event>, algovision_trace::Failure> {
+    let mut history = Vec::new();
+    let result = execute_inner(src, &mut history);
+    result.map_err(|error| algovision_trace::Failure { error, history })
+}
+fn execute_inner(src: &str, partial: &mut Vec<Event>) -> Result<Vec<Event>> {
     if src.len() > MAX_SOURCE {
         return Err(err(Span::call_site(), "ソースは 32 KiB 以内にしてください"));
     }
@@ -223,18 +232,19 @@ pub fn execute(src: &str) -> Result<Vec<Event>> {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(32 * 1024 * 1024)
-            .spawn_scoped(scope, || run(src))
+            .spawn_scoped(scope, || run(src, partial))
             .map_err(|_| err(Span::call_site(), "評価スレッドを開始できません"))?
             .join()
             .map_err(|_| err(Span::call_site(), "評価中にエラーが発生しました"))?
     })
 }
-fn run(src: &str) -> Result<Vec<Event>> {
+fn run(src: &str, partial: &mut Vec<Event>) -> Result<Vec<Event>> {
     if let Ok(stream) = src.parse::<proc_macro2::TokenStream>() {
         check_depth(stream, 0)?;
     }
-    let file = syn::parse_file(src).map_err(syntax)?;
+    let mut file = syn::parse_file(src).map_err(syntax)?;
     let records = containers::definitions(&file)?;
+    syntax_ext::lower(&mut file, &records)?;
     let functions = calls::definitions(&file)?;
     let main = *functions
         .get("main")
@@ -254,15 +264,22 @@ fn run(src: &str) -> Result<Vec<Event>> {
         budget: MAX_BYTES,
         start: Instant::now(),
     };
-    vm.block(&main.block, false)?;
-    vm.check_control(main.span())?;
-    if let Some((at, Some(_))) = vm.returning {
-        return Err(err(at, "main から値を返すことはできません"));
+    let result = (|| {
+        vm.block(&main.block, false)?;
+        vm.check_control(main.span())?;
+        if let Some((at, Some(_))) = vm.returning {
+            return Err(err(at, "main から値を返すことはできません"));
+        }
+        vm.emit(
+            main.block.brace_token.span.close(),
+            Action::ExecutionFinished,
+        )?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        *partial = vm.events;
+        return Err(error);
     }
-    vm.emit(
-        main.block.brace_token.span.close(),
-        Action::ExecutionFinished,
-    )?;
     inference::annotate(&vm.functions, &mut vm.events);
     Ok(vm.events)
 }

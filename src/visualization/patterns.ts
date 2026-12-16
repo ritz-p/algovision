@@ -5,6 +5,18 @@ import { samples } from "../samples";
 // Match the operation sequence, independent of spelling, layout and input literals.
 // Resolve each variable to its actual runtime binding. Fall back on any mismatch.
 const diagrams: Record<string, [string, Mode]> = {
+  condense: ["edges", "graph"],
+  twosat: ["edges", "graph"],
+  lcp: ["sa", "cells"],
+  jumpdp: ["dp", "cells"],
+  sos: ["sums", "cells"],
+  cht: ["dp", "cells"],
+  divide_dp: ["dp", "grid"],
+  egcd: ["rem", "cells"],
+  miller: ["bases", "cells"],
+  rho: ["slow", "cells"],
+  ntt: ["a", "cells"],
+  linkcut: ["parent", "tree"],
   edmonds: ["res", "grid"],
   push_relabel: ["res", "grid"],
   yen: ["edge", "graph"],

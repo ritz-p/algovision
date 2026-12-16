@@ -272,3 +272,45 @@ main.standalone {
 .race small {
   display: block;
 }
+.studio .studio-tabs {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.studio .studio-tabs button {
+  padding: 6px 8px;
+}
+.studio-row {
+  flex-wrap: wrap;
+}
+.studio .debug-list button {
+  display: block;
+  margin: 5px 0;
+  text-align: left;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.studio .debug-list {
+  max-height: 48vh;
+  overflow: auto;
+}
+.equation select {
+  background: #162033;
+  color: #cee4ff;
+  border: 1px solid #34506e;
+  border-radius: 4px;
+  padding: 3px;
+}
+.studio .debug-list button {
+  width: 100%;
+  padding: 10px 14px;
+  line-height: 1.6;
+}
+.debug-list code {
+  color: #b3c0da;
+}
+.studio .debug-list button:hover {
+  background: #24374f;
+}
+.studio .debug-list b {
+  color: var(--mint);
+}

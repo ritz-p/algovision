@@ -177,6 +177,11 @@ impl Machine<'_> {
                     _ => Err(err(s, "未対応の String 操作です")),
                 }
             }
+            Expr::MethodCall(m) if self.record_call(m).is_some() => {
+                let call = self.record_call(m).unwrap();
+                self.call(&call)?
+                    .ok_or_else(|| err(s, "戻り値がありません"))
+            }
             Expr::MethodCall(m) if m.args.is_empty() && m.method == "to_string" => {
                 match self.eval(&m.receiver)? {
                     v @ Value::Text(_) => Ok(v),

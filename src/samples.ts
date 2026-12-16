@@ -1,3 +1,16 @@
+import condense from "../examples/condense.rs?raw";
+import twosat from "../examples/twosat.rs?raw";
+import lcp from "../examples/lcp.rs?raw";
+import jumpdp from "../examples/jumpdp.rs?raw";
+import sos from "../examples/sos.rs?raw";
+import cht from "../examples/cht.rs?raw";
+import divide_dp from "../examples/divide_dp.rs?raw";
+import egcd from "../examples/egcd.rs?raw";
+import miller from "../examples/miller.rs?raw";
+import rho from "../examples/rho.rs?raw";
+import ntt from "../examples/ntt.rs?raw";
+import linkcut from "../examples/linkcut.rs?raw";
+import methods from "../examples/methods.rs?raw";
 import pipeline from "../examples/pipeline.rs?raw";
 import edmonds from "../examples/edmonds.rs?raw";
 import push_relabel from "../examples/push_relabel.rs?raw";
@@ -224,6 +237,23 @@ export const samples = [
   { name: "ドロネー三角形分割", file: "delaunay.rs", source: delaunay },
   { name: "ボロノイ図（格子近似）", file: "voronoi.rs", source: voronoi },
   { name: "走査線法（線分交差）", file: "sweep.rs", source: sweep },
+  { name: "SCC 縮約", file: "condense.rs", source: condense },
+  { name: "2-SAT", file: "twosat.rs", source: twosat },
+  { name: "接尾辞配列と LCP", file: "lcp.rs", source: lcp },
+  {
+    name: "ジャンプ DP（最小コストと経路復元）",
+    file: "jumpdp.rs",
+    source: jumpdp,
+  },
+  { name: "部分集合ゼータ変換", file: "sos.rs", source: sos },
+  { name: "Convex Hull Trick", file: "cht.rs", source: cht },
+  { name: "分割統治 DP 最適化", file: "divide_dp.rs", source: divide_dp },
+  { name: "拡張ユークリッド互除法", file: "egcd.rs", source: egcd },
+  { name: "Miller–Rabin 素数判定", file: "miller.rs", source: miller },
+  { name: "Pollard ρ 法", file: "rho.rs", source: rho },
+  { name: "数論変換（NTT）", file: "ntt.rs", source: ntt },
+  { name: "Link-Cut Tree（根付き森）", file: "linkcut.rs", source: linkcut },
+  { name: "構造体メソッドと列挙型", file: "methods.rs", source: methods },
   { name: "自由入力", file: "main.rs", source: "fn main() {\n    \n}\n" },
 ];
 export const scratch = samples.length - 1;

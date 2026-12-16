@@ -223,10 +223,15 @@ export function Console({ state }: { state: State }) {
         <Metrics />
       ) : (
         <div className="log" ref={area}>
-          {error ? (
+          {error && log === "console" ? (
             <div className="error">
               <AlertCircle size={16} />行 {error.line} 列 {error.column}　
               {error.message}
+              {events.length > 0 && (
+                <button onClick={() => seek(events.length)}>
+                  エラー直前へ ・ {events.length} ステップ
+                </button>
+              )}
             </div>
           ) : log === "events" ? (
             events.slice(Math.max(0, step - 150), step).map((e) => (

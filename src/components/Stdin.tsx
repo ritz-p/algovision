@@ -1,4 +1,7 @@
 import { Cases } from "./Cases";
+import { BoardPreview, TablePreview } from "./TraceMaps";
+import { gridInput, dpTables, destination } from "../editor/traceMaps";
+import { workExamples } from "../editor/workExamples";
 import { inputGraph } from "../editor/inputGraph";
 import { GraphPreview } from "./InputGraph";
 import {
@@ -14,7 +17,8 @@ import { samples, scratch } from "../samples";
 import { inputExamples, labExamples } from "../editor/inputExamples";
 import "./stdin.css";
 
-const examples = [...inputExamples, ...labExamples];
+const examples = [...inputExamples, ...labExamples, ...workExamples];
+type Panel = "cases" | "graph" | "board" | "dp";
 export function Stdin() {
   const { source, sample, inputs, drafts, edit, load, history, step, busy } =
     useSession();
@@ -24,7 +28,14 @@ export function Stdin() {
     expanded ?? (stdin.length > 0 || /\b(?:input\s*!|stdin\s*\()/.test(source));
   const bytes = useMemo(() => byteLength(stdin), [stdin]);
   const tooLarge = bytes > maxBytes;
-  const [panel, display] = useState<"cases" | "graph">();
+  const [panel, display] = useState<Panel>();
+  const grid = useMemo(
+    () => (!tooLarge ? gridInput(stdin) : undefined),
+    [tooLarge, stdin],
+  );
+  const tables = useMemo(() => dpTables(history.events), [history]);
+  const [target, point] = useState<ReturnType<typeof destination>>();
+  useLayoutEffect(() => point(undefined), [history]);
   const [focus, editing] = useState(false);
   const graph = useMemo(
     () => (!tooLarge ? inputGraph(stdin) : undefined),
@@ -69,7 +80,7 @@ export function Stdin() {
     }
     align();
   }, [range, open, focus]);
-  function openPanel(which: "cases" | "graph") {
+  function openPanel(which: Panel) {
     useSession.getState().pauseForInput();
     display(which);
   }
@@ -137,6 +148,25 @@ export function Stdin() {
             {graph.tree ? "木" : "グラフ"} · {graph.n} 頂点
           </button>
         )}
+        {grid && (
+          <button
+            className="case-button"
+            disabled={busy}
+            onClick={() => openPanel("board")}
+          >
+            盤面 · {grid.h}×{grid.w}
+          </button>
+        )}
+        {!!tables.length && (
+          <button
+            title="同じ配列の遷移を実行履歴から推定"
+            className="case-button"
+            disabled={busy}
+            onClick={() => openPanel("dp")}
+          >
+            DP 推定 · {tables[0].name}
+          </button>
+        )}
         <select
           aria-label="標準入力の例"
           title="自由入力にコードと入力例を読み込む"
@@ -173,6 +203,22 @@ export function Stdin() {
             </pre>
             <textarea
               ref={editor}
+              onClick={(e) => {
+                const a = e.currentTarget;
+                if (a.selectionStart !== a.selectionEnd) return;
+                const pos = a.selectionStart;
+                const at = stdin.includes("\r")
+                  ? (Array.from(stdin.matchAll(/\r\n|[\s\S]/g))[pos]?.index ??
+                    stdin.length)
+                  : pos;
+                const to =
+                  destination(stdin, history.events, reads, at) ??
+                  (at
+                    ? destination(stdin, history.events, reads, at - 1)
+                    : undefined);
+                point(to);
+                if (to) useSession.getState().seek(to.step);
+              }}
               onScroll={align}
               onFocus={() => editing(true)}
               onBlur={() => editing(false)}
@@ -211,11 +257,28 @@ export function Stdin() {
                 </button>
               </div>
             )}
-            最大 32 KiB ・ 履歴 JSON に入力も保存されます
+            {target ? (
+              <button
+                className="destination"
+                onClick={() => useSession.getState().seek(target.step)}
+              >
+                格納先 <strong>{target.label}</strong> ・ #{target.step}
+              </button>
+            ) : reads.length ? (
+              "値をクリックして格納先へ"
+            ) : (
+              "最大 32 KiB ・ 履歴 JSON に入力も保存されます"
+            )}
           </div>
         </>
       )}
       {panel === "cases" && <Cases close={close} />}
+      {panel === "board" && grid && (
+        <BoardPreview rows={grid.rows} close={() => close()} />
+      )}
+      {panel === "dp" && tables.length > 0 && (
+        <TablePreview tables={tables} close={() => close()} />
+      )}
       {panel === "graph" && graph && (
         <GraphPreview graph={graph} close={() => close()} line={line} />
       )}

@@ -9,6 +9,7 @@ pub(super) enum Shape {
     Lines,
     LineResult,
     Chars,
+    Pairs,
     Segments(RowKind, Vec<usize>),
     Reference,
     Map,
@@ -151,6 +152,20 @@ impl Machine<'_> {
                     .map_err(syntax)?;
                 if matches!(&expr, Expr::Array(_)) {
                     return self.initializer(&expr);
+                }
+                if let Expr::Repeat(r) = &expr {
+                    let empty = matches!(&*r.expr,Expr::Macro(m) if m.mac.path.is_ident("vec") && m.mac.tokens.is_empty())
+                        || matches!(&*r.expr,Expr::Call(c) if c.args.is_empty() && matches!(&*c.func,Expr::Path(p) if input::path(&p.path)=="Vec::new"));
+                    if empty {
+                        let n = self.index(&r.len)?;
+                        if n > MAX_ARRAY {
+                            return Err(err(s, "行数は 1,024 までです"));
+                        }
+                        return Ok((
+                            Value::Array(Vec::new()),
+                            Shape::Segments(RowKind::Numbers, vec![0; n + 1]),
+                        ));
+                    }
                 }
             }
         }
@@ -306,6 +321,12 @@ impl Machine<'_> {
             let empty = match shape {
                 // The initial zero offset is present even when there are no rows.
                 Shape::Segments(_, offsets) => offsets.len() == 1,
+                Shape::Pairs => {
+                    let Value::Matrix { data, .. } = &self.variable(&name, s)?.value else {
+                        return Err(bad());
+                    };
+                    data.is_empty()
+                }
                 _ => self.array(&name, s)?.is_empty(),
             };
             return Ok(Some(Value::Bool(empty)));

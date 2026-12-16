@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState } from "react";
-import { graphLayout, type InputGraph } from "../editor/inputGraph";
+import { useEffect, useRef, useState, useMemo } from "react";
+import { graphLayout, type InputGraph, inputGraph } from "../editor/inputGraph";
+import { useSession } from "../store";
+import { graphSteps, latest } from "../editor/traceMaps";
+import { TraceControls } from "./TraceMaps";
 
 export function GraphPreview({
-  graph: g,
+  graph: initial,
   close,
   line,
 }: {
@@ -16,7 +19,32 @@ export function GraphPreview({
     d.showModal();
     return () => d.close();
   }, []);
-  const [selected, pick] = useState(line);
+  const { history, step, inputs, sample, source, seek } = useSession();
+  const [directed, direction] = useState(false),
+    [base, first] = useState<0 | 1>(),
+    [offset, numbering] = useState<number>();
+  const stdin = inputs[sample];
+  const g = useMemo(
+    () => inputGraph(stdin, base) ?? initial,
+    [stdin, initial, base],
+  );
+  const origin = offset ?? (source.includes("Usize1") ? 0 : g.base);
+  const pointsInTime = useMemo(
+    () => graphSteps(history.events, g, directed, origin),
+    [history, g, directed, origin],
+  );
+  const current = latest(pointsInTime, step);
+  const [manual, choose] = useState<{ step: number; line: number }>();
+  const selected =
+    manual?.step === step ? manual.line : current ? current.line : line;
+  function pick(l: number) {
+    const hits = pointsInTime.filter((p) => p.line === l);
+    const hit = hits.find((p) => p.step > step) ?? hits[0];
+    if (hit) {
+      choose(undefined);
+      seek(hit.step);
+    } else choose({ step, line: l });
+  }
   const { width, height, points } = graphLayout(g);
   return (
     <dialog
@@ -28,10 +56,63 @@ export function GraphPreview({
       <div className="case-top">
         <strong>{g.tree ? "木" : "グラフ"}を検出</strong>
         <span>
-          {g.n} 頂点 ・ {g.edges.length} 辺 ・ {g.base} 始まり ・ 無向として表示
+          {g.n} 頂点 ・ {g.edges.length} 辺 ・ {g.base} 始まり ・{" "}
+          {directed ? "有向" : "無向"}として表示
         </span>
         <button onClick={close}>閉じる ×</button>
       </div>
+      <div className="graph-config">
+        <button aria-pressed={!directed} onClick={() => direction(false)}>
+          無向
+        </button>
+        <button aria-pressed={directed} onClick={() => direction(true)}>
+          有向
+        </button>
+        <label>
+          入力
+          <select
+            value={base ?? "auto"}
+            onChange={(e) =>
+              first(
+                e.target.value === "auto"
+                  ? undefined
+                  : (+e.target.value as 0 | 1),
+              )
+            }
+          >
+            <option value="auto">自動</option>
+            {[0, 1].map((v) => (
+              <option
+                key={v}
+                value={v}
+                disabled={!inputGraph(stdin, v as 0 | 1)}
+              >
+                {v} 始まり
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          コード内
+          <select
+            value={offset ?? "auto"}
+            onChange={(e) =>
+              numbering(e.target.value === "auto" ? undefined : +e.target.value)
+            }
+          >
+            <option value="auto">自動（{origin}）</option>
+            <option value="0">0 始まり</option>
+            <option value="1">1 始まり</option>
+          </select>
+        </label>
+        {current && (
+          <b>
+            現在 {current.from + g.base}
+            {current.to !== undefined ? " → " + (current.to + g.base) : ""}
+          </b>
+        )}
+      </div>
+      <TraceControls points={pointsInTime} />
       <div className="graph-input-body">
         <div>
           <svg
@@ -81,6 +162,27 @@ export function GraphPreview({
                       strokeWidth={active ? 4 : 2}
                     />
                   )}
+                  {directed && (
+                    <path
+                      d="M0 0 L-11 -5 L-11 5 Z"
+                      fill={color}
+                      transform={
+                        from === to
+                          ? "translate(" +
+                            (a.x + 30) +
+                            " " +
+                            (a.y - 9) +
+                            ") rotate(115)"
+                          : "translate(" +
+                            b.x +
+                            " " +
+                            b.y +
+                            ") rotate(" +
+                            (Math.atan2(b.y - y, b.x - x) * 180) / Math.PI +
+                            ") translate(-17 0)"
+                      }
+                    />
+                  )}
                   {weight !== undefined && (
                     <text
                       x={from === to ? a.x + 26 : (a.x + b.x + 2 * x) / 4}
@@ -103,8 +205,15 @@ export function GraphPreview({
                   cx={x}
                   cy={y}
                   r="16"
-                  stroke="var(--mint)"
-                  fill="#17333a"
+                  stroke={current?.from === i ? "var(--yellow)" : "var(--mint)"}
+                  strokeWidth={current?.from === i || current?.to === i ? 4 : 1}
+                  fill={
+                    current?.from === i
+                      ? "#855911"
+                      : current?.to === i
+                        ? "#187461"
+                        : "#17333a"
+                  }
                 />
                 <text x={x} y={y + 5} textAnchor="middle" fill="var(--ink)">
                   {i + g.base}
@@ -120,7 +229,8 @@ export function GraphPreview({
               aria-pressed={selected === e.line}
               onClick={() => pick(e.line)}
             >
-              {e.line} 行　{e.from + g.base} — {e.to + g.base}{" "}
+              {e.line} 行　{e.from + g.base} {directed ? "→" : "—"}{" "}
+              {e.to + g.base}{" "}
               {e.weight !== undefined ? " (" + e.weight + ")" : ""}
             </button>
           ))}

@@ -1,0 +1,113 @@
+import { execute } from "../engine";
+import { newCase } from "./inputLab";
+import type { Event } from "../playback/types";
+export const formats = {
+  array: "ランダム配列",
+  boundary: "境界値の配列",
+  tree: "木",
+  graph: "グラフ",
+  weighted: "重み付きグラフ",
+};
+export type Format = keyof typeof formats;
+export function makeInput(format: Format, n: number, seed: number, base = 1) {
+  if (!Number.isInteger(n) || n < 1 || n > 256 || !Number.isSafeInteger(seed))
+    throw Error("サイズまたはシードが不正です");
+  let state = seed >>> 0;
+  const random = (max: number) => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return Math.floor((state / 4294967296) * max);
+  };
+  if (format === "array" || format === "boundary") {
+    const a = Array.from({ length: n }, (_, i) =>
+      format === "array"
+        ? random(100)
+        : [0, -1, 1, 2147483647, -2147483648][(i + state) % 5],
+    );
+    return n + "\n" + a.join(" ") + "\n";
+  }
+  if (n > 64 || n < 2) throw Error("グラフは 2〜64 頂点です");
+  const edges = Array.from({ length: n - 1 }, (_, i) => [random(i + 1), i + 1]);
+  if (format !== "tree") {
+    const pool: number[][] = [];
+    for (let v = 1; v < n; v++)
+      for (let u = 0; u < v; u++) if (edges[v - 1][0] !== u) pool.push([u, v]);
+    while (pool.length && edges.length < n * 2)
+      edges.push(pool.splice(random(pool.length), 1)[0]);
+  }
+  return (
+    [
+      n + " " + edges.length,
+      ...edges.map(([a, b]) =>
+        [
+          a + base,
+          b + base,
+          ...(format === "weighted" ? [1 + random(20)] : []),
+        ].join(" "),
+      ),
+    ].join("\n") + "\n"
+  );
+}
+export function generated(
+  format: Format,
+  n: number,
+  seed: number,
+  base: number,
+  count: number,
+) {
+  return Array.from({ length: count }, (_, i) => ({
+    ...newCase(i + 1, makeInput(format, n, seed + i, base)),
+    name: formats[format] + " " + n + " #" + (seed + i),
+  }));
+}
+export type Measurement = {
+  size: number;
+  operations: number;
+  steps: number;
+  error?: string;
+};
+export function measure(events: Event[]) {
+  return events.reduce(
+    (n, e) =>
+      n +
+      Number(
+        [
+          "Comparison",
+          "ArrayRead",
+          "ArrayWrite",
+          "ArrayRemove",
+          "ArraySwap",
+          "VariableChanged",
+          "LoopIteration",
+        ].includes(e.kind),
+      ),
+    0,
+  );
+}
+export async function benchmark(
+  source: string,
+  format: Format,
+  max: number,
+  seed: number,
+  base: number,
+  alive: () => boolean,
+  report: (v: Measurement) => void,
+  run = execute,
+) {
+  const min = format === "array" || format === "boundary" ? 1 : 2;
+  const sizes = new Set([
+    min,
+    ...[16, 8, 4, 2, 1].map((d) => Math.max(min, Math.floor(max / d))),
+  ]);
+  for (const size of sizes) {
+    if (!alive()) break;
+    let v: Measurement = { size, operations: 0, steps: 0 };
+    try {
+      const trace = await run(source, makeInput(format, size, seed, base));
+      if ("Err" in trace) v.error = trace.Err.message;
+      else v = { size, operations: measure(trace.Ok), steps: trace.Ok.length };
+    } catch (e) {
+      v.error = String(e);
+    }
+    if (alive()) report(v);
+  }
+}

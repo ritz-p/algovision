@@ -110,6 +110,9 @@ pub struct Flow {
 }
 #[derive(Debug, Serialize)]
 pub struct Event {
+    /// Updated row boundaries after a push into an adjacency list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row_offsets: Option<Vec<usize>>,
     /// Half-open UTF-8 byte range in the original standard input.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input_span: Option<[usize; 2]>,

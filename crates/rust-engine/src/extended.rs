@@ -224,7 +224,11 @@ impl Machine<'_> {
     }
     // Evaluate supported iterator adaptors in source order, once per input.
     // A closure parameter has a real declaration and scope in the trace.
-    pub(super) fn pipeline(&mut self, m: &syn::ExprMethodCall) -> Result<Value> {
+    pub(super) fn pipeline(
+        &mut self,
+        m: &syn::ExprMethodCall,
+        shape: Option<&mut Shape>,
+    ) -> Result<Value> {
         let s = m.span();
         if !m.args.is_empty() {
             return Err(err(s, "終端操作の引数が不正です"));
@@ -247,10 +251,31 @@ impl Machine<'_> {
             stages.push((stage.method.to_string(), c, false));
             source = &stage.receiver;
         }
-        let (name, indices, indexed) = self.iterator(source)?;
-        if indexed {
-            return Err(err(s, "enumerate した値は扱えません"));
-        }
+        let pairs = self.pairs(source)?;
+        let (name, indices) = if let Some(p) = &pairs {
+            if stages.is_empty() {
+                if m.method == "collect" {
+                    if let Some(dest) = shape {
+                        *dest = Shape::Pairs
+                    }
+                    return self.pair_collect(p, s);
+                }
+                return Err(err(s, "ペアを map で整数に変換してください"));
+            }
+            if stages
+                .last()
+                .is_some_and(|(op, _, _)| op != "map" && op != "filter_map")
+            {
+                return Err(err(
+                    s,
+                    "ペアには最初に map または filter_map を使ってください",
+                ));
+            }
+            (String::new(), (0..p.len()).collect())
+        } else {
+            let (name, indices, _) = self.iterator(source)?;
+            (name, indices)
+        };
         let mut data = Vec::new();
         let mut cells = vec![];
         let mut total = 0i64;
@@ -258,13 +283,25 @@ impl Machine<'_> {
         let mut stop = false;
         for i in indices {
             self.pending = Inputs::default();
-            let mut x = self.iter_read(&name, i, s)?;
+            let mut pair = pairs
+                .as_ref()
+                .map(|p| self.pair_read(p, i, s))
+                .transpose()?;
+            let mut x = if pair.is_some() {
+                0
+            } else {
+                self.iter_read(&name, i, s)?
+            };
             let mut keep = true;
             for (op, c, skipped) in stages.iter_mut().rev() {
                 if *skipped {
                     continue;
                 }
-                self.push_binding(&c.inputs[0], Value::Int(x))?;
+                if let Some(values) = pair.take() {
+                    self.push_pair(&c.inputs[0], values)?;
+                } else {
+                    self.push_binding(&c.inputs[0], Value::Int(x))?;
+                }
                 let value = self.eval(&c.body)?;
                 self.leave_binding(c.body.span())?;
                 if op == "filter_map" {
@@ -348,7 +385,7 @@ impl Machine<'_> {
                 .iter()
                 .position(|k| id == k)
                 .ok_or_else(|| err(s, "不明なフィールドです"))?,
-            (Shape::Plain, syn::Member::Unnamed(k)) => k.index as usize,
+            (Shape::Plain | Shape::Pairs, syn::Member::Unnamed(k)) => k.index as usize,
             _ => return Err(err(s, "不正なフィールドです")),
         };
         if c >= *cols || r >= data.len() / cols {

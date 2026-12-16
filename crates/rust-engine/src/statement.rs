@@ -103,6 +103,11 @@ impl Machine<'_> {
         });
         if let Some((p, i, ordinal)) = counter {
             if let Some(k) = ordinal {
+                let p = if let Pat::Reference(r) = p {
+                    &*r.pat
+                } else {
+                    p
+                };
                 let Pat::Tuple(t) = p else {
                     return Err(err(p.span(), "enumerate には (位置, 値) が必要です"));
                 };
@@ -400,6 +405,11 @@ impl Machine<'_> {
         if self.io_statement(m)? {
             return Ok(());
         }
+        if let Expr::Index(row) = &*m.receiver {
+            if m.method == "push" && m.args.len() == 1 {
+                return self.push_neighbor(row, &m.args[0]);
+            }
+        }
         let s = m.span();
         let name = ident(&m.receiver)?;
         if matches!(self.variable(&name, s)?.value, Value::Text(_)) {
@@ -500,6 +510,16 @@ impl Machine<'_> {
                     Value::Outcome(v) => format!("{v:?}"),
                     Value::Array(a) => {
                         Self::segment_debug(&shape, &a).unwrap_or_else(|| format!("{a:?}"))
+                    }
+                    Value::Matrix { data, cols: 2 } if shape == Shape::Pairs => {
+                        format!(
+                            "{:?}",
+                            data.as_chunks::<2>()
+                                .0
+                                .iter()
+                                .map(|p| (p[0], p[1]))
+                                .collect::<Vec<_>>()
+                        )
                     }
                     Value::Matrix { data, cols } => {
                         format!("{:?}", data.chunks(cols).collect::<Vec<_>>())

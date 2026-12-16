@@ -119,6 +119,7 @@ export function apply(s: State, e: Event) {
       };
       if (e.kind === "VariableChanged") {
         next.value = e.value;
+        if (e.row_offsets) next.rowOffsets = e.row_offsets;
         if (Array.isArray(e.value))
           next.cells = e.value.map((_, index) => ({ step: e.step, index }));
         if (Array.isArray(e.value)) next.keys = e.value.map((_, i) => i);

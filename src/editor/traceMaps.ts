@@ -1,0 +1,339 @@
+import { reads } from "../explore/explain";
+import { transition } from "../explore/transition";
+import type { Event } from "../playback/types";
+import type { InputGraph } from "./inputGraph";
+import type { inputIndex } from "./inputLab";
+
+export function gridInput(stdin: string) {
+  const lines = stdin
+    .trim()
+    .split(/\r?\n/)
+    .map((l) => l.trim());
+  if (!/^\d+\s+\d+$/.test(lines[0])) return;
+  const [h, w] = lines[0].split(/\s+/).map(Number);
+  const rows = lines.slice(1).map((s) => Array.from(s));
+  if (
+    h < 1 ||
+    w < 1 ||
+    h * w > 1024 ||
+    rows.length !== h ||
+    rows.some((r) => r.length !== w || r.some((c) => /\s/.test(c)))
+  )
+    return;
+  return { rows, h, w };
+}
+type Point = { step: number; index: number };
+// A call isolates the caller's names. Leaving a nested scope restores just
+// those names that were redeclared inside it.
+function trackBindings<T>(
+  replace?: (value: T, step: number, scope: number) => void,
+) {
+  let active = new Map<string, T>();
+  const callers: Map<string, T>[] = [];
+  const shadows = new Map<number, Map<string, T | undefined>>();
+  return (e: Event) => {
+    if (e.kind === "FunctionEntered") {
+      callers.push(active);
+      active = new Map();
+    } else if (e.kind === "FunctionReturned") {
+      active = callers.pop() ?? new Map();
+    } else if (e.kind === "ScopeExited") {
+      for (const [name, previous] of shadows.get(e.scope) ?? []) {
+        if (previous === undefined) active.delete(name);
+        else active.set(name, previous);
+      }
+      shadows.delete(e.scope);
+    } else if (e.kind === "ArrayCreated" || e.kind === "VariableDeclared") {
+      const frame = shadows.get(e.scope) ?? new Map<string, T | undefined>();
+      const previous = active.get(e.name);
+      if (previous !== undefined) replace?.(previous, e.step, e.scope);
+      if (!frame.has(e.name)) frame.set(e.name, previous);
+      shadows.set(e.scope, frame);
+      active.delete(e.name);
+    }
+    return active;
+  };
+}
+export function gridSteps(events: Event[], rows: string[][]) {
+  const codes = rows.flat().map((c) => c.codePointAt(0)!);
+  const track = trackBindings<boolean>(),
+    steps: Point[] = [];
+  for (const e of events) {
+    const arrays = track(e);
+    if (e.kind === "ArrayCreated") {
+      const data = Array.isArray(e.value) ? e.value : e.value.data;
+      if (
+        data.length === codes.length &&
+        (data.every((x, i) => x === codes[i]) ||
+          (!Array.isArray(e.value) &&
+            e.value.cols === rows[0].length &&
+            /^(dist|seen|visited|grid|board|field|maze|cost)$/i.test(e.name)))
+      )
+        arrays.set(e.name, true);
+    }
+    if (
+      (e.kind === "ArrayRead" || e.kind === "ArrayWrite") &&
+      arrays.has(e.name)
+    )
+      steps.push({ step: e.step, index: e.index });
+  }
+  return steps;
+}
+export type Move = { step: number; from: number; to?: number; line?: number };
+export function graphSteps(
+  events: Event[],
+  g: InputGraph,
+  directed: boolean,
+  offset: number,
+) {
+  const steps: Move[] = [],
+    track = trackBindings<number[]>();
+  let current: number | undefined;
+  function point(step: number, from: number, to?: number) {
+    if (from < 0 || from >= g.n) return;
+    const edge =
+      to === undefined
+        ? undefined
+        : g.edges.find(
+            (e) =>
+              (e.from === from && e.to === to) ||
+              (!directed && e.to === from && e.from === to),
+          );
+    if (to !== undefined && !edge) return;
+    steps.push({ step, from, to, line: edge?.line });
+  }
+  for (const e of events) {
+    const lists = track(e);
+    if (e.kind === "ArrayCreated") {
+      if (e.hint?.fields.kind === "Vec<Vec<int>>")
+        lists.set(e.name, e.hint.fields.labels.split(",").map(Number));
+    }
+    if (e.kind === "VariableChanged" && e.row_offsets)
+      lists.set(e.name, e.row_offsets);
+    if (e.kind === "ArrayRead") {
+      const offsets = lists.get(e.name);
+      if (offsets && offsets.length === g.n + 1 + offset) {
+        const row = offsets.findIndex((x) => x > e.index) - 1 - offset;
+        point(e.step, row, e.value - offset);
+      }
+    }
+    if (
+      (e.kind === "VariableDeclared" || e.kind === "VariableChanged") &&
+      typeof e.value === "number" &&
+      !e.input_span
+    ) {
+      const v = e.value - offset;
+      if (/^(u|cur|current|node|vertex|now|from|pos)$/i.test(e.name)) {
+        current = v;
+        point(e.step, v);
+      } else if (/^(v|to|next|neighbor|nxt)$/i.test(e.name)) {
+        if (current !== undefined) point(e.step, current, v);
+        else point(e.step, v);
+      }
+    }
+    if (
+      e.kind === "ArrayWrite" &&
+      /^(dist|distance|visited|seen|cost|used)$/i.test(e.name)
+    ) {
+      const v = e.index - offset;
+      const last = steps.at(-1);
+      if (last?.to === v) point(e.step, last.from, v);
+      else point(e.step, v);
+    }
+  }
+  return steps;
+}
+export type DPChange = {
+  step: number;
+  index: number;
+  sources: { index: number; step: number; value: number }[];
+};
+export type Table = {
+  name: string;
+  scope: number;
+  created: number;
+  replaced?: number;
+  cols: number;
+  changes: DPChange[];
+};
+export function dpTables(events: Event[]) {
+  const track = trackBindings<Table>((previous, step, scope) => {
+    if (previous.scope === scope) previous.replaced = step;
+  });
+  const bindings = new Map<number, Table>();
+  const found = new Set<Table>(),
+    writers = new Map<number, Table>();
+  for (const e of events) {
+    const active = track(e);
+    if (e.kind === "ArrayCreated" || e.kind === "VariableDeclared") {
+      if (e.kind === "ArrayCreated" && !e.hint?.fields.kind)
+        active.set(e.name, {
+          name: e.name,
+          scope: e.scope,
+          created: e.step,
+          cols: Array.isArray(e.value) ? 0 : e.value.cols,
+          changes: [],
+        });
+    }
+    if (e.kind === "ArrayRead") {
+      const table = active.get(e.name);
+      if (table) bindings.set(e.step, table);
+    }
+    if (e.kind !== "ArrayWrite" || e.value === null) continue;
+    const t = active.get(e.name);
+    if (!t) continue;
+    const other = (r: Extract<Event, { kind: "ArrayRead" }>) =>
+      bindings.get(r.step) === t && r.index !== e.index;
+    let deps = reads(events, e, "computed").filter(other);
+    if (
+      !deps.length &&
+      t.cols &&
+      (transition(events, e, t.cols)?.decision ?? -1) >= 0
+    )
+      deps = reads(events, e).filter(other);
+    if (!deps.length) continue;
+    t.changes.push({
+      step: e.step,
+      index: e.index,
+      sources: deps.map(({ step, index, value }) => ({ step, index, value })),
+    });
+    if (deps.some((r) => r.flow?.inputs.some((o) => writers.get(o.step) === t)))
+      found.add(t);
+    writers.set(e.step, t);
+  }
+  return [...found];
+}
+export function latest<T extends { step: number }>(steps: T[], step: number) {
+  let a = 0,
+    b = steps.length;
+  while (a < b) {
+    const mid = (a + b) >>> 1;
+    if (steps[mid].step <= step) a = mid + 1;
+    else b = mid;
+  }
+  return steps[a - 1] as T | undefined;
+}
+export function destination(
+  stdin: string,
+  events: Event[],
+  ranges: ReturnType<typeof inputIndex>,
+  pos: number,
+) {
+  const candidates = ranges
+    .filter((r) => pos >= r.start && pos < r.end)
+    .sort((a, b) => a.end - a.start - (b.end - b.start) || b.step - a.step);
+  for (const r of candidates) {
+    const e = events[r.step - 1];
+    if (!e || !("name" in e)) continue;
+    let label = e.name;
+    // next() advances the iterator first. Follow the actual read's provenance
+    // to its consuming binding, including a single cell of a collected Vec.
+    if (e.kind === "VariableChanged") {
+      for (let i = e.step; i < events.length; i++) {
+        const next = events[i];
+        if (next.kind === "LineExecuted" || next.kind === "ScopeExited") break;
+        if (next.kind === "ArrayCreated") {
+          const index =
+            next.flow?.cells?.findIndex((cell) =>
+              cell.some((o) => o.step === e.step),
+            ) ?? -1;
+          if (index >= 0)
+            return { label: next.name + "[" + index + "]", step: next.step };
+        }
+        if (
+          (next.kind === "VariableDeclared" || next.kind === "ArrayWrite") &&
+          next.flow?.inputs.some((o) => o.step === e.step)
+        ) {
+          return {
+            label:
+              next.name +
+              (next.kind === "ArrayWrite" ? "[" + next.index + "]" : ""),
+            step: next.step,
+          };
+        }
+      }
+    }
+    if (e.kind === "ArrayCreated") {
+      const text = stdin.slice(r.start, r.end);
+      const parts = Array.from(text.matchAll(/\S+/gu));
+      const k = parts.findIndex(
+        (m) =>
+          m.index! <= pos - r.start && pos - r.start < m.index! + m[0].length,
+      );
+      if (k < 0) continue;
+      const data = Array.isArray(e.value) ? e.value : e.value.data;
+      const kind = e.hint?.fields.kind;
+      const offsets = e.hint?.fields.labels?.split(",").map(Number);
+      const characters = parts.length === 1 ? Array.from(parts[0][0]) : [];
+      if (offsets && kind === "Vec<String>") {
+        const i = k - (parts.length - offsets.length + 1);
+        label += i >= 0 ? "[" + i + "]" : " の長さ";
+      } else if (offsets && kind === "Vec<Vec<char>>") {
+        const i = k - (parts.length - offsets.length + 1);
+        label +=
+          i >= 0
+            ? "[" +
+              i +
+              "][" +
+              Array.from(text.slice(parts[k].index, pos - r.start)).length +
+              "]"
+            : " の長さ";
+      } else if (offsets && kind === "Vec<Vec<int>>") {
+        const head = parts.length - data.length - offsets.length + 1;
+        let start = head;
+        if (k < head) label += " の行数";
+        for (let i = 0; i < offsets.length - 1; i++) {
+          const len = offsets[i + 1] - offsets[i];
+          if (k === start) {
+            label += "[" + i + "] の長さ";
+            break;
+          }
+          if (k > start && k <= start + len) {
+            label += "[" + i + "][" + (k - start - 1) + "]";
+            break;
+          }
+          start += len + 1;
+        }
+      } else if (
+        parts.length === 1 &&
+        Array.isArray(e.value) &&
+        characters.length === data.length &&
+        data.every((v, i) => v === characters[i].codePointAt(0))
+      ) {
+        label +=
+          "[" +
+          Array.from(text.slice(parts[0].index, pos - r.start)).length +
+          "]";
+      } else if (
+        !Array.isArray(e.value) &&
+        parts.length === data.length / e.value.cols &&
+        parts.every(
+          (p) => Array.from(p[0]).length === (e.value as { cols: number }).cols,
+        )
+      ) {
+        label +=
+          "[" +
+          k +
+          "][" +
+          Array.from(text.slice(parts[k].index, pos - r.start)).length +
+          "]";
+      } else if (
+        parts.length === data.length ||
+        parts.length === data.length + 1
+      ) {
+        const i = k - (parts.length - data.length);
+        label +=
+          i < 0
+            ? " の長さ"
+            : Array.isArray(e.value)
+              ? "[" + i + "]"
+              : "[" +
+                Math.floor(i / e.value.cols) +
+                "][" +
+                (i % e.value.cols) +
+                "]";
+      }
+    } else if (e.kind === "ArrayWrite") label += "[" + e.index + "]";
+    return { label, step: r.step };
+  }
+}

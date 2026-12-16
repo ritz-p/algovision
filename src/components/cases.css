@@ -41,6 +41,7 @@
   grid-template-columns: 195px minmax(0, 1fr);
 }
 .cases aside {
+  z-index: auto;
   padding: 12px;
   border-right: 1px solid var(--line);
   display: flex;
@@ -149,6 +150,100 @@
 }
 .cases .case-detail pre {
   max-height: 24vh;
+}
+.cases {
+  width: min(965px, 96vw);
+  overflow: auto;
+}
+.judge-bar,
+.case-tools fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  margin: 0;
+}
+.judge-bar button {
+  margin-left: auto;
+}
+.judge-bar label,
+.case-tools label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.cases select,
+.stdin-graph select,
+.trace-controls select {
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  padding: 6px;
+  border-radius: 5px;
+  font-size: 12px;
+}
+.cases input[type="number"] {
+  width: 90px;
+  padding: 6px;
+}
+.case-tools input[type="number"] {
+  width: 66px;
+}
+.case-tools fieldset {
+  padding: 0 0 8px;
+  gap: 8px;
+  border: 0;
+}
+.case-tools,
+.ref-code {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.ref-code textarea {
+  margin: 6px 0;
+  height: 94px;
+}
+.cases .case-bottom {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+}
+.bench {
+  padding: 10px 12px;
+  background: var(--panel);
+  margin-top: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.bench > div {
+  display: grid;
+  grid-template-columns: 36px 1fr 70px 70px;
+  gap: 12px;
+  align-items: center;
+  margin: 7px 0;
+}
+.bench i {
+  min-width: 0;
+  display: block;
+  background: var(--mint);
+  height: 9px;
+  border-radius: 2px;
+}
+.bench b {
+  text-align: right;
+  color: var(--mint);
+}
+.cases .case-error {
+  white-space: normal;
+}
+.case-list {
+  min-height: 70px;
+}
+.case-row {
+  flex-wrap: wrap;
 }
 .case-detail input[type="checkbox"] {
   accent-color: var(--mint);

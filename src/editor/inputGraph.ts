@@ -7,7 +7,10 @@ export type InputGraph = {
   levels: number[][];
 };
 
-export function inputGraph(stdin: string): InputGraph | undefined {
+export function inputGraph(
+  stdin: string,
+  first?: 0 | 1,
+): InputGraph | undefined {
   const lines = stdin
     .split(/\r?\n/)
     .map((text, i) => ({ text: text.trim(), line: i + 1 }))
@@ -28,7 +31,7 @@ export function inputGraph(stdin: string): InputGraph | undefined {
     raw.some((r) => r.length !== raw[0].length)
   )
     return;
-  const base = raw.some(([a, b]) => a === 0 || b === 0) ? 0 : 1;
+  const base = first ?? (raw.some(([a, b]) => a === 0 || b === 0) ? 0 : 1);
   const adj = Array.from({ length: n }, () => [] as number[]);
   const edges: Edge[] = [];
   for (const [i, [a, b, weight]] of raw.entries()) {

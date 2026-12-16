@@ -21,11 +21,16 @@ impl Machine<'_> {
             return Ok(None);
         }
         let mut parse = |expr: &Expr| {
-            let (name, idx, numbered) = self.iterator(expr)?;
-            if numbered || !matches!(self.variable(&name, expr.span())?.value, Value::Array(_)) {
+            let extra::Iteration {
+                name,
+                indices,
+                indexed,
+                ..
+            } = self.iterator(expr)?;
+            if indexed || !matches!(self.variable(&name, expr.span())?.value, Value::Array(_)) {
                 return Err(err(expr.span(), "整数の一次元配列を指定してください"));
             }
-            Ok((name, idx))
+            Ok((name, indices))
         };
         let (left, mut indices) = parse(&m.receiver)?;
         let right = if zip {

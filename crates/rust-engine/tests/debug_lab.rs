@@ -20,6 +20,36 @@ fn check(src: &str, input: &str, output: &str) {
     );
 }
 #[test]
+fn fold_preserves_borrowed_items_through_adaptors() {
+    check(
+        r#"fn main(){
+            let a=[1,2,3];
+            let t=a.iter().skip(1).fold(0,|s,x|s+*x);
+            let u=a[..].iter().rev().take(3).step_by(2).fold(0,|s,x|s*10+*x);
+            let v=a.iter().filter(|&&x|x>1).take(1).fold(0,|s,x|s+*x);
+            let w=a.iter().skip(1).copied().fold(0,|s,x|s+x);
+            let rows=[[1,2],[3,4]];
+            let z=rows.iter().flat_map(|row|row.iter()).fold(0,|s,x|s+*x);
+            println!("{} {} {} {} {}",t,u,v,w,z);
+        }"#,
+        "",
+        "5 31 2 5 10",
+    );
+    for iter in [
+        "iter().copied().skip(1)",
+        "iter().rev().cloned()",
+        "into_iter().take(1)",
+        "iter().map(|&x|x+1)",
+    ] {
+        let source = format!("fn main(){{let a=[1,2,3];let t=a.{iter}.fold(0,|s,x|s+*x);}}");
+        assert!(execute_with_input(&source, "").is_err(), "{iter}");
+        assert!(
+            run_profile(&source, "", Config::default()).is_err(),
+            "{iter}"
+        );
+    }
+}
+#[test]
 fn slices_and_iterators() {
     check(
         r#"fn main(){let a=[1,2,3];let t=a.iter().fold(0,|s,x|s+*x);println!("{}",t);}"#,

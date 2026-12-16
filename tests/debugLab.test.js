@@ -97,6 +97,43 @@ it.each(workExamples.slice(0, 3))(
     }
   },
 );
+it("距離を改善しない min では直前の親を保ち、改善した時点だけ経路を更新する", () => {
+  const g = inputGraph("3 3\n0 1 1\n0 2 2\n1 2 10\n");
+  const events = trace(`fn main(){
+    let mut dist=[0,99,99];
+    let weight=[[0,1,2],[1,0,10],[2,10,0]];
+    dist[1]=dist[0]+weight[0][1];
+    dist[2]=dist[0]+weight[0][2];
+    dist[2]=dist[2].min(dist[1]+weight[1][2]);
+    dist[1]=dist[1].min(dist[2]+weight[2][1]);
+    dist[2]=dist[2].min(dist[1]+1);
+    dist[2]=dist[2].min(dist[1]+0);
+  }`);
+  const writes = events.filter(
+    (e) => e.kind === "ArrayWrite" && e.name === "dist",
+  );
+  const at = (i) => searchPath(events, g, writes[i].step, 0, false, 2);
+  for (const i of [1, 2, 3, 4]) {
+    expect(at(i).distance.get(2)).toBe(2);
+    expect(at(i).path).toEqual([0, 2]);
+  }
+  expect(at(5).distance.get(2)).toBe(1);
+  expect(at(5).path).toEqual([0, 1, 2]);
+  expect(at(2).path).toEqual([0, 2]);
+});
+it("初回の据え置きや複数候補の合算では親を推定せず、明示した採用元をたどる", () => {
+  const g = inputGraph("3 3\n0 1 1\n0 2 2\n1 2 10\n");
+  const events = trace(`fn main(){
+    let mut dist=[3,1,2];
+    dist[2]=dist[2].min(dist[0]+1);
+    dist[2]=dist[0].min(dist[1]);
+    dist[2]=dist[0]+dist[1];
+  }`);
+  const paths = events
+    .filter((e) => e.kind === "ArrayWrite")
+    .map((e) => searchPath(events, g, e.step, 0, false, 2).path);
+  expect(paths).toEqual([[2], [1, 2], [2]]);
+});
 it("再現可能なシードで最初の WA を検出し元と縮小結果を返す", async () => {
   const run = async (src, stdin) => ({
     Ok: [

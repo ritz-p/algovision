@@ -67,12 +67,22 @@ export function searchPath(
       if (v !== current) link(current, v);
       visit(v);
     } else if (/^(dist|distance|cost)$/i.test(e.name)) {
+      const inputs = reads(events, e).filter((r) => r.name === e.name);
+      // A branchless relaxation writes even when the previous distance wins.
+      // The first such write may read an initial value from the declaration.
+      const previous =
+        distance.get(v) ?? inputs.find((r) => r.index === e.index)?.value;
       distance.set(v, e.value);
-      const src = reads(events, e).find(
-        (r) => r.name === e.name && r.index !== e.index,
-      );
-      if (src) link(src.index - offset, v);
-      else parent.delete(v);
+      if (previous === e.value) continue;
+      const candidates = inputs.filter((r) => r.index !== e.index);
+      const choice = e.flow?.choice;
+      const src = choice
+        ? candidates.find((r) => r.step === choice[2])
+        : candidates.length === 1
+          ? candidates[0]
+          : undefined;
+      parent.delete(v);
+      if (src && !e.flow?.partial) link(src.index - offset, v);
     } else if (/^(parent|prev|pred|pre)$/i.test(e.name)) {
       parent.delete(v);
       link(e.value - offset, v);

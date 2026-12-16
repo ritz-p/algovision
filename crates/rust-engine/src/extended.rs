@@ -25,7 +25,12 @@ impl Machine<'_> {
             Ok(value)
         };
         if matches!(op.as_str(), "all" | "any" | "find") {
-            let (name, indices, indexed) = self.iterator(&m.receiver)?;
+            let extra::Iteration {
+                name,
+                indices,
+                indexed,
+                ..
+            } = self.iterator(&m.receiver)?;
             if indexed {
                 return Err(err(s, "添字付き反復は未対応です"));
             }
@@ -326,6 +331,8 @@ impl Machine<'_> {
                 let name = ident(&it.receiver)?;
                 if let Value::Matrix { data, .. } = &self.variable(&name, s)?.value {
                     let mut inner = &*c.body;
+                    let mut borrowed = it.method == "iter";
+                    let mut copied = false;
                     while let Expr::MethodCall(call) = inner {
                         if !call.args.is_empty()
                             || !matches!(
@@ -335,23 +342,25 @@ impl Machine<'_> {
                         {
                             return Err(err(s, "行を平坦化する式が必要です"));
                         }
+                        borrowed |= call.method == "iter";
+                        copied |= call.method == "copied" || call.method == "cloned";
                         inner = &call.receiver;
                     }
                     if ident(inner)? != value_arg(&c.inputs[0])?.0 {
                         return Err(err(s, "flat_map の行を指定してください"));
                     }
-                    matrix = Some((name, (0..data.len()).collect::<Vec<_>>()));
+                    matrix = Some((
+                        name,
+                        (0..data.len()).collect::<Vec<_>>(),
+                        borrowed && !copied,
+                    ));
                     flat = None;
                 }
             }
         }
         let flatten_rows = matrix.is_some();
-        let borrowed = !flatten_rows
-            && flat.is_none()
-            && stages.is_empty()
-            && matches!(source,Expr::MethodCall(it) if it.method=="iter");
         let pairs = self.pairs(source)?;
-        let (name, indices) = if let Some(p) = &pairs {
+        let (name, indices, source_borrowed) = if let Some(p) = &pairs {
             if stages.is_empty() {
                 if m.method == "collect" {
                     if let Some(dest) = shape {
@@ -370,12 +379,12 @@ impl Machine<'_> {
                     "ペアには最初に map または filter_map を使ってください",
                 ));
             }
-            (String::new(), (0..p.len()).collect())
+            (String::new(), (0..p.len()).collect(), false)
         } else if let Some(rows) = matrix {
             rows
         } else {
-            let (name, indices, _) = self.iterator(source)?;
-            (name, indices)
+            let it = self.iterator(source)?;
+            (it.name, it.indices, it.borrowed)
         };
         if pairs.is_none()
             && !flatten_rows
@@ -420,6 +429,7 @@ impl Machine<'_> {
                 self.iter_read(&name, i, s)?
             };
             let mut keep = true;
+            let mut borrowed = source_borrowed;
             for (op, c, skipped, remaining) in stages.iter_mut().rev() {
                 let Some(c) = c else {
                     if *remaining > 0 {
@@ -437,10 +447,26 @@ impl Machine<'_> {
                 if let Some(values) = pair.take() {
                     self.push_pair(&c.inputs[0], values)?;
                 } else {
-                    self.push_binding(&c.inputs[0], Value::Int(x))?;
+                    // Predicates take an additional reference to the iterator item.
+                    let pat = match &c.inputs[0] {
+                        Pat::Reference(r)
+                            if borrowed
+                                && matches!(
+                                    op.as_str(),
+                                    "filter" | "take_while" | "skip_while"
+                                ) =>
+                        {
+                            &*r.pat
+                        }
+                        p => p,
+                    };
+                    self.push_item(pat, Value::Int(x), borrowed)?;
                 }
                 let value = self.eval(&c.body)?;
                 self.leave_binding(c.body.span())?;
+                if op == "map" || op == "filter_map" {
+                    borrowed = false;
+                }
                 if op == "filter_map" {
                     let Value::Optional(item) = value else {
                         return Err(err(s, "filter_map には Option が必要です"));
@@ -478,7 +504,8 @@ impl Machine<'_> {
                 }
             }
             let expanded = if let Some(c) = flat.filter(|_| keep) {
-                self.push_binding(&c.inputs[0], Value::Int(x))?;
+                self.push_item(&c.inputs[0], Value::Int(x), borrowed)?;
+                borrowed = false;
                 let items = match &*c.body {
                     Expr::Range(r) => {
                         let (Some(lo), Some(hi)) = (&r.start, &r.end) else {

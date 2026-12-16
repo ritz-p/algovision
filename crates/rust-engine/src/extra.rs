@@ -1,6 +1,13 @@
 use super::*;
 use std::collections::BinaryHeap;
 
+pub(super) struct Iteration {
+    pub name: String,
+    pub indices: Vec<usize>,
+    pub indexed: bool,
+    pub borrowed: bool,
+}
+
 impl Machine<'_> {
     pub(super) fn extra_method(
         &mut self,
@@ -115,9 +122,11 @@ impl Machine<'_> {
         Ok(())
     }
     // Keep the original index for ArrayRead, including reverse iteration.
-    pub(super) fn iterator(&mut self, e: &Expr) -> Result<(String, Vec<usize>, bool)> {
+    pub(super) fn iterator(&mut self, e: &Expr) -> Result<Iteration> {
         let mut current = e;
         let mut indexed = false;
+        let mut borrowed = false;
+        let mut copied = false;
         let mut adapters = Vec::new();
         if let Expr::MethodCall(m) = current {
             if m.method == "enumerate" && m.args.is_empty() {
@@ -149,12 +158,16 @@ impl Machine<'_> {
             current = &m.receiver;
             match m.method.to_string().as_str() {
                 "rev" => adapters.push(("rev".into(), 0)),
-                "copied" | "cloned" => (),
-                "iter" | "into_iter" => break,
+                "copied" | "cloned" => copied = true,
+                "iter" | "into_iter" => {
+                    borrowed = m.method == "iter";
+                    break;
+                }
                 _ => return Err(err(e.span(), "対応していないイテレータです")),
             }
         }
         if let Expr::Reference(r) = current {
+            borrowed = true;
             current = &r.expr;
         }
         let mut bounds = None;
@@ -211,7 +224,12 @@ impl Machine<'_> {
                 _ => indices = indices.into_iter().step_by(k).collect(),
             }
         }
-        Ok((n, indices, indexed))
+        Ok(Iteration {
+            name: n,
+            indices,
+            indexed,
+            borrowed: borrowed && !copied,
+        })
     }
     pub(super) fn iter_read(&mut self, n: &str, index: usize, s: Span) -> Result<i64> {
         let value = *self
@@ -278,7 +296,12 @@ impl Machine<'_> {
                 return self.character_loop(f, m);
             }
         }
-        let (name, indices, indexed) = self.iterator(&f.expr)?;
+        let Iteration {
+            name,
+            indices,
+            indexed,
+            ..
+        } = self.iterator(&f.expr)?;
         let s = f.span();
         self.emit(s, Action::LoopStarted { depth: 1 })?;
         for (j, i) in indices.into_iter().enumerate() {
@@ -347,7 +370,12 @@ impl Machine<'_> {
         Ok(())
     }
     pub(super) fn reduce(&mut self, m: &syn::ExprMethodCall) -> Result<Value> {
-        let (name, indices, indexed) = self.iterator(&m.receiver)?;
+        let Iteration {
+            name,
+            indices,
+            indexed,
+            ..
+        } = self.iterator(&m.receiver)?;
         self.note(&name, None);
         if m.method == "count" {
             return Ok(Value::Int(indices.len() as i64));

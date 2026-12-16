@@ -19,10 +19,75 @@ export type Result = {
   status: "AC" | "WA" | "RE" | "未判定";
   actual: string;
   detail?: string;
+  mismatchLine?: number;
+  step?: number;
+  missing?: boolean;
+  reference?: string;
+};
+export type CompareOptions = {
+  mode?: "exact" | "words" | "numeric";
+  tolerance?: number;
+  reference?: string;
 };
 
-export function compareOutput(actual: string, item: TestCase): Result {
+function words(
+  actual: string,
+  expected: string,
+  options: CompareOptions,
+): Result {
+  const tokenize = (s: string) =>
+    Array.from(s.replace(/\r\n?/g, "\n").matchAll(/\S+/gu));
+  const a = tokenize(actual),
+    b = tokenize(expected);
+  const numeric = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+  const eps = options.tolerance ?? 1e-6;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i]?.[0],
+      y = b[i]?.[0];
+    if (x === y) continue;
+    if (
+      options.mode === "numeric" &&
+      x &&
+      y &&
+      numeric.test(x) &&
+      numeric.test(y) &&
+      Number.isFinite(eps) &&
+      eps >= 0 &&
+      Math.abs(Number(x)) <= Number.MAX_SAFE_INTEGER &&
+      Math.abs(Number(y)) <= Number.MAX_SAFE_INTEGER &&
+      Math.abs(Number(x) - Number(y)) <= eps
+    )
+      continue;
+    const line = a[i]
+      ? actual.replace(/\r\n?/g, "\n").slice(0, a[i].index).split("\n").length
+      : undefined;
+    return {
+      status: "WA",
+      actual,
+      mismatchLine: line,
+      missing: !x,
+      detail:
+        i + 1 + " 番目　期待 " + (y ?? "なし") + " ／ 実際 " + (x ?? "なし"),
+    };
+  }
+  return { status: "AC", actual };
+}
+export function outputStep(events: Event[], line: number) {
+  for (const e of events)
+    if (e.kind === "Output") {
+      line -= e.text.replace(/\r\n?/g, "\n").split("\n").length;
+      if (line <= 0) return e.step;
+    }
+}
+
+export function compareOutput(
+  actual: string,
+  item: TestCase,
+  options: CompareOptions = {},
+): Result {
   if (!item.judge) return { status: "未判定", actual };
+  if (options.mode === "words" || options.mode === "numeric")
+    return words(actual, item.expected, options);
   const lines = (s: string) =>
     s.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n");
   const got = lines(actual),
@@ -36,6 +101,8 @@ export function compareOutput(actual: string, item: TestCase): Result {
       if (got[i] === undefined || wanted[i] === undefined)
         return {
           status: "WA",
+          mismatchLine: i + 1,
+          missing: got[i] === undefined,
           actual,
           detail:
             i +
@@ -47,6 +114,7 @@ export function compareOutput(actual: string, item: TestCase): Result {
         x === undefined ? "行末" : JSON.stringify(x);
       return {
         status: "WA",
+        mismatchLine: i + 1,
         actual,
         detail: `${i + 1} 行 ${j + 1} 列　期待 ${repr(b[j])} ／ 実際 ${repr(a[j])}`,
       };
@@ -63,20 +131,52 @@ export async function runCases(
   alive: () => boolean,
   report: (i: number, r: Result) => void,
   run = execute,
+  options: CompareOptions = {},
 ) {
   for (const [i, item] of items.entries()) {
     if (!alive()) break;
     let result: Result;
     try {
       const trace = await run(source, item.stdin);
-      result =
-        "Err" in trace
-          ? {
-              status: "RE",
-              actual: stdout(trace.Err.history ?? []),
-              detail: trace.Err.line + " 行　" + trace.Err.message,
+      if (!alive()) break;
+      if ("Err" in trace) {
+        result = {
+          status: "RE",
+          actual: stdout(trace.Err.history ?? []),
+          detail: trace.Err.line + " 行　" + trace.Err.message,
+        };
+      } else {
+        const actual = stdout(trace.Ok);
+        const ref =
+          options.reference !== undefined
+            ? await run(options.reference, item.stdin)
+            : undefined;
+        if (ref && "Err" in ref) {
+          result = {
+            status: "RE",
+            actual,
+            detail:
+              "参照解のエラー　" + ref.Err.line + " 行　" + ref.Err.message,
+          };
+        } else {
+          const expected = ref ? stdout(ref.Ok) : undefined;
+          result = compareOutput(
+            actual,
+            expected === undefined ? item : { ...item, expected, judge: true },
+            options,
+          );
+          if (expected !== undefined) result.reference = expected;
+          if (result.status === "WA") {
+            result.step = result.mismatchLine
+              ? outputStep(trace.Ok, result.mismatchLine)
+              : undefined;
+            if (result.step === undefined) {
+              result.missing = true;
+              result.step = trace.Ok.length;
             }
-          : compareOutput(stdout(trace.Ok), item);
+          }
+        }
+      }
     } catch (e) {
       result = { status: "RE", actual: "", detail: String(e) };
     }

@@ -1,5 +1,12 @@
 import { useState, useRef, useEffect } from "react";
 import { cancel } from "../engine";
+import { CaseTools } from "./CaseTools";
+import {
+  benchmark,
+  type Measurement,
+  type Format,
+} from "../editor/experiments";
+import type { CompareOptions } from "../editor/inputLab";
 import { samples } from "../samples";
 import { useSession } from "../store";
 import {
@@ -22,6 +29,23 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
   const [results, show] = useState<(Result | undefined)[]>([]);
   const [running, busy] = useState(false);
   const [warning, warn] = useState("");
+  const [mode, setMode] = useState<CompareOptions["mode"]>("exact"),
+    [epsilon, setEpsilon] = useState("0.000001");
+  const [tools, configure] = useState(false),
+    [points, plot] = useState<Measurement[]>([]);
+  const [reference, setReference] = useState(false);
+  const [refWarning, refWarn] = useState("");
+  const [code, setCode] = useState(() => {
+    try {
+      return localStorage.getItem(key + ".reference") ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const [task, setTask] = useState<"cases" | "bench">("cases");
+  const invalid =
+    mode === "numeric" &&
+    (!epsilon.trim() || !Number.isFinite(+epsilon) || +epsilon < 0);
   const token = useRef(0),
     dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -58,6 +82,28 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
     save([...items, newCase(items.length + 1)]);
     select(items.length);
   }
+  async function measure(kind: Format, n: number, seed: number, base: number) {
+    const id = ++token.current;
+    busy(true);
+    setTask("bench");
+    plot([]);
+    await benchmark(
+      s.source,
+      kind,
+      n,
+      seed,
+      base,
+      () => id === token.current,
+      (p) => plot((old) => [...old, p]),
+    );
+    if (id === token.current) busy(false);
+  }
+  function replay(step?: number) {
+    if (dismiss(true)) {
+      s.edit(s.source, item.stdin);
+      void s.run(false, step);
+    }
+  }
   function remove() {
     if (!window.confirm("選択中のケースを削除しますか？")) return;
     const next = items.filter((_, i) => i !== index);
@@ -73,7 +119,10 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
     }
   }
   function dismiss(replay = false) {
-    if (warning && !window.confirm("保存できなかった変更を破棄しますか？"))
+    if (
+      (warning || refWarning) &&
+      !window.confirm("保存できなかった変更を破棄しますか？")
+    )
       return false;
     stop();
     close(replay);
@@ -81,6 +130,7 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
   }
   async function run() {
     const id = ++token.current;
+    setTask("cases");
     show([]);
     busy(true);
     await runCases(
@@ -93,6 +143,8 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
           a[i] = r;
           return a;
         }),
+      undefined,
+      { mode, tolerance: +epsilon, reference: reference ? code : undefined },
     );
     if (id === token.current) busy(false);
   }
@@ -114,6 +166,95 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
           閉じる ×
         </button>
       </div>
+      <div className="judge-bar">
+        <select
+          aria-label="比較方法"
+          disabled={running}
+          value={mode}
+          onChange={(e) => {
+            setMode(e.target.value as CompareOptions["mode"]);
+            show([]);
+          }}
+        >
+          <option value="exact">厳密比較</option>
+          <option value="words">空白差を無視</option>
+          <option value="numeric">数値の誤差を許容</option>
+        </select>
+        {mode === "numeric" && (
+          <label>
+            絶対誤差{" "}
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={epsilon}
+              aria-invalid={invalid}
+              disabled={running}
+              onChange={(e) => {
+                setEpsilon(e.target.value);
+                show([]);
+              }}
+            />
+          </label>
+        )}
+        <label>
+          <input
+            type="checkbox"
+            disabled={running}
+            checked={reference}
+            onChange={(e) => {
+              setReference(e.target.checked);
+              show([]);
+            }}
+          />{" "}
+          愚直解と比較
+        </label>
+        <button
+          aria-expanded={tools}
+          disabled={running}
+          onClick={() => configure(!tools)}
+        >
+          入力生成・計測 {tools ? "▴" : "▾"}
+        </button>
+      </div>
+      <div hidden={!tools}>
+        <CaseTools
+          remaining={32 - items.length}
+          running={running}
+          points={points}
+          measure={measure}
+          add={(a) => {
+            save([...items, ...a]);
+            select(items.length);
+            configure(false);
+          }}
+        />
+      </div>
+      {reference && (
+        <div className="ref-code">
+          <label>
+            参照解（Rust）
+            <textarea
+              aria-label="参照解"
+              disabled={running}
+              spellCheck={false}
+              placeholder="同じ標準入力で実行する Rust コード"
+              value={code}
+              onChange={(e) => {
+                setCode(e.target.value);
+                show([]);
+                try {
+                  localStorage.setItem(key + ".reference", e.target.value);
+                  refWarn("");
+                } catch {
+                  refWarn("参照解を保存できませんでした");
+                }
+              }}
+            />
+          </label>
+          <small>端末に自動保存 ・ 登録した期待出力は変更しません。</small>
+        </div>
+      )}
       <div className="case-body">
         <aside>
           <div className="case-list">
@@ -128,7 +269,9 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
                   {oversized(c)
                     ? "超過"
                     : (results[i]?.status ??
-                      (running && done === i ? "実行中" : "—"))}
+                      (running && task === "cases" && done === i
+                        ? "実行中"
+                        : "—"))}
                 </b>
               </button>
             ))}
@@ -164,29 +307,36 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
                 onChange={(e) => change({ stdin: e.target.value })}
               />
             </label>
-            <label>
-              <span>
-                期待出力　
-                <input
-                  type="checkbox"
-                  aria-label="出力を判定"
+            {reference ? (
+              <label>
+                参照解の出力
+                <textarea readOnly value={answer?.reference ?? ""} />
+              </label>
+            ) : (
+              <label>
+                <span>
+                  期待出力　
+                  <input
+                    type="checkbox"
+                    aria-label="出力を判定"
+                    disabled={running}
+                    checked={item.judge}
+                    onChange={(e) => change({ judge: e.target.checked })}
+                  />{" "}
+                  判定する
+                </span>
+                <textarea
+                  aria-label="期待出力"
                   disabled={running}
-                  checked={item.judge}
-                  onChange={(e) => change({ judge: e.target.checked })}
-                />{" "}
-                判定する
-              </span>
-              <textarea
-                aria-label="期待出力"
-                disabled={running}
-                spellCheck={false}
-                placeholder="入力すると判定が有効になります"
-                value={item.expected}
-                onChange={(e) =>
-                  change({ expected: e.target.value, judge: true })
-                }
-              />
-            </label>
+                  spellCheck={false}
+                  placeholder="入力すると判定が有効になります"
+                  value={item.expected}
+                  onChange={(e) =>
+                    change({ expected: e.target.value, judge: true })
+                  }
+                />
+              </label>
+            )}
           </div>
           <div className="case-row">
             実際の出力 <b data-status={answer?.status}>{answer?.status}</b>
@@ -198,11 +348,17 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
               : "一括実行するとここに結果を表示します"}
           </pre>
           <small>
-            改行コードの違いと末尾の改行 1
-            つを無視します。空の期待出力も判定できます。
+            {mode === "exact"
+              ? "改行コードの違いと末尾の改行 1 つを無視します。"
+              : mode === "words"
+                ? "空白と改行で区切った単語を比較します。"
+                : "空白で区切った数値の絶対誤差を比較します。数値以外は単語単位で比較します。"}
           </small>
           <div className="case-error" role="alert">
-            {warning}
+            {warning} {refWarning}{" "}
+            {reference && byteLength(code) > maxBytes
+              ? "参照解は32 KiB以内です。"
+              : ""}
           </div>
         </div>
       </div>
@@ -220,15 +376,16 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
             編集したケースはこの端末に教材別に自動保存します（最大 32 件）。
           </small>
         </div>
-        <button
-          disabled={running || oversized(item)}
-          onClick={() => {
-            if (dismiss(true)) {
-              s.edit(s.source, item.stdin);
-              void s.run();
-            }
-          }}
-        >
+        {answer?.status === "WA" && answer.step !== undefined && (
+          <button
+            disabled={running || oversized(item)}
+            onClick={() => replay(answer.step)}
+          >
+            {answer.missing ? "出力不足・末尾へ" : "不一致の出力へ"} #
+            {answer.step}
+          </button>
+        )}
+        <button disabled={running || oversized(item)} onClick={() => replay()}>
           この入力で再生
         </button>
         {running ? (
@@ -239,7 +396,11 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
           <button
             className="case-run"
             onClick={run}
-            disabled={items.some(oversized)}
+            disabled={
+              items.some(oversized) ||
+              invalid ||
+              (reference && (!code.trim() || byteLength(code) > maxBytes))
+            }
           >
             一括実行
           </button>

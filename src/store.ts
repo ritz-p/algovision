@@ -55,7 +55,7 @@ type Session = {
   font: number;
   edit: (source: string, stdin?: string) => void;
   load: (index: number, example?: { source: string; stdin: string }) => void;
-  run: (preview?: boolean) => Promise<void>;
+  run: (preview?: boolean, target?: number) => Promise<void>;
   stop: () => void;
   pauseForInput: () => void;
   toggle: () => void;
@@ -228,7 +228,7 @@ export const useSession = create<Session>((set, get) => ({
     if (example) get().edit(example.source, example.stdin);
     void get().run(true);
   },
-  async run(previewOnly = false) {
+  async run(previewOnly = false, target?: number) {
     const id = ++generation;
     set({ ...clean, busy: true });
     try {
@@ -265,12 +265,15 @@ export const useSession = create<Session>((set, get) => ({
         views,
         hits: matches(history, get().rules[get().sample]),
         points: stops(result.Ok, spec, useTree),
-        step: previewOnly
-          ? useTree
-            ? tree.preview
-            : preview(result.Ok, spec)
-          : 0,
-        playing: !previewOnly,
+        step:
+          target !== undefined
+            ? Math.min(target, result.Ok.length)
+            : previewOnly
+              ? useTree
+                ? tree.preview
+                : preview(result.Ok, spec)
+              : 0,
+        playing: target === undefined && !previewOnly,
       });
     } catch (error) {
       if (id === generation)

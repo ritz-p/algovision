@@ -1,0 +1,135 @@
+import { useState } from "react";
+import {
+  formats,
+  generated,
+  type Format,
+  type Measurement,
+} from "../editor/experiments";
+import type { TestCase } from "../editor/inputLab";
+export function CaseTools({
+  remaining,
+  running,
+  add,
+  measure,
+  points,
+}: {
+  remaining: number;
+  running: boolean;
+  add: (items: TestCase[]) => void;
+  measure: (kind: Format, n: number, seed: number, base: number) => void;
+  points: Measurement[];
+}) {
+  const [kind, setKind] = useState<Format>("array"),
+    [n, size] = useState(16),
+    [seed, random] = useState(1),
+    [base, from] = useState(1),
+    [count, many] = useState(3);
+  const graph = kind !== "array" && kind !== "boundary";
+  const valid =
+    Number.isInteger(n) &&
+    n >= (graph ? 2 : 1) &&
+    n <= (graph ? 64 : 256) &&
+    Number.isSafeInteger(seed) &&
+    seed >= 0 &&
+    seed <= 2147483647;
+  const peak = Math.max(1, ...points.map((p) => p.operations));
+  return (
+    <div className="case-tools">
+      <fieldset disabled={running}>
+        <label>
+          入力形式
+          <select
+            value={kind}
+            onChange={(e) => setKind(e.target.value as Format)}
+          >
+            {Object.entries(formats).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          サイズ N
+          <input
+            type="number"
+            value={n}
+            min={graph ? 2 : 1}
+            max={graph ? 64 : 256}
+            onChange={(e) => size(e.target.valueAsNumber || 0)}
+          />
+        </label>
+        <label>
+          シード
+          <input
+            type="number"
+            min={0}
+            value={seed}
+            onChange={(e) => random(e.target.valueAsNumber || 0)}
+          />
+        </label>
+        {graph && (
+          <label>
+            頂点番号
+            <select value={base} onChange={(e) => from(+e.target.value)}>
+              <option value="1">1 始まり</option>
+              <option value="0">0 始まり</option>
+            </select>
+          </label>
+        )}
+        <label>
+          追加件数
+          <input
+            type="number"
+            min={1}
+            max={remaining}
+            value={count}
+            onChange={(e) => many(+e.target.value)}
+          />
+        </label>
+        <button
+          disabled={
+            !valid || count > remaining || count < 1 || !Number.isInteger(count)
+          }
+          onClick={() => add(generated(kind, n, seed, base, count))}
+        >
+          生成して追加
+        </button>
+        <button
+          disabled={!valid || n <= (graph ? 2 : 1)}
+          onClick={() => measure(kind, n, seed, base)}
+        >
+          操作数を計測
+        </button>
+      </fieldset>
+      <small>
+        {graph ? "N M と辺リスト（2〜64 頂点）" : "N と整数列（1〜256 要素）"}{" "}
+        ・ 追加可能 {remaining} 件。計測は指定 N まで段階的に実行します。
+      </small>
+      {points.length > 0 && (
+        <div className="bench" aria-label="操作回数の実測">
+          <strong>直近の計測　N ／ 操作数 ／ 履歴数</strong>
+          {points.map((p) => (
+            <div key={p.size}>
+              <span>{p.size}</span>
+              {p.error ? (
+                <span className="case-error">{p.error}</span>
+              ) : (
+                <>
+                  <div>
+                    <i style={{ width: (100 * p.operations) / peak + "%" }} />
+                  </div>
+                  <b>{p.operations}</b>
+                  <span>{p.steps}</span>
+                </>
+              )}
+            </div>
+          ))}
+          <small>
+            比較・配列の読み書き／削除／交換・変数更新・ループ反復の合計
+          </small>
+        </div>
+      )}
+    </div>
+  );
+}

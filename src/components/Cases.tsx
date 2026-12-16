@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { cancel } from "../engine";
+import { shrink } from "../editor/shrink";
 import { CaseTools } from "./CaseTools";
 import {
   benchmark,
@@ -42,7 +43,9 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
       return "";
     }
   });
-  const [task, setTask] = useState<"cases" | "bench">("cases");
+  const [fast, speed] = useState(false);
+  const [message, notify] = useState("");
+  const [task, setTask] = useState<"cases" | "bench" | "shrink">("cases");
   const invalid =
     mode === "numeric" &&
     (!epsilon.trim() || !Number.isFinite(+epsilon) || +epsilon < 0);
@@ -113,6 +116,7 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
   }
   function stop() {
     if (running) {
+      if (task === "shrink") notify("縮小を中断しました");
       token.current++;
       cancel();
       busy(false);
@@ -128,7 +132,43 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
     close(replay);
     return true;
   }
+  async function reduceWA() {
+    const id = ++token.current;
+    setTask("shrink");
+    busy(true);
+    try {
+      const found = await shrink(
+        s.source,
+        item,
+        { mode, tolerance: +epsilon, reference: code, fast },
+        () => id === token.current,
+        (n) => notify("縮小中　" + n + " / 64"),
+      );
+      if (id !== token.current) return;
+      if (!found) {
+        notify("不一致を保つ小さな候補は見つかりませんでした");
+        return;
+      }
+      save([...items, found.item]);
+      show((old) => {
+        const a = old.slice();
+        a[items.length] = found.answer;
+        return a;
+      });
+      select(items.length);
+      notify(
+        "縮小ケースを追加しました　" +
+          byteLength(item.stdin) +
+          " → " +
+          byteLength(found.item.stdin) +
+          " B",
+      );
+    } finally {
+      if (id === token.current) busy(false);
+    }
+  }
   async function run() {
+    notify("");
     const id = ++token.current;
     setTask("cases");
     show([]);
@@ -144,7 +184,12 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
           return a;
         }),
       undefined,
-      { mode, tolerance: +epsilon, reference: reference ? code : undefined },
+      {
+        mode,
+        fast,
+        tolerance: +epsilon,
+        reference: reference ? code : undefined,
+      },
     );
     if (id === token.current) busy(false);
   }
@@ -208,6 +253,18 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
             }}
           />{" "}
           愚直解と比較
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={fast}
+            disabled={running}
+            onChange={(e) => {
+              speed(e.target.checked);
+              show([]);
+            }}
+          />{" "}
+          高速判定（出力のみ）
         </label>
         <button
           aria-expanded={tools}
@@ -364,6 +421,7 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
       </div>
       <div className="case-bottom">
         <div>
+          {message && <small aria-live="polite">{message}</small>}
           <strong aria-live="polite">
             {done} / {items.length} 件{"　"}
             {["AC", "WA", "RE", "未判定"]
@@ -376,6 +434,15 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
             編集したケースはこの端末に教材別に自動保存します（最大 32 件）。
           </small>
         </div>
+        {reference && answer?.status === "WA" && (
+          <button
+            disabled={running || items.length >= 32 || invalid}
+            onClick={reduceWA}
+            title="最大64回試し、両方の実行に成功して不一致になる入力を別ケースに追加します"
+          >
+            反例を縮小
+          </button>
+        )}
         {answer?.status === "WA" && answer.step !== undefined && (
           <button
             disabled={running || oversized(item)}

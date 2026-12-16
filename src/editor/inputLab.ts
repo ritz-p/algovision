@@ -1,5 +1,6 @@
 import type { Event } from "../playback/types";
 import { execute } from "../engine";
+import { profile } from "./scale";
 
 export const maxBytes = 32768;
 export const byteLength = (s: string) => new TextEncoder().encode(s).length;
@@ -25,6 +26,7 @@ export type Result = {
   reference?: string;
 };
 export type CompareOptions = {
+  fast?: boolean;
   mode?: "exact" | "words" | "numeric";
   tolerance?: number;
   reference?: string;
@@ -137,7 +139,11 @@ export async function runCases(
     if (!alive()) break;
     let result: Result;
     try {
-      const trace = await run(source, item.stdin);
+      const evaluate = async (code: string) =>
+        options.fast
+          ? { output: (await profile(code, item.stdin)).output }
+          : run(code, item.stdin);
+      const trace = await evaluate(source);
       if (!alive()) break;
       if ("Err" in trace) {
         result = {
@@ -146,10 +152,10 @@ export async function runCases(
           detail: trace.Err.line + " 行　" + trace.Err.message,
         };
       } else {
-        const actual = stdout(trace.Ok);
+        const actual = "output" in trace ? trace.output : stdout(trace.Ok);
         const ref =
           options.reference !== undefined
-            ? await run(options.reference, item.stdin)
+            ? await evaluate(options.reference)
             : undefined;
         if (ref && "Err" in ref) {
           result = {
@@ -159,14 +165,18 @@ export async function runCases(
               "参照解のエラー　" + ref.Err.line + " 行　" + ref.Err.message,
           };
         } else {
-          const expected = ref ? stdout(ref.Ok) : undefined;
+          const expected = ref
+            ? "output" in ref
+              ? ref.output
+              : stdout(ref.Ok)
+            : undefined;
           result = compareOutput(
             actual,
             expected === undefined ? item : { ...item, expected, judge: true },
             options,
           );
           if (expected !== undefined) result.reference = expected;
-          if (result.status === "WA") {
+          if (result.status === "WA" && "Ok" in trace) {
             result.step = result.mismatchLine
               ? outputStep(trace.Ok, result.mismatchLine)
               : undefined;

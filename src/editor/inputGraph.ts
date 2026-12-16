@@ -15,7 +15,7 @@ export function inputGraph(
     .split(/\r?\n/)
     .map((text, i) => ({ text: text.trim(), line: i + 1 }))
     .filter((l) => l.text);
-  if (lines.length < 2 || lines.length > 257) return;
+  if (lines.length < 2 || lines.length > 4097) return;
   const rows = lines.map(({ text }) =>
     text.split(/\s+/).map((n) => (/^-?\d+$/.test(n) ? Number(n) : NaN)),
   );
@@ -24,7 +24,7 @@ export function inputGraph(
   const [n, m = n - 1] = head;
   if (
     n < 1 ||
-    n > 64 ||
+    n > 2048 ||
     head.length > 2 ||
     m !== raw.length ||
     ![2, 3].includes(raw[0].length) ||
@@ -59,6 +59,49 @@ export function inputGraph(
   return { n, edges, base, tree, levels };
 }
 
+export function neighborhood(g: InputGraph, focus: number, selected?: number) {
+  if (g.n <= 64 && g.edges.length <= 256)
+    return {
+      ids: Array.from({ length: g.n }, (_, i) => i),
+      edges: g.edges,
+      ...graphLayout(g),
+    };
+  const adj = Array.from({ length: g.n }, () => [] as number[]);
+  const chosen = g.edges.find((e) => e.line === selected);
+  for (const { from, to } of g.edges) {
+    adj[from].push(to);
+    adj[to].push(from);
+  }
+  const ids = [focus],
+    seen = new Set(ids);
+  const levels = [[0]];
+  for (const level of levels) {
+    const next: number[] = [];
+    for (const pos of level) {
+      const u = ids[pos];
+      const priority =
+        chosen?.from === u
+          ? chosen.to
+          : chosen?.to === u
+            ? chosen.from
+            : undefined;
+      for (const v of priority === undefined ? adj[u] : [priority, ...adj[u]]) {
+        if (seen.has(v) || ids.length >= 40) continue;
+        seen.add(v);
+        next.push(ids.length);
+        ids.push(v);
+      }
+    }
+    if (next.length) levels.push(next);
+  }
+  const edges = g.edges
+    .filter((e) => seen.has(e.from) && seen.has(e.to))
+    .sort((a, b) => Number(b === chosen) - Number(a === chosen))
+    .slice(0, 160);
+  const layout = graphLayout({ ...g, n: ids.length, levels });
+  if (!g.tree) layout.points[0] = { x: layout.width / 2, y: layout.height / 2 };
+  return { ids, edges, ...layout };
+}
 export function graphLayout(g: InputGraph) {
   const width = Math.max(
     620,

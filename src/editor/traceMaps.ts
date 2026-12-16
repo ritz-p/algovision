@@ -57,19 +57,20 @@ export function graphSteps(
 ) {
   const steps: Move[] = [],
     lists = new Map<string, number[]>();
+  const lookup = new Map<number, number>();
+  for (const e of g.edges) {
+    const key = e.from * g.n + e.to;
+    if (!lookup.has(key)) lookup.set(key, e.line);
+    const reverse = e.to * g.n + e.from;
+    if (!directed && !lookup.has(reverse)) lookup.set(reverse, e.line);
+  }
   let current: number | undefined;
   function point(step: number, from: number, to?: number) {
     if (from < 0 || from >= g.n) return;
-    const edge =
-      to === undefined
-        ? undefined
-        : g.edges.find(
-            (e) =>
-              (e.from === from && e.to === to) ||
-              (!directed && e.to === from && e.from === to),
-          );
-    if (to !== undefined && !edge) return;
-    steps.push({ step, from, to, line: edge?.line });
+    if (to !== undefined && (to < 0 || to >= g.n)) return;
+    const line = to === undefined ? undefined : lookup.get(from * g.n + to);
+    if (to !== undefined && line === undefined) return;
+    steps.push({ step, from, to, line });
   }
   for (const e of events) {
     if (e.kind === "ArrayCreated") {

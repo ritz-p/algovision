@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { estimate } from "../comparison/estimate";
 import {
   formats,
   generated,
@@ -33,6 +34,7 @@ export function CaseTools({
     seed >= 0 &&
     seed <= 2147483647;
   const peak = Math.max(1, ...points.map((p) => p.operations));
+  const ok = points.filter((p) => !p.error);
   return (
     <div className="case-tools">
       <fieldset disabled={running}>
@@ -109,6 +111,18 @@ export function CaseTools({
       {points.length > 0 && (
         <div className="bench" aria-label="操作回数の実測">
           <strong>直近の計測　N ／ 操作数 ／ 履歴数</strong>
+          <p>
+            計算量の目安　
+            {estimate(
+              ok.map((p) => p.size),
+              ok.map((p) => p.operations),
+            )}
+            　（成功 {ok.length} / {points.length} 点）
+          </p>
+          <small>
+            成功した異なる N が 5 点以上、最大 N が 6
+            以上で推定。失敗した点を除くため、入力の偏りにご注意ください。
+          </small>
           {points.map((p) => (
             <div key={p.size}>
               <span>{p.size}</span>

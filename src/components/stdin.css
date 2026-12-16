@@ -107,7 +107,7 @@
 }
 .graph-input-body {
   display: grid;
-  grid-template-columns: 1fr 170px;
+  grid-template-columns: minmax(0, 1fr) 190px;
   background: var(--bg);
 }
 .graph-input-body > div {
@@ -117,6 +117,30 @@
 .graph-input-body svg {
   display: block;
   margin: auto;
+}
+.graph-search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 16px;
+}
+.graph-search input[type="number"] {
+  width: 106px;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 6px;
+}
+.graph-search label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  accent-color: var(--mint);
+}
+.graph-search span {
+  margin-left: auto;
 }
 .graph-input-body button {
   width: 100%;

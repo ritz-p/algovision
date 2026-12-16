@@ -258,7 +258,7 @@ impl Machine<'_> {
             Expr::MethodCall(m)
                 if m.method == "collect"
                     || ((m.method == "sum" || m.method == "count")
-                        && matches!(&*m.receiver,Expr::MethodCall(c) if matches!(c.method.to_string().as_str(),"map"|"filter"|"filter_map"|"take_while"|"skip_while"))) =>
+                        && matches!(&*m.receiver,Expr::MethodCall(c) if matches!(c.method.to_string().as_str(),"map"|"filter"|"filter_map"|"take_while"|"skip_while"|"skip"|"take"))) =>
             {
                 self.pipeline(m, shape)
             }

@@ -17,6 +17,10 @@ mod flow;
 mod inference;
 use algovision_trace::{Flow, Inputs, Origin};
 mod branches;
+mod wasi;
+pub use wasi::check_comparison;
+mod profile;
+pub use profile::{run_profile, Config, Report, LARGE_INPUT};
 mod statement;
 #[derive(PartialEq)]
 enum Control {
@@ -93,6 +97,7 @@ struct Frame {
     vars: HashMap<String, Variable>,
 }
 struct Machine<'a> {
+    profile: Option<profile::Recorder>,
     stdin: input::Cursor,
     pending: Inputs,
     guard: Option<usize>,
@@ -110,11 +115,27 @@ struct Machine<'a> {
     start: Instant,
 }
 impl Machine<'_> {
+    fn array_limit(&self) -> usize {
+        if self.profile.is_some() {
+            200_000
+        } else {
+            MAX_ARRAY
+        }
+    }
+    fn array_label(&self) -> &'static str {
+        if self.profile.is_some() {
+            "200,000"
+        } else {
+            "1,024"
+        }
+    }
     fn emit(&mut self, s: Span, a: Action) -> Result<()> {
         self.emit_with_address(s, a, None)
     }
     fn emit_with_address(&mut self, s: Span, a: Action, address: Option<Inputs>) -> Result<()> {
-        if self.events.len() >= MAX_EVENTS || self.start.elapsed().as_secs() >= 2 {
+        if self.profile.is_none()
+            && (self.events.len() >= MAX_EVENTS || self.start.elapsed().as_secs() >= 2)
+        {
             return Err(err(
                 s,
                 "実行上限（60,000 ステップまたは 2 秒）に達しました。ループ条件を確認してください",
@@ -151,6 +172,15 @@ impl Machine<'_> {
             Action::Output { text } => text.len(),
             _ => 0,
         };
+        if let Some(recorder) = self.profile.as_mut() {
+            self.stdin.take_span();
+            self.pending = Inputs::default();
+            self.budget = self
+                .budget
+                .checked_sub(cost)
+                .ok_or_else(|| err(s, "累積データ量の上限に達しました"))?;
+            return recorder.record(s, &a);
+        }
         let step = self.events.len() + 1;
         let mut flow = self.provenance(&a, step);
         if let (Some(flow), Some(address)) = (&mut flow, address) {
@@ -284,11 +314,16 @@ pub fn execute_with_input(
     stdin: &str,
 ) -> std::result::Result<Vec<Event>, algovision_trace::Failure> {
     let mut history = Vec::new();
-    let result = execute_inner(src, stdin, &mut history);
+    let result = execute_inner(src, stdin, &mut history, &mut None);
     result.map_err(|error| algovision_trace::Failure { error, history })
 }
-fn execute_inner(src: &str, stdin: &str, partial: &mut Vec<Event>) -> Result<Vec<Event>> {
-    if stdin.len() > MAX_STDIN {
+fn execute_inner(
+    src: &str,
+    stdin: &str,
+    partial: &mut Vec<Event>,
+    profile: &mut Option<profile::Recorder>,
+) -> Result<Vec<Event>> {
+    if stdin.len() > MAX_STDIN && profile.is_none() {
         return Err(err(
             Span::call_site(),
             "標準入力は 32 KiB 以内にしてください",
@@ -302,13 +337,18 @@ fn execute_inner(src: &str, stdin: &str, partial: &mut Vec<Event>) -> Result<Vec
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(32 * 1024 * 1024)
-            .spawn_scoped(scope, || run(src, stdin, partial))
+            .spawn_scoped(scope, || run(src, stdin, partial, profile))
             .map_err(|_| err(Span::call_site(), "評価スレッドを開始できません"))?
             .join()
             .map_err(|_| err(Span::call_site(), "評価中にエラーが発生しました"))?
     })
 }
-fn run(src: &str, stdin: &str, partial: &mut Vec<Event>) -> Result<Vec<Event>> {
+fn run(
+    src: &str,
+    stdin: &str,
+    partial: &mut Vec<Event>,
+    profile: &mut Option<profile::Recorder>,
+) -> Result<Vec<Event>> {
     if let Ok(stream) = src.parse::<proc_macro2::TokenStream>() {
         check_depth(stream, 0)?;
     }
@@ -319,7 +359,16 @@ fn run(src: &str, stdin: &str, partial: &mut Vec<Event>) -> Result<Vec<Event>> {
     let main = *functions
         .get("main")
         .ok_or_else(|| err(file.span(), "fn main() が必要です"))?;
+    if let Some(p) = profile {
+        p.locate(&file)?;
+    }
     let mut vm = Machine {
+        budget: if profile.is_some() {
+            64 * 1024 * 1024
+        } else {
+            MAX_BYTES
+        },
+        profile: profile.take(),
         stdin: input::Cursor::new(stdin, false),
         pending: Inputs::default(),
         guard: None,
@@ -333,7 +382,6 @@ fn run(src: &str, stdin: &str, partial: &mut Vec<Event>) -> Result<Vec<Event>> {
         events: vec![],
         frames: vec![Frame::default()],
         sequence: 0,
-        budget: MAX_BYTES,
         start: Instant::now(),
     };
     let result = (|| {
@@ -352,7 +400,12 @@ fn run(src: &str, stdin: &str, partial: &mut Vec<Event>) -> Result<Vec<Event>> {
         *partial = vm.events;
         return Err(error);
     }
-    inference::annotate(&vm.functions, &mut vm.events);
+    if let Some(mut p) = vm.profile.take() {
+        p.capture(vm.frames.remove(0));
+        *profile = Some(p);
+    } else {
+        inference::annotate(&vm.functions, &mut vm.events);
+    }
     Ok(vm.events)
 }
 

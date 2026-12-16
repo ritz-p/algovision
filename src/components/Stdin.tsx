@@ -1,4 +1,5 @@
 import { Cases } from "./Cases";
+import { Scale } from "./Scale";
 import { BoardPreview, TablePreview } from "./TraceMaps";
 import { gridInput, dpTables, destination } from "../editor/traceMaps";
 import { workExamples } from "../editor/workExamples";
@@ -17,8 +18,42 @@ import { samples, scratch } from "../samples";
 import { inputExamples, labExamples } from "../editor/inputExamples";
 import "./stdin.css";
 
-const examples = [...inputExamples, ...labExamples, ...workExamples];
-type Panel = "cases" | "graph" | "board" | "dp";
+const examples = [
+  ...inputExamples,
+  ...labExamples,
+  ...workExamples,
+  {
+    title: "大規模実行 · 配列の合計",
+    stdin: "5\n1 2 3 4 5\n",
+    source: `use proconio::input;
+
+fn main() {
+    input! { n: usize, a: [i64; n] }
+    let mut sum = 0;
+    for i in 0..n {
+        sum += a[i];
+    }
+    println!("{}", sum);
+}
+`,
+  },
+  {
+    title: "二次元配列 · 隣接行列",
+    stdin: "4\n0 1 0 1\n1 0 1 0\n0 1 0 0\n1 0 0 0\n",
+    source: `use proconio::input;
+
+fn main() {
+    input! { n: usize, a: [[usize; n]; n] }
+    let mut degree = 0;
+    for i in 0..n {
+        degree += a[0][i];
+    }
+    println!("{}", degree);
+}
+`,
+  },
+];
+type Panel = "cases" | "graph" | "board" | "dp" | "scale";
 export function Stdin() {
   const { source, sample, inputs, drafts, edit, load, history, step, busy } =
     useSession();
@@ -138,6 +173,13 @@ export function Stdin() {
           onClick={() => openPanel("cases")}
         >
           テストケース
+        </button>
+        <button
+          className="case-button"
+          disabled={busy}
+          onClick={() => openPanel("scale")}
+        >
+          大規模実行
         </button>
         {graph && (
           <button
@@ -273,6 +315,9 @@ export function Stdin() {
         </>
       )}
       {panel === "cases" && <Cases close={close} />}
+      {panel === "scale" && (
+        <Scale source={source} stdin={stdin} close={() => close()} />
+      )}
       {panel === "board" && grid && (
         <BoardPreview rows={grid.rows} close={() => close()} />
       )}

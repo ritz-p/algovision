@@ -3,6 +3,7 @@ name = "rust-engine"
 version = "0.1.0"
 edition = "2021"
 [dependencies]
+serde.workspace = true
 algovision-trace = { path = "../trace" }
 syn = { version = "2", features = ["full","visit","visit-mut"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }

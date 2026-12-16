@@ -71,6 +71,19 @@ impl VisitMut for Lower {
     }
     fn visit_expr_mut(&mut self, e: &mut Expr) {
         let s = e.span();
+        if let Expr::If(branch) = e {
+            if let Expr::Let(test) = &*branch.cond {
+                let pat = &test.pat;
+                let subject = &test.expr;
+                let yes = &branch.then_branch;
+                let no = branch
+                    .else_branch
+                    .as_ref()
+                    .map(|(_, expr)| *expr.clone())
+                    .unwrap_or_else(|| parse_quote_spanned!(s=>{}));
+                *e = parse_quote_spanned!(s=>match #subject { #pat => #yes, _ => #no });
+            }
+        }
         if let Expr::Path(path) = e {
             if let Some(lit) = self.tag(&path.path) {
                 *e = Expr::Lit(lit);
@@ -217,9 +230,7 @@ pub(super) fn lower(file: &mut syn::File, records: &HashMap<String, Vec<String>>
                 }
                 sig.generics = Default::default()
             }
-            if !lower.types.is_empty() {
-                lower.visit_item_fn_mut(f)
-            }
+            lower.visit_item_fn_mut(f);
             lower.types.truncate(n);
         }
     }

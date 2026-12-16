@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState, useMemo } from "react";
-import { graphLayout, type InputGraph, inputGraph } from "../editor/inputGraph";
+import {
+  neighborhood,
+  type InputGraph,
+  inputGraph,
+} from "../editor/inputGraph";
 import { useSession } from "../store";
 import { graphSteps, latest } from "../editor/traceMaps";
 import { TraceControls } from "./TraceMaps";
@@ -45,7 +49,32 @@ export function GraphPreview({
       seek(hit.step);
     } else choose({ step, line: l });
   }
-  const { width, height, points } = graphLayout(g);
+  const [zoom, scale] = useState(100),
+    [query, type] = useState(""),
+    [vertex, focus] = useState<number>();
+  const valid =
+    query.trim() !== "" &&
+    Number.isInteger(+query) &&
+    +query >= g.base &&
+    +query < g.base + g.n;
+  const center =
+    vertex ??
+    g.edges.find((e) => e.line === selected)?.from ??
+    current?.from ??
+    0;
+  const { width, height, points, edges, ids } = useMemo(
+    () => neighborhood(g, center, selected),
+    [g, center, selected],
+  );
+  const viewport = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = viewport.current,
+      p = points[ids.indexOf(center)];
+    if (box && p) {
+      box.scrollLeft = (p.x * zoom) / 100 - box.clientWidth / 2;
+      box.scrollTop = (p.y * zoom) / 100 - box.clientHeight / 2;
+    }
+  }, [center, zoom, points, ids]);
   return (
     <dialog
       className="stdin-graph"
@@ -113,20 +142,64 @@ export function GraphPreview({
         )}
       </div>
       <TraceControls points={pointsInTime} />
+      <form
+        className="graph-search"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (valid) focus(+query - g.base);
+        }}
+      >
+        <input
+          type="number"
+          aria-label="頂点番号"
+          placeholder={g.base + "〜" + (g.base + g.n - 1)}
+          min={g.base}
+          max={g.base + g.n - 1}
+          value={query}
+          onChange={(e) => type(e.target.value)}
+        />
+        <button disabled={!valid}>頂点検索</button>
+        <button
+          type="button"
+          onClick={() => {
+            focus(undefined);
+            type("");
+          }}
+        >
+          追従
+        </button>
+        <label>
+          ズーム{" "}
+          <input
+            aria-label="ズーム"
+            type="range"
+            min={40}
+            max={200}
+            step={10}
+            value={zoom}
+            onChange={(e) => scale(+e.target.value)}
+          />{" "}
+          {zoom}%
+        </label>
+        <span>
+          頂点 {center + g.base} ・ 表示 {ids.length} 頂点 / {edges.length} 辺
+        </span>
+      </form>
       <div className="graph-input-body">
-        <div>
+        <div ref={viewport}>
           <svg
-            width={width}
-            height={height}
+            width={(width * zoom) / 100}
+            height={(height * zoom) / 100}
+            viewBox={"0 0 " + width + " " + height}
             role="img"
             aria-label={g.tree ? "木" : "グラフ"}
           >
-            {g.edges.map(({ from, to, weight, line: l }, i) => {
-              const a = points[from],
-                b = points[to],
+            {edges.map(({ from, to, weight, line: l }, i) => {
+              const a = points[ids.indexOf(from)],
+                b = points[ids.indexOf(to)],
                 active = l === selected;
               const color = active ? "var(--yellow)" : "#728aad";
-              const rank = g.edges
+              const rank = edges
                 .slice(0, i)
                 .filter(
                   (e) =>
@@ -199,31 +272,53 @@ export function GraphPreview({
                 </g>
               );
             })}
-            {points.map(({ x, y }, i) => (
-              <g key={i}>
-                <circle
-                  cx={x}
-                  cy={y}
-                  r="16"
-                  stroke={current?.from === i ? "var(--yellow)" : "var(--mint)"}
-                  strokeWidth={current?.from === i || current?.to === i ? 4 : 1}
-                  fill={
-                    current?.from === i
-                      ? "#855911"
-                      : current?.to === i
-                        ? "#187461"
-                        : "#17333a"
-                  }
-                />
-                <text x={x} y={y + 5} textAnchor="middle" fill="var(--ink)">
-                  {i + g.base}
-                </text>
-              </g>
-            ))}
+            {points.map(({ x, y }, pos) => {
+              const i = ids[pos];
+              return (
+                <g
+                  key={i}
+                  onClick={() => {
+                    focus(i);
+                    type(String(i + g.base));
+                  }}
+                  style={{ cursor: "pointer" }}
+                >
+                  <circle
+                    cx={x}
+                    cy={y}
+                    r="16"
+                    stroke={
+                      vertex === i || current?.from === i
+                        ? "var(--yellow)"
+                        : "var(--mint)"
+                    }
+                    strokeWidth={
+                      current?.from === i || current?.to === i ? 4 : 1
+                    }
+                    fill={
+                      vertex === i || current?.from === i
+                        ? "#855911"
+                        : current?.to === i
+                          ? "#187461"
+                          : "#17333a"
+                    }
+                  />
+                  <text
+                    x={x}
+                    y={y + 5}
+                    fontSize={g.n >= 1000 ? 10 : 13}
+                    textAnchor="middle"
+                    fill="var(--ink)"
+                  >
+                    {i + g.base}
+                  </text>
+                </g>
+              );
+            })}
           </svg>
         </div>
         <div>
-          {g.edges.map((e) => (
+          {edges.map((e) => (
             <button
               key={e.line}
               aria-pressed={selected === e.line}

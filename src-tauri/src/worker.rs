@@ -24,7 +24,47 @@ pub fn interpret(with_input: bool) -> io::Result<()> {
     serde_json::to_writer(io::stdout().lock(), &result)?;
     Ok(())
 }
-pub fn run(source: String, stdin: String, cancelled: impl Fn() -> bool) -> io::Result<Vec<u8>> {
+#[cfg(windows)]
+fn peak() -> Option<usize> {
+    #[repr(C)]
+    struct Counters {
+        size: u32,
+        faults: u32,
+        peak: usize,
+        other: [usize; 7],
+    }
+    #[link(name = "psapi")]
+    unsafe extern "system" {
+        fn GetProcessMemoryInfo(process: isize, counters: *mut Counters, size: u32) -> i32;
+    }
+    let size = std::mem::size_of::<Counters>() as u32;
+    let mut counters = Counters {
+        size,
+        faults: 0,
+        peak: 0,
+        other: [0; 7],
+    };
+    // -1 is the current process pseudo-handle. The buffer lives through the call.
+    (unsafe { GetProcessMemoryInfo(-1, &mut counters, size) } != 0).then_some(counters.peak)
+}
+pub fn profile() -> io::Result<()> {
+    let (source, input, config): (String, String, rust_engine::Config) =
+        serde_json::from_reader(io::stdin().take(26 * 1024 * 1024))?;
+    let mut result = rust_engine::run_profile(&source, &input, config);
+    #[cfg(windows)]
+    if let Ok(report) = &mut result {
+        report.peak = peak();
+    }
+    serde_json::to_writer(io::stdout().lock(), &result)?;
+    Ok(())
+}
+pub fn run(
+    source: String,
+    stdin: String,
+    config: Option<serde_json::Value>,
+    cancelled: impl Fn() -> bool,
+) -> io::Result<Vec<u8>> {
+    let profiling = config.is_some();
     let start = Instant::now();
     let mut command = Command::new(std::env::current_exe()?);
     #[cfg(windows)]
@@ -33,7 +73,11 @@ pub fn run(source: String, stdin: String, cancelled: impl Fn() -> bool) -> io::R
         command.creation_flags(0x08000000);
     }
     let mut child = command
-        .arg("--interpret-input")
+        .arg(if profiling {
+            "--profile"
+        } else {
+            "--interpret-input"
+        })
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -47,14 +91,18 @@ pub fn run(source: String, stdin: String, cancelled: impl Fn() -> bool) -> io::R
         .take()
         .ok_or_else(|| io::Error::other("出力エラー"))?;
     let reader = thread::spawn(move || {
-        serde_json::to_writer(&mut input, &(source, stdin))?;
+        if let Some(options) = config {
+            serde_json::to_writer(&mut input, &(source, stdin, options))?;
+        } else {
+            serde_json::to_writer(&mut input, &(source, stdin))?;
+        }
         drop(input);
         let mut bytes = Vec::new();
         output.take(32 * 1024 * 1024).read_to_end(&mut bytes)?;
         Ok::<_, io::Error>(bytes)
     });
     loop {
-        if cancelled() || start.elapsed() > Duration::from_secs(5) {
+        if cancelled() || start.elapsed() > Duration::from_secs(if profiling { 14 } else { 5 }) {
             let _ = child.kill();
             let _ = child.wait();
             return Err(io::Error::other(

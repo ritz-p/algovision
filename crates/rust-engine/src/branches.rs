@@ -70,15 +70,36 @@ impl Machine<'_> {
         m: &syn::ExprMatch,
         tail: Option<bool>,
     ) -> Result<Option<Value>> {
-        let subject = self.eval(&m.expr)?;
+        let tuple = matches!(&*m.expr, Expr::Tuple(_))
+            || ident(&m.expr).is_ok_and(|name| {
+                self.variable(&name, m.span())
+                    .is_ok_and(|v| matches!(v.shape, Shape::Tuple(_)))
+            });
+        let subject = if tuple {
+            self.initializer(&m.expr)?.0
+        } else {
+            self.eval(&m.expr)?
+        };
         for arm in &m.arms {
             let s = arm.pat.span();
-            if arm.guard.is_some() {
-                return Err(err(s, "match のガード式は未対応です"));
-            }
-            let mut bind = None;
+            let mut bind = Vec::new();
             let result = match (&arm.pat, &subject) {
                 (Pat::Wild(_), _) => true,
+                (Pat::Tuple(t), Value::Array(items)) if tuple && t.elems.len() == items.len() => {
+                    let mut yes = true;
+                    for (p, &x) in t.elems.iter().zip(items) {
+                        match p {
+                            Pat::Wild(_) => (),
+                            Pat::Ident(_) => bind.push((binding(p)?, x)),
+                            _ => yes &= self.integer_pattern(p, x)?,
+                        }
+                    }
+                    yes
+                }
+                (p @ Pat::Ident(_), Value::Int(x)) => {
+                    bind.push((binding(p)?, *x));
+                    true
+                }
                 (p @ (Pat::Range(_) | Pat::Or(_)), Value::Int(x)) => self.integer_pattern(p, *x)?,
                 (Pat::Lit(l), _) => self.eval(&Expr::Lit(l.clone()))? == subject,
                 (Pat::Ident(id), Value::Optional(x)) if id.ident == "None" => x.is_none(),
@@ -89,12 +110,15 @@ impl Machine<'_> {
                         Value::Outcome(x) if t.path.is_ident("Err") => x.err(),
                         _ => return Err(err(s, "値とパターンの型が異なります")),
                     };
-                    if let Some(x) = value {
-                        if !matches!(t.elems[0], Pat::Wild(_)) {
-                            bind = Some((binding(&t.elems[0])?, x))
+                    match (value, &t.elems[0]) {
+                        (None, _) => false,
+                        (Some(_), Pat::Wild(_)) => true,
+                        (Some(x), p @ Pat::Ident(_)) => {
+                            bind.push((binding(p)?, x));
+                            true
                         }
+                        (Some(x), p) => self.integer_pattern(p, x)?,
                     }
-                    value.is_some()
                 }
                 _ => return Err(err(s, "未対応の match パターンです")),
             };
@@ -102,7 +126,7 @@ impl Machine<'_> {
             if !result {
                 continue;
             }
-            let selected = self.events.len();
+            let mut selected = self.events.len();
             let outer = self.guard.replace(selected);
             self.sequence += 1;
             let id = self.sequence;
@@ -110,8 +134,8 @@ impl Machine<'_> {
                 id,
                 ..Default::default()
             });
-            let bound = bind.is_some();
-            if let Some(((name, mutable), x)) = bind {
+            let bound = !bind.is_empty();
+            for ((name, mutable), x) in bind {
                 self.declare(
                     name,
                     Variable {
@@ -123,11 +147,31 @@ impl Machine<'_> {
                     s,
                 )?;
             }
+            if let Some((_, condition)) = &arm.guard {
+                if !self.condition(condition)? {
+                    if bound {
+                        self.leave_binding(s)?;
+                    } else {
+                        self.frames.pop();
+                    }
+                    self.guard = outer;
+                    continue;
+                }
+                selected = self.events.len();
+                self.guard = Some(selected);
+            }
             let value = if let Some(tail) = tail {
                 self.statement(&arm.body, tail)?;
                 None
             } else {
-                let value = self.eval(&arm.body)?;
+                let value = if let Expr::Block(b) = &*arm.body {
+                    let [syn::Stmt::Expr(expr, None)] = b.block.stmts.as_slice() else {
+                        return Err(err(s, "値を返す分岐には単一の式を指定してください"));
+                    };
+                    self.eval(expr)?
+                } else {
+                    self.eval(&arm.body)?
+                };
                 // The consumer is emitted after the enclosing guard is restored.
                 // Keep the arm decision on the result, including individual cells.
                 let decision = Origin {

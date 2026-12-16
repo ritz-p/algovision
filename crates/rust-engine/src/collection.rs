@@ -116,8 +116,11 @@ impl Machine<'_> {
                     ))
                 }
             }
-            if values.len() > MAX_ARRAY {
-                return Err(err(s, "配列は合計 1,024 要素までです"));
+            if values.len() > self.array_limit() {
+                return Err(err(
+                    s,
+                    format!("配列は合計 {} 要素までです", self.array_limit()),
+                ));
             }
         }
         if cells.iter().any(|c| !c.is_empty()) {
@@ -132,8 +135,8 @@ impl Machine<'_> {
         let v = self.eval_element(&r.expr)?;
         let n = self.index(&r.len)?;
         match v {
-            Value::Int(x) if n <= MAX_ARRAY => Ok(Value::Array(vec![x; n])),
-            Value::Array(row) if !row.is_empty() && n <= MAX_ARRAY / row.len() => {
+            Value::Int(x) if n <= self.array_limit() => Ok(Value::Array(vec![x; n])),
+            Value::Array(row) if !row.is_empty() && n <= self.array_limit() / row.len() => {
                 if self.pending.cells.len() == row.len() {
                     self.pending.cells = self
                         .pending
@@ -151,7 +154,10 @@ impl Machine<'_> {
             }
             _ => Err(err(
                 r.span(),
-                "配列は合計 1,024 要素までです。空の行や三次元以上には未対応です",
+                format!(
+                    "配列は合計 {} 要素までです。空の行や三次元以上には未対応です",
+                    self.array_label()
+                ),
             )),
         }
     }

@@ -429,6 +429,7 @@ impl Machine<'_> {
         for arg in &m.args {
             params.push(self.integer(arg)?)
         }
+        let limit = self.array_limit();
         let var = self.writable(&name, s)?;
         let Value::Array(a) = &mut var.value else {
             return Err(err(s, "配列が必要です"));
@@ -443,8 +444,8 @@ impl Machine<'_> {
                 Action::ArraySwap { name, left, right }
             }
             ("push", [v]) if !var.fixed => {
-                if a.len() >= MAX_ARRAY {
-                    return Err(err(s, "配列は 1,024 要素までです"));
+                if a.len() >= limit {
+                    return Err(err(s, format!("配列は {limit} 要素までです")));
                 }
                 a.push(*v);
                 Action::ArrayWrite {
@@ -525,7 +526,12 @@ impl Machine<'_> {
                         format!("{:?}", data.chunks(cols).collect::<Vec<_>>())
                     }
                 });
-                if text.len() > 32768 {
+                let output_limit = if self.profile.is_some() {
+                    1024 * 1024
+                } else {
+                    32768
+                };
+                if text.len() > output_limit {
                     return Err(err(m.span(), "出力が長すぎます"));
                 }
             }

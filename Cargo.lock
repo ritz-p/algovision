@@ -2188,6 +2188,7 @@ version = "0.1.0"
 dependencies = [
  "algovision-trace",
  "proc-macro2",
+ "serde",
  "serde_json",
  "syn 2.0.119",
 ]

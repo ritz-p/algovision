@@ -236,6 +236,32 @@ impl Machine<'_> {
         let mut stages = vec![];
         let mut source = &*m.receiver;
         while let Expr::MethodCall(stage) = source {
+            if (stage.method == "skip" || stage.method == "take") && stage.args.len() == 1 {
+                let mut inner = &*stage.receiver;
+                while let Expr::MethodCall(adaptor) = inner {
+                    if adaptor.method != "skip" && adaptor.method != "take" {
+                        break;
+                    }
+                    inner = &adaptor.receiver;
+                }
+                if matches!(inner,Expr::MethodCall(c) if matches!(c.method.to_string().as_str(),"map"|"filter"|"filter_map"|"take_while"|"skip_while"))
+                {
+                    let Expr::Lit(lit) = &stage.args[0] else {
+                        return Err(err(s, "回数には整数リテラルが必要です"));
+                    };
+                    let syn::Lit::Int(k) = &lit.lit else {
+                        return Err(err(s, "回数には整数が必要です"));
+                    };
+                    stages.push((
+                        stage.method.to_string(),
+                        None,
+                        false,
+                        k.base10_parse::<usize>().map_err(syntax)?,
+                    ));
+                    source = &stage.receiver;
+                    continue;
+                }
+            }
             if !matches!(
                 stage.method.to_string().as_str(),
                 "filter" | "map" | "filter_map" | "take_while" | "skip_while"
@@ -248,7 +274,7 @@ impl Machine<'_> {
             if stage.args.len() != 1 || c.inputs.len() != 1 || c.asyncness.is_some() {
                 return Err(err(s, "引数 1 個のクロージャに対応しています"));
             }
-            stages.push((stage.method.to_string(), c, false));
+            stages.push((stage.method.to_string(), Some(c), false, 0));
             source = &stage.receiver;
         }
         let pairs = self.pairs(source)?;
@@ -264,7 +290,7 @@ impl Machine<'_> {
             }
             if stages
                 .last()
-                .is_some_and(|(op, _, _)| op != "map" && op != "filter_map")
+                .is_some_and(|(op, ..)| op != "map" && op != "filter_map")
             {
                 return Err(err(
                     s,
@@ -282,6 +308,12 @@ impl Machine<'_> {
         let mut outer = std::mem::take(&mut self.pending);
         let mut stop = false;
         for i in indices {
+            if stages
+                .iter()
+                .any(|(op, _, _, remaining)| op == "take" && *remaining == 0)
+            {
+                break;
+            }
             self.pending = Inputs::default();
             let mut pair = pairs
                 .as_ref()
@@ -293,7 +325,17 @@ impl Machine<'_> {
                 self.iter_read(&name, i, s)?
             };
             let mut keep = true;
-            for (op, c, skipped) in stages.iter_mut().rev() {
+            for (op, c, skipped, remaining) in stages.iter_mut().rev() {
+                let Some(c) = c else {
+                    if *remaining > 0 {
+                        *remaining -= 1;
+                        if op == "skip" {
+                            keep = false;
+                            break;
+                        }
+                    }
+                    continue;
+                };
                 if *skipped {
                     continue;
                 }

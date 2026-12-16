@@ -59,3 +59,68 @@ fn main() {
 ` + sort,
   },
 ];
+export const labExamples = [
+  {
+    title: "行ごとの読み込み",
+    stdin: "12\n5\n8\n",
+    source: `use std::io::{self, BufRead};
+
+fn main() {
+    let mut total = 0;
+    for line in io::stdin().lock().lines() {
+        let s = line.unwrap();
+        let n: i32 = s.parse().unwrap();
+        total += n;
+    }
+    println!("{}", total);
+}
+`,
+  },
+  {
+    title: "辺リストと木",
+    stdin: "6 5\n1 2\n1 3\n2 4\n2 5\n3 6\n",
+    source: `use proconio::{input, marker::Usize1};
+
+fn main() {
+    input! { n: usize, m: usize }
+    let mut degree = vec![0; n];
+    for _ in 0..m {
+        input! { a: Usize1, b: Usize1 }
+        degree[a] += 1;
+        degree[b] += 1;
+    }
+    println!("{:?}", degree);
+}
+`,
+  },
+  {
+    title: "可変長配列",
+    stdin: "3\n2 7 4\n0\n3 1 2 3\n",
+    source: `use proconio::input;
+
+fn main() {
+    input! { n: usize, rows: [[i32]; n] }
+    for i in 0..n {
+        let mut total = 0;
+        for j in 0..rows[i].len() {
+            total += rows[i][j];
+        }
+        println!("{}", total);
+    }
+}
+`,
+  },
+  {
+    title: "文字列配列",
+    stdin: "3\n東京\n大阪\n札幌\n",
+    source: `use proconio::input;
+
+fn main() {
+    input! { n: usize, cities: [String; n] }
+    for i in 0..n {
+        println!("{}", cities[i]);
+    }
+}
+`,
+  },
+];

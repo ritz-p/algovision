@@ -33,7 +33,7 @@ impl Machine<'_> {
                         Expr::Array(_) | Expr::Repeat(_) => true,
                         Expr::Path(p) if p.path.is_ident("None") => false,
                         Expr::MethodCall(m) if m.method == "clone" => {
-                            self.variable(&ident(&m.receiver)?, s)?.fixed
+                            self.variable(&ident(clone_source(&m.receiver))?, s)?.fixed
                         }
                         Expr::Path(_) => self.variable(&ident(&init.expr)?, s)?.fixed,
                         _ => false,
@@ -191,9 +191,16 @@ impl Machine<'_> {
                 let (pat, call) = super::containers::queue_loop(w).ok_or_else(|| {
                     err(
                         s,
-                        "while let は Some(x) = queue.pop_front() / pop_back() / heap.pop() に対応しています",
+                        "while let は Some(x) = queue.pop_front() / pop_back() / heap.pop() / lines.next() に対応しています",
                     )
                 })?;
+                if call.method == "next" {
+                    if !self.is_lines(&call.receiver) {
+                        return Err(err(s, "lines() のイテレータが必要です"));
+                    }
+                    self.writable(&ident(&call.receiver)?, s)?;
+                    return self.lines_loop(pat, &w.body, s, false);
+                }
                 let name = ident(&call.receiver)?;
                 let shape = &self.writable(&name, s)?.shape;
                 if !(call.method == "pop" && *shape == Shape::Heap
@@ -310,7 +317,7 @@ impl Machine<'_> {
             self.pending.operands = operands;
             let mut v = match self.variable(&name, s)?.shape {
                 Shape::Map => return Err(err(s, "HashMap の更新は insert を使用してください")),
-                Shape::Chars => match value {
+                Shape::Chars | Shape::Segments(RowKind::Chars, _) => match value {
                     Value::Character(c) if op.is_none() => c as i64,
                     _ => return Err(err(s, "Chars の要素には文字を代入してください")),
                 },
@@ -483,14 +490,17 @@ impl Machine<'_> {
                 let arg = iter
                     .next()
                     .ok_or_else(|| err(m.span(), "println! の引数が不足しています"))?;
-                text.push_str(&match self.eval(arg)? {
+                let (value, shape) = self.eval_shaped(arg)?;
+                text.push_str(&match value {
                     Value::Text(t) => t,
                     Value::Character(c) => c.to_string(),
                     Value::Int(i) => i.to_string(),
                     Value::Bool(b) => b.to_string(),
                     Value::Optional(v) => format!("{v:?}"),
                     Value::Outcome(v) => format!("{v:?}"),
-                    Value::Array(a) => format!("{a:?}"),
+                    Value::Array(a) => {
+                        Self::segment_debug(&shape, &a).unwrap_or_else(|| format!("{a:?}"))
+                    }
                     Value::Matrix { data, cols } => {
                         format!("{:?}", data.chunks(cols).collect::<Vec<_>>())
                     }

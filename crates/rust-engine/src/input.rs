@@ -12,6 +12,8 @@ pub(super) struct Cursor {
     data: Arc<str>,
     offset: usize,
     ascii: bool,
+    base: Option<usize>,
+    span: Option<[usize; 2]>,
 }
 impl Cursor {
     pub fn new(s: &str, ascii: bool) -> Self {
@@ -19,7 +21,27 @@ impl Cursor {
             data: s.into(),
             offset: 0,
             ascii,
+            base: Some(0),
+            span: None,
         }
+    }
+    pub fn split(text: &str, ascii: bool, base: Option<usize>) -> Self {
+        Self {
+            base,
+            ..Self::new(text, ascii)
+        }
+    }
+    pub fn take_span(&mut self) -> Option<[usize; 2]> {
+        self.span.take()
+    }
+    pub fn include(&mut self, span: Option<[usize; 2]>) {
+        if let Some([a, b]) = span {
+            self.span = Some(self.span.map_or([a, b], |[x, y]| [x.min(a), y.max(b)]));
+        }
+    }
+    pub fn start_of(&self, text: &str, end: usize) -> Option<usize> {
+        let start = end.checked_sub(text.len())?;
+        (self.data.get(start..end) == Some(text)).then_some(start)
     }
     pub fn read(&mut self, line: bool) -> String {
         let rest = &self.data[self.offset..];
@@ -28,6 +50,9 @@ impl Cursor {
         } else {
             rest.len()
         };
+        if end > 0 {
+            self.span = Some([self.offset, self.offset + end]);
+        }
         self.offset += end;
         rest[..end].to_owned()
     }
@@ -42,7 +67,14 @@ impl Cursor {
         let rest = self.data[self.offset..].trim_start_matches(sep);
         let end = rest.find(sep).unwrap_or(rest.len());
         self.offset = self.data.len() - rest.len() + end;
-        (end > 0).then_some(&rest[..end])
+        if end == 0 {
+            return None;
+        }
+        if let Some(base) = self.base {
+            let to = base + self.offset;
+            self.span = Some([self.span.map_or(to - end, |r| r[0]), to]);
+        }
+        Some(&rest[..end])
     }
 }
 pub fn path(p: &syn::Path) -> String {
@@ -185,77 +217,100 @@ impl Machine<'_> {
         if level > 2 {
             return Err(err(s, "標準入力は二次元までです"));
         }
-        let value =
-            match t {
-                Type::Path(p) => {
-                    *budget = budget
-                        .checked_sub(1)
-                        .ok_or_else(|| err(s, "標準入力は配列ごとに 1024 要素までです"))?;
-                    let token = self
+        let value = match t {
+            Type::Path(p) => {
+                *budget = budget
+                    .checked_sub(1)
+                    .ok_or_else(|| err(s, "標準入力は配列ごとに 1024 要素までです"))?;
+                let token = self
+                    .stdin
+                    .word()
+                    .ok_or_else(|| err(s, "標準入力が不足しています"))?;
+                scalar(token, &path(&p.path), s)?
+            }
+            Type::Tuple(tuple) => {
+                if tuple.elems.is_empty() || tuple.elems.len() > 64 {
+                    return Err(err(s, "整数タプルは 1 ～ 64 個です"));
+                }
+                let mut values = vec![];
+                for ty in &tuple.elems {
+                    let (Value::Int(n), _) = self.input_field(ty, level + 1, budget)? else {
+                        return Err(err(s, "整数タプルが必要です"));
+                    };
+                    values.push(n)
+                }
+                return Ok((Value::Array(values), Shape::Tuple(tuple.elems.len())));
+            }
+            Type::Array(_) | Type::Slice(_) => {
+                if level >= 2 {
+                    return Err(err(s, "二次元を超える配列です"));
+                }
+                let (count, ty) = if let Type::Array(a) = t {
+                    (self.index(&a.len)?, &*a.elem)
+                } else if let Type::Slice(a) = t {
+                    let size = self
                         .stdin
                         .word()
-                        .ok_or_else(|| err(s, "標準入力が不足しています"))?;
-                    scalar(token, &path(&p.path), s)?
+                        .and_then(|w| w.parse().ok())
+                        .ok_or_else(|| err(s, "標準入力に配列長が必要です"))?;
+                    (size, &*a.elem)
+                } else {
+                    unreachable!()
+                };
+                if count > MAX_ARRAY {
+                    return Err(err(s, "配列の長さは 1024 以内にしてください"));
                 }
-                Type::Tuple(tuple) => {
-                    if tuple.elems.is_empty() || tuple.elems.len() > 64 {
-                        return Err(err(s, "整数タプルは 1 ～ 64 個です"));
+                let kind = match ty {
+                    Type::Path(p) if path(&p.path) == "String" => RowKind::Text,
+                    Type::Path(p)
+                        if matches!(
+                            path(&p.path).as_str(),
+                            "Chars" | "proconio::marker::Chars"
+                        ) =>
+                    {
+                        RowKind::Chars
                     }
-                    let mut values = vec![];
-                    for ty in &tuple.elems {
-                        let (Value::Int(n), _) = self.input_field(ty, level + 1, budget)? else {
-                            return Err(err(s, "整数タプルが必要です"));
-                        };
-                        values.push(n)
-                    }
-                    return Ok((Value::Array(values), Shape::Tuple(tuple.elems.len())));
-                }
-                Type::Array(_) | Type::Slice(_) => {
-                    if level >= 2 {
-                        return Err(err(s, "二次元を超える配列です"));
-                    }
-                    let (count, ty) = if let Type::Array(a) = t {
-                        (self.index(&a.len)?, &*a.elem)
-                    } else if let Type::Slice(a) = t {
-                        let size = self
-                            .stdin
-                            .word()
-                            .and_then(|w| w.parse().ok())
-                            .ok_or_else(|| err(s, "標準入力に配列長が必要です"))?;
-                        (size, &*a.elem)
-                    } else {
-                        unreachable!()
-                    };
-                    if count > MAX_ARRAY {
-                        return Err(err(s, "配列の長さは 1024 以内にしてください"));
-                    }
-                    let mut data = vec![];
-                    let mut cols = None;
-                    for _ in 0..count {
-                        match self.input_field(ty, level + 1, budget)?.0 {
-                            Value::Int(n) if cols.is_none() => data.push(n),
-                            Value::Array(row)
-                                if level == 0
-                                    && !row.is_empty()
-                                    && data.len() + row.len() <= MAX_ARRAY
-                                    && *cols.get_or_insert(row.len()) == row.len() =>
-                            {
-                                data.extend(row)
-                            }
-                            _ => return Err(err(
-                                s,
-                                "整数配列または長さが等しい行列（合計 1024 要素以内）が必要です",
-                            )),
+                    _ => RowKind::Numbers,
+                };
+                let mut data = vec![];
+                let mut offsets = vec![0];
+                for _ in 0..count {
+                    match self.input_field(ty, level + 1, budget)?.0 {
+                        Value::Int(n) => {
+                            data.push(n);
+                            continue;
                         }
+                        Value::Array(row) if level == 0 => data.extend(row),
+                        Value::Text(word) if level == 0 => {
+                            data.extend(word.chars().map(|c| c as i64))
+                        }
+                        _ => return Err(err(s, "整数・文字列または二次元の配列が必要です")),
                     }
-                    if let Some(cols) = cols {
-                        Value::Matrix { data, cols }
-                    } else {
-                        Value::Array(data)
+                    if data.len() > MAX_ARRAY {
+                        return Err(err(s, "配列は合計 1024 要素以内です"));
                     }
+                    offsets.push(data.len());
                 }
-                _ => return Err(err(s, "未対応の input! の指定です")),
-            };
+                let grouped = level == 0
+                    && (offsets.len() > 1
+                        || kind != RowKind::Numbers
+                        || matches!(ty, Type::Array(_) | Type::Slice(_)));
+                if grouped {
+                    let cols = offsets.get(1).copied().unwrap_or(0);
+                    if kind == RowKind::Text
+                        || matches!(ty, Type::Slice(_))
+                        || cols == 0
+                        || offsets.windows(2).any(|w| w[1] - w[0] != cols)
+                    {
+                        return Ok((Value::Array(data), Shape::Segments(kind, offsets)));
+                    }
+                    Value::Matrix { data, cols }
+                } else {
+                    Value::Array(data)
+                }
+            }
+            _ => return Err(err(s, "未対応の input! の指定です")),
+        };
         let element = match t {
             Type::Array(a) => &*a.elem,
             Type::Slice(a) => &*a.elem,

@@ -110,6 +110,9 @@ pub struct Flow {
 }
 #[derive(Debug, Serialize)]
 pub struct Event {
+    /// Half-open UTF-8 byte range in the original standard input.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_span: Option<[usize; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flow: Option<Flow>,
     pub step: usize,

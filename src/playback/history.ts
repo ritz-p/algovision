@@ -87,6 +87,11 @@ export function apply(s: State, e: Event) {
         name: e.name,
         value,
         cols: matrix?.cols,
+        rowOffsets:
+          e.kind === "ArrayCreated" &&
+          ["Vec<String>", "Vec<Vec<int>>", "Vec<Vec<char>>"].includes(type)
+            ? e.hint?.fields.labels.split(",").map(Number)
+            : undefined,
         cells: Array.isArray(value)
           ? value.map((_, index) => ({ step: e.step, index }))
           : undefined,

@@ -140,6 +140,21 @@ impl Machine<'_> {
         self.eval_with_hint(e, None)
     }
     pub(super) fn eval_with_hint(&mut self, e: &Expr, hint: Option<&str>) -> Result<Value> {
+        self.eval_into(e, hint, None)
+    }
+    // Bindings and debug output need the shape of the actual result. Carry it
+    // through transparent wrappers without evaluating range bounds twice.
+    pub(super) fn eval_shaped(&mut self, e: &Expr) -> Result<(Value, Shape)> {
+        let mut shape = Shape::Plain;
+        let value = self.eval_into(e, None, Some(&mut shape))?;
+        Ok((value, shape))
+    }
+    fn eval_into(
+        &mut self,
+        e: &Expr,
+        hint: Option<&str>,
+        shape: Option<&mut Shape>,
+    ) -> Result<Value> {
         if let Expr::MethodCall(m) = e {
             if let Some(value) = self.io_value(m, hint)? {
                 return Ok(value);
@@ -164,13 +179,13 @@ impl Machine<'_> {
                 if r.mutability.is_none()
                     && matches!(&*r.expr,Expr::Index(i) if matches!(&*i.index,Expr::Range(_))) =>
             {
-                self.eval(&r.expr)
+                self.eval_into(&r.expr, None, shape)
             }
             Expr::Index(i) if matches!(&*i.index, Expr::Range(_)) => {
                 let Expr::Range(r) = &*i.index else {
                     unreachable!()
                 };
-                self.slice_value(i, r)
+                self.slice_value(i, r, shape)
             }
             Expr::Call(c) if matches!(&*c.func,Expr::Path(p) if p.path.segments.len()==2&&p.path.segments[0].ident=="String") =>
             {
@@ -203,11 +218,14 @@ impl Machine<'_> {
                 self.transform(m)
             }
             Expr::MethodCall(m) if m.args.is_empty() && m.method == "clone" => {
-                let name = ident(&m.receiver)?;
-                if !matches!(self.variable(&name, s)?.shape, Shape::Plain | Shape::Chars) {
+                let name = ident(clone_source(&m.receiver))?;
+                if !matches!(
+                    self.variable(&name, s)?.shape,
+                    Shape::Plain | Shape::Chars | Shape::Segments(..)
+                ) {
                     return Err(err(s, "通常の変数のみ複製できます"));
                 }
-                let v = self.eval(&m.receiver)?;
+                let v = self.eval_into(&m.receiver, None, shape)?;
                 if matches!(v, Value::Array(_) | Value::Matrix { .. }) {
                     self.capture_row(&name);
                 }
@@ -222,7 +240,7 @@ impl Machine<'_> {
                 }
             }
             Expr::MethodCall(m) if m.args.is_empty() && m.method == "to_vec" => {
-                match self.eval(&m.receiver)? {
+                match self.eval_into(&m.receiver, None, shape)? {
                     v @ Value::Array(_) => Ok(v),
                     _ => Err(err(s, "配列が必要です")),
                 }
@@ -244,7 +262,7 @@ impl Machine<'_> {
             {
                 self.pipeline(m)
             }
-            Expr::Paren(p) => self.eval_with_hint(&p.expr, hint),
+            Expr::Paren(p) => self.eval_into(&p.expr, hint, shape),
             Expr::Unary(u) => match u.op {
                 syn::UnOp::Deref(_) => match &*u.expr {
                     Expr::Path(_)
@@ -287,7 +305,13 @@ impl Machine<'_> {
             Expr::Path(_) => {
                 let name = ident(e)?;
                 self.note(&name, None);
-                Ok(self.variable(&name, s)?.value.clone())
+                let var = self.variable(&name, s)?;
+                if let Some(dest) = shape {
+                    if var.shape != Shape::Reference {
+                        *dest = var.shape.clone();
+                    }
+                }
+                Ok(var.value.clone())
             }
             Expr::Array(a) => self.list(a.elems.iter(), s),
             Expr::Call(c)
@@ -332,6 +356,10 @@ impl Machine<'_> {
                 Ok(Value::Int(value))
             }
             Expr::Index(i) => {
+                if let Some(name) = self.segment_name(&i.expr) {
+                    let r = self.index(&i.index)?;
+                    return self.read_segment(&name, r, s);
+                }
                 let ((name, index), address) = self.address_inputs(|vm| vm.cell(i))?;
                 let data = match &self.variable(&name, s)?.value {
                     Value::Array(data) | Value::Matrix { data, .. } => data,
@@ -340,7 +368,10 @@ impl Machine<'_> {
                 let value = *data
                     .get(index)
                     .ok_or_else(|| err(s, format!("添字 {index} は配列の範囲外です")))?;
-                let is_char = self.variable(&name, s)?.shape == Shape::Chars;
+                let is_char = matches!(
+                    self.variable(&name, s)?.shape,
+                    Shape::Chars | Shape::Segments(RowKind::Chars, _)
+                );
                 self.emit_with_address(s, Action::ArrayRead { name, index, value }, Some(address))?;
                 if is_char {
                     return u32::try_from(value)

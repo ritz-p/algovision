@@ -379,7 +379,38 @@ function Plot({ v, event: currentEvent, info, mode }: ViewProps) {
   );
 }
 
+function InputRows({ v, event }: ViewProps) {
+  const offsets = v.rowOffsets!;
+  const active = highlights(event, v.name);
+  return (
+    <div className="input-rows" aria-label="入力配列の行">
+      {offsets.slice(1).map((end, row) => {
+        const start = offsets[row];
+        return (
+          <div key={row}>
+            <small>[{row}]</small>
+            {start === end ? (
+              <i>空</i>
+            ) : (
+              v.value.slice(start, end).map((n, i) => (
+                <span
+                  key={i}
+                  className={active.includes(start + i) ? "reading" : ""}
+                  title={v.name + "[" + row + "][" + i + "]"}
+                >
+                  {v.type === "Vec<Vec<int>>" ? n : String.fromCodePoint(n)}
+                </span>
+              ))
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 function Drawing(props: ViewProps) {
+  if (props.v.rowOffsets && props.mode === "cells")
+    return <InputRows {...props} />;
   switch (props.mode) {
     case "access":
       return <AccessMap v={props.v} />;
@@ -541,10 +572,13 @@ export function ArrayView({
     arrays.find((v) => v.name === spec?.name) ??
     arrays.find((v) => highlights(event, v.name).length) ??
     arrays[0];
-  const bound = v ? frame?.byName.get(v.name) : undefined;
-  const mode = override || bound?.mode || (v?.cols ? "grid" : "bars");
+  const bound = v && !v.rowOffsets ? frame?.byName.get(v.name) : undefined;
+  const mode =
+    override ||
+    (v?.rowOffsets ? "cells" : bound?.mode || (v?.cols ? "grid" : "bars"));
   const info = overlay(vars, bound);
   const algo =
+    !v?.rowOffsets &&
     !override &&
     bound?.origin === "auto" &&
     Object.hasOwn(algorithms, bound.fields.algorithm)
@@ -689,7 +723,9 @@ export function ArrayView({
                   ? "セグメント木"
                   : info.red.length && !override
                     ? "赤黒木"
-                    : modes[mode]}
+                    : v?.rowOffsets && mode === "cells"
+                      ? "行別表示"
+                      : modes[mode]}
             </span>
             <ChevronDown size={14} />
             <select

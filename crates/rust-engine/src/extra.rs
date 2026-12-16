@@ -197,7 +197,21 @@ impl Machine<'_> {
         Ok(value)
     }
     pub(super) fn iterate(&mut self, f: &syn::ExprForLoop) -> Result<()> {
+        if let Some(name) = self.segment_iterator(&f.expr) {
+            return self.segment_loop(f, &name);
+        }
+        if self.is_lines(&f.expr) {
+            return self.lines_loop(&f.pat, &f.body, f.span(), false);
+        }
         if let Expr::MethodCall(m) = &*f.expr {
+            if self.is_lines(&m.receiver)
+                && ((m.method == "flatten" && m.args.is_empty())
+                    || (m.method == "map_while"
+                        && m.args.len() == 1
+                        && matches!(&m.args[0],Expr::Path(p) if input::path(&p.path)=="Result::ok")))
+            {
+                return self.lines_loop(&f.pat, &f.body, f.span(), true);
+            }
             if m.method == "chars" {
                 return self.character_loop(f, m);
             }

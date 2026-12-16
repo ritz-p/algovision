@@ -6,7 +6,10 @@ pub(super) enum Shape {
     Plain,
     Words(input::Cursor, Option<String>),
     Reader,
+    Lines,
+    LineResult,
     Chars,
+    Segments(RowKind, Vec<usize>),
     Reference,
     Map,
     Deque,
@@ -20,6 +23,16 @@ pub(super) enum Shape {
 impl Shape {
     pub fn hint(&self, defs: &HashMap<String, Vec<String>>) -> Option<ViewHint> {
         let (mode, reason, kind, labels) = match self {
+            Self::Segments(kind, offsets) => (
+                "cells",
+                "入力された行の区切り",
+                kind.label(),
+                offsets
+                    .iter()
+                    .map(usize::to_string)
+                    .collect::<Vec<_>>()
+                    .join(","),
+            ),
             Self::Heap => (
                 "heap",
                 "BinaryHeap の最大値を根に保持",
@@ -236,21 +249,7 @@ impl Machine<'_> {
         if matches!(e,Expr::Path(p) if p.path.is_ident("None")) {
             return Ok((Value::Optional(None), Shape::Plain));
         }
-        let shape = match e {
-            Expr::Path(_) => match self.variable(&ident(e)?, s)?.shape.clone() {
-                Shape::Reference => Shape::Plain,
-                k => k,
-            },
-            Expr::MethodCall(m)
-                if m.method == "clone"
-                    && m.args.is_empty()
-                    && self.variable(&ident(&m.receiver)?, s)?.shape == Shape::Chars =>
-            {
-                Shape::Chars
-            }
-            _ => Shape::Plain,
-        };
-        Ok((self.eval(e)?, shape))
+        self.eval_shaped(e)
     }
     pub fn field(&self, f: &syn::ExprField) -> Result<(String, usize)> {
         let n = ident(&f.base)?;
@@ -304,7 +303,12 @@ impl Machine<'_> {
             self.note(&name, None);
         }
         if op == "is_empty" && args.is_empty() && !unwrap && !matches!(shape, Shape::Record(_)) {
-            return Ok(Some(Value::Bool(self.array(&name, s)?.is_empty())));
+            let empty = match shape {
+                // The initial zero offset is present even when there are no rows.
+                Shape::Segments(_, offsets) => offsets.len() == 1,
+                _ => self.array(&name, s)?.is_empty(),
+            };
+            return Ok(Some(Value::Bool(empty)));
         }
         if matches!(shape, Shape::Heap | Shape::Set) {
             return self.extra_method(m, &name, shape, unwrap);
@@ -445,7 +449,10 @@ pub(super) fn queue_loop(w: &syn::ExprWhile) -> Option<(&syn::Pat, &syn::ExprMet
     if pat.path.is_ident("Some")
         && pat.elems.len() == 1
         && call.args.is_empty()
-        && (call.method == "pop_front" || call.method == "pop_back" || call.method == "pop")
+        && (call.method == "pop_front"
+            || call.method == "pop_back"
+            || call.method == "pop"
+            || call.method == "next")
     {
         return Some((&pat.elems[0], call));
     }

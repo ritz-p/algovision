@@ -57,6 +57,7 @@ type Session = {
   load: (index: number, example?: { source: string; stdin: string }) => void;
   run: (preview?: boolean) => Promise<void>;
   stop: () => void;
+  pauseForInput: () => void;
   toggle: () => void;
   seek: (step: number) => void;
   tick: () => void;
@@ -278,6 +279,10 @@ export const useSession = create<Session>((set, get) => ({
           error: { line: 1, column: 1, message: String(error) },
         });
     }
+  },
+  pauseForInput() {
+    generation++;
+    set({ playing: false });
   },
   stop() {
     generation++;

@@ -90,6 +90,14 @@ export async function verified(json: string, verify = execute) {
     (JSON.stringify(data.events) !==
       JSON.stringify(data.version === 2 ? pack(result.Ok) : result.Ok) &&
       !(
+        data.stdin &&
+        JSON.stringify(data.events) ===
+          JSON.stringify(
+            data.version === 2 ? pack(result.Ok) : result.Ok,
+            (key, v) => (key === "input_span" ? undefined : v),
+          )
+      ) &&
+      !(
         data.version === 1 &&
         JSON.stringify(data.events) ===
           JSON.stringify(result.Ok, (key, v) =>

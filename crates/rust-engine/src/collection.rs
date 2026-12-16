@@ -11,6 +11,16 @@ impl Machine<'_> {
             }
             let r = self.index(&row.index)?;
             let c = self.index(&i.index)?;
+            if let Shape::Segments(kind, offsets) = &self.variable(&name, s)?.shape {
+                if *kind == RowKind::Text {
+                    return Err(err(s, "String は整数で添字参照できません"));
+                }
+                let range = segments::bounds(offsets, r, s)?;
+                if c >= range.len() {
+                    return Err(err(s, "行の範囲外です"));
+                }
+                return Ok((name, range.start + c));
+            }
             if let Value::Matrix { data, cols } = &self.variable(&name, s)?.value {
                 if r >= data.len() / cols || c >= *cols {
                     return Err(err(s, format!("添字 [{r}][{c}] は二次元配列の範囲外です")));
@@ -28,6 +38,7 @@ impl Machine<'_> {
                     .ok_or_else(|| err(s, "キーが見つかりません"))?;
                 return Ok((name, idx));
             }
+            Shape::Segments(..) => return Err(err(s, "行全体への代入は未対応です")),
             Shape::Heap | Shape::Set | Shape::Tuple(_) | Shape::Record(_) => {
                 return Err(err(s, "フィールド名を指定してください"))
             }
@@ -149,13 +160,27 @@ impl Machine<'_> {
         let n = if let Expr::Index(row) = e {
             let r = self.index(&row.index)?;
             self.note(&ident(&row.expr)?, None);
-            match &self.variable(&ident(&row.expr)?, s)?.value {
+            let var = self.variable(&ident(&row.expr)?, s)?;
+            if let Shape::Segments(kind, offsets) = &var.shape {
+                let range = segments::bounds(offsets, r, s)?;
+                let len = if *kind == RowKind::Text {
+                    segments::text(&self.array(&ident(&row.expr)?, s)?[range]).len()
+                } else {
+                    range.len()
+                };
+                return Ok(Value::Int(len as i64));
+            }
+            match &var.value {
                 Value::Matrix { data, cols } if r < data.len() / cols => *cols,
                 _ => return Err(err(s, "二次元配列の行が見つかりません")),
             }
         } else {
             self.note(&ident(e)?, None);
-            match &self.variable(&ident(e)?, s)?.value {
+            let var = self.variable(&ident(e)?, s)?;
+            if let Shape::Segments(_, offsets) = &var.shape {
+                return Ok(Value::Int((offsets.len() - 1) as i64));
+            }
+            match &var.value {
                 Value::Text(t) => t.len(),
                 Value::Array(a) => a.len(),
                 Value::Matrix { data, cols } => data.len() / cols,
@@ -169,6 +194,12 @@ impl Machine<'_> {
         let name = ident(&m.receiver)?;
         if m.args.len() != 1 {
             return Err(err(s, "remove には添字を 1 つ指定してください"));
+        }
+        if matches!(self.variable(&name, s)?.shape, Shape::Segments(..)) {
+            return Err(err(
+                s,
+                "可変長配列や文字列配列の行を remove で削除する操作は未対応です",
+            ));
         }
         let (index, address) = self.address_inputs(|vm| vm.index(&m.args[0]))?;
         let var = self.writable(&name, s)?;

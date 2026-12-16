@@ -1,0 +1,168 @@
+.cases,
+.stdin-graph {
+  width: min(890px, 94vw);
+  max-height: 92vh;
+  padding: 0;
+  border: 1px solid var(--grid);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 20px 65px #0007;
+}
+.cases::backdrop,
+.stdin-graph::backdrop {
+  background: #040815bf;
+}
+.case-row,
+.case-top,
+.case-bottom {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.case-top,
+.case-bottom {
+  padding: 14px 18px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.case-top strong {
+  font-size: 16px;
+}
+.case-top span,
+.cases small {
+  color: var(--muted);
+}
+.case-top button {
+  margin-left: auto;
+}
+.case-body {
+  display: grid;
+  grid-template-columns: 195px minmax(0, 1fr);
+}
+.cases aside {
+  padding: 12px;
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  position: static;
+  width: auto;
+  box-shadow: none;
+}
+.case-list {
+  max-height: 44vh;
+  overflow: auto;
+}
+.case-list button {
+  transition: none;
+  width: 100%;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  padding: 10px;
+}
+.case-list span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.case-list button[aria-pressed="true"] {
+  box-shadow: inset 3px 0 var(--mint);
+  background: #24443f;
+  color: var(--mint);
+}
+.case-detail {
+  background: var(--bg);
+  padding: 18px;
+  min-width: 0;
+}
+.cases input:not([type="checkbox"]),
+.cases textarea,
+.cases pre {
+  min-width: 0;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 9px;
+  user-select: text;
+}
+.case-row input {
+  flex: 1;
+}
+.case-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  margin: 14px 0;
+}
+.case-columns label {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+}
+.cases textarea,
+.cases pre {
+  font: 14px/1.55 var(--mono);
+  overflow: auto;
+  white-space: pre;
+  resize: vertical;
+  width: 100%;
+  height: clamp(86px, 18vh, 195px);
+  display: block;
+  margin: 0;
+}
+.cases pre {
+  height: clamp(70px, 12vh, 130px);
+  margin: 7px 0;
+}
+.cases b[data-status="AC"] {
+  color: var(--mint);
+}
+.cases b[data-status="WA"],
+.cases b[data-status="RE"],
+.case-error {
+  color: var(--red);
+  overflow-wrap: anywhere;
+}
+.case-bottom {
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+  flex-wrap: wrap;
+}
+.case-bottom div {
+  margin-right: auto;
+}
+.case-bottom small {
+  display: block;
+  margin-top: 5px;
+}
+.cases .case-run {
+  background: var(--mint);
+  color: var(--bg);
+  font-weight: 700;
+  padding: 10px 18px;
+}
+.cases button:disabled {
+  opacity: 0.5;
+}
+.cases .case-detail pre {
+  max-height: 24vh;
+}
+.case-detail input[type="checkbox"] {
+  accent-color: var(--mint);
+}
+.case-row button {
+  flex-shrink: 0;
+}
+.case-bottom strong {
+  font-variant-numeric: tabular-nums;
+}
+.cases aside {
+  border-radius: 0;
+  border-top: 0;
+  border-left: 0;
+  border-bottom: 0;
+  background: var(--panel);
+}

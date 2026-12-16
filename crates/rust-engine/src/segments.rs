@@ -172,6 +172,9 @@ impl Machine<'_> {
         }
     }
     pub(super) fn segment_debug(shape: &Shape, data: &[i64]) -> Option<String> {
+        if *shape == Shape::Chars {
+            return Some(format!("{:?}", text(data).chars().collect::<Vec<_>>()));
+        }
         let Shape::Segments(kind, offsets) = shape else {
             return None;
         };
@@ -208,13 +211,7 @@ impl Machine<'_> {
             self.pending = Inputs::default();
             self.emit(s, Action::LoopIteration)?;
             let row = self.read_segment(name, i, s)?;
-            self.push_binding(&f.pat, row)?;
-            if chars {
-                let (n, _) = binding(&f.pat)?;
-                if let Some(v) = self.frames.last_mut().and_then(|f| f.vars.get_mut(&n)) {
-                    v.shape = Shape::Chars
-                }
-            }
+            self.push_shaped_item(&f.pat, row, if chars { Shape::Chars } else { Shape::Plain })?;
             self.block(&f.body, false)?;
             self.leave_binding(f.body.brace_token.span.close())?;
             if self.end_iteration() {

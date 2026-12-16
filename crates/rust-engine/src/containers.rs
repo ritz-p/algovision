@@ -25,8 +25,12 @@ pub(super) enum Shape {
     Tree(String),
 }
 impl Shape {
-    pub fn hint(&self, defs: &HashMap<String, Vec<String>>) -> Option<ViewHint> {
+    pub fn hint(&self, defs: &HashMap<String, Vec<String>>, value: &Value) -> Option<ViewHint> {
         let (mode, reason, kind, labels) = match self {
+            Self::Chars if matches!(value, Value::Matrix { .. }) => {
+                ("grid", "文字の二次元配列", "Vec<Vec<char>>", "".into())
+            }
+            Self::Chars => ("cells", "文字配列を一文字ずつ表示", "Vec<char>", "".into()),
             Self::Segments(kind, offsets) => (
                 "cells",
                 "入力された行の区切り",

@@ -95,6 +95,7 @@ impl Machine<'_> {
             return Err(err(t.span(), "タプルの要素数が一致しません"));
         }
         let cells = std::mem::take(&mut self.pending.cells);
+        let mut names = std::collections::HashSet::new();
         for (i, (pat, &v)) in t.elems.iter().zip(values).enumerate() {
             if matches!(pat, Pat::Wild(_)) {
                 continue;
@@ -105,10 +106,13 @@ impl Machine<'_> {
                 pat
             };
             let (name, mutable) = binding(p)?;
+            if !names.insert(name.clone()) {
+                return Err(err(pat.span(), "同じパターンに同名の変数を指定できません"));
+            }
             if let Some(inputs) = cells.get(i) {
                 self.pending.inputs = inputs.clone()
             }
-            self.declare(
+            self.bind_local(
                 name,
                 Variable {
                     shape: Shape::Plain,

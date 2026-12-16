@@ -96,6 +96,8 @@ struct Frame {
     moved: std::collections::HashSet<String>,
     loans: HashMap<String, Vec<bool>>,
     versions: HashMap<String, flow::Writers>,
+    // A hidden &mut parameter still owns the value to copy back on return.
+    hidden_refs: HashMap<String, (Value, Option<Origin>)>,
     vars: HashMap<String, Variable>,
 }
 struct Machine<'a> {
@@ -174,6 +176,16 @@ impl Machine<'_> {
             Action::Output { text } => text.len(),
             _ => 0,
         };
+        let char_cell = match &a {
+            Action::ArrayWrite { name, .. } | Action::ArrayRead { name, .. }
+                if self.profile.is_none() || matches!(a, Action::ArrayWrite { .. }) =>
+            {
+                self.variable(name, s).is_ok_and(|v| {
+                    matches!(v.shape, Shape::Chars | Shape::Segments(RowKind::Chars, _))
+                })
+            }
+            _ => false,
+        };
         if let Some(recorder) = self.profile.as_mut() {
             self.stdin.take_span();
             self.pending = Inputs::default();
@@ -181,7 +193,7 @@ impl Machine<'_> {
                 .budget
                 .checked_sub(cost)
                 .ok_or_else(|| err(s, "累積データ量の上限に達しました"))?;
-            recorder.record(s, &a)?;
+            recorder.record(s, &a, char_cell)?;
             let end = self.frames.len() - usize::from(matches!(a, Action::FunctionReturned { .. }));
             recorder.checkpoint(&self.frames[..end]);
             if recorder.stopped() {
@@ -217,14 +229,14 @@ impl Machine<'_> {
             .checked_sub(cost)
             .ok_or_else(|| err(s, "メモリ使用量の上限に達しました"))?;
         self.events.push(Event {
-            layout: if let Action::VariableChanged { name, .. } = &a {
-                match self.variable(name, s)?.shape {
+            layout: match &a {
+                _ if char_cell => Some("chars".into()),
+                Action::VariableChanged { name, .. } => match self.variable(name, s)?.shape {
                     Shape::MinPairs => Some("minPairs".into()),
                     Shape::Segments(RowKind::Weighted, _) => Some("weighted".into()),
                     _ => None,
-                }
-            } else {
-                None
+                },
+                _ => None,
             },
             row_offsets,
             input_span: self.stdin.take_span(),
@@ -281,6 +293,27 @@ impl Machine<'_> {
             _ => Err(err(s, "整数配列が必要です")),
         }
     }
+    fn bind_local(&mut self, n: String, v: Variable, s: Span) -> Result<()> {
+        // The initializer and its input origins have already been evaluated.
+        // Only replace the current block's binding, never an enclosing one.
+        if let Some(frame) = self.frames.last_mut() {
+            if frame.loans.get(&n).is_some_and(|loans| !loans.is_empty()) {
+                return Err(err(s, format!("{n} は借用中です")));
+            }
+            if let Some(old) = frame.vars.remove(&n) {
+                if old.mutable && old.shape == Shape::Reference {
+                    let last = frame.versions.get(&n).map(|writer| writer.last);
+                    frame
+                        .hidden_refs
+                        .entry(n.clone())
+                        .or_insert((old.value, last));
+                }
+                frame.moved.remove(&n);
+                frame.loans.remove(&n);
+            }
+        }
+        self.declare(n, v, s)
+    }
     fn declare(&mut self, n: String, v: Variable, s: Span) -> Result<()> {
         if n.len() > 80 {
             return Err(err(s, "変数名は80バイト以内にしてください"));
@@ -290,7 +323,7 @@ impl Machine<'_> {
                 name: n.clone(),
                 value: v.value.clone(),
                 fixed: v.fixed,
-                hint: v.shape.hint(&self.records),
+                hint: v.shape.hint(&self.records, &v.value),
             },
             _ => Action::VariableDeclared {
                 name: n.clone(),

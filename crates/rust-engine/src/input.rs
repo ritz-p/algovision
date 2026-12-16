@@ -195,14 +195,7 @@ impl Machine<'_> {
                 error
             })?;
             let name = f.name.to_string();
-            // Repeated input! calls may shadow an earlier field in the same block.
-            if let Some(frame) = self.frames.last_mut() {
-                if !frame.loans.contains_key(&name) {
-                    frame.vars.remove(&name);
-                    frame.moved.remove(&name);
-                }
-            }
-            self.declare(
+            self.bind_local(
                 name,
                 Variable {
                     value,

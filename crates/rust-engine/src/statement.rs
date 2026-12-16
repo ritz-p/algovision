@@ -490,16 +490,17 @@ impl Machine<'_> {
                 let arg = iter
                     .next()
                     .ok_or_else(|| err(m.span(), "println! の引数が不足しています"))?;
-                text.push_str(&match self.eval(arg)? {
+                let (value, shape) = self.eval_shaped(arg)?;
+                text.push_str(&match value {
                     Value::Text(t) => t,
                     Value::Character(c) => c.to_string(),
                     Value::Int(i) => i.to_string(),
                     Value::Bool(b) => b.to_string(),
                     Value::Optional(v) => format!("{v:?}"),
                     Value::Outcome(v) => format!("{v:?}"),
-                    Value::Array(a) => self
-                        .segment_debug(arg, &a)
-                        .unwrap_or_else(|| format!("{a:?}")),
+                    Value::Array(a) => {
+                        Self::segment_debug(&shape, &a).unwrap_or_else(|| format!("{a:?}"))
+                    }
                     Value::Matrix { data, cols } => {
                         format!("{:?}", data.chunks(cols).collect::<Vec<_>>())
                     }

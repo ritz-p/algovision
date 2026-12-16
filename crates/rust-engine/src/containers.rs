@@ -249,20 +249,7 @@ impl Machine<'_> {
         if matches!(e,Expr::Path(p) if p.path.is_ident("None")) {
             return Ok((Value::Optional(None), Shape::Plain));
         }
-        let shape = match e {
-            Expr::Path(_) => match self.variable(&ident(e)?, s)?.shape.clone() {
-                Shape::Reference => Shape::Plain,
-                k => k,
-            },
-            Expr::MethodCall(m) if m.method == "clone" && m.args.is_empty() => {
-                match &self.variable(&ident(clone_source(&m.receiver))?, s)?.shape {
-                    shape @ (Shape::Chars | Shape::Segments(..)) => shape.clone(),
-                    _ => Shape::Plain,
-                }
-            }
-            _ => Shape::Plain,
-        };
-        Ok((self.eval(e)?, shape))
+        self.eval_shaped(e)
     }
     pub fn field(&self, f: &syn::ExprField) -> Result<(String, usize)> {
         let n = ident(&f.base)?;

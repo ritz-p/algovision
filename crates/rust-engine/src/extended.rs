@@ -148,6 +148,7 @@ impl Machine<'_> {
         &mut self,
         i: &syn::ExprIndex,
         range: &syn::ExprRange,
+        shape: Option<&mut Shape>,
     ) -> Result<Value> {
         let s = i.span();
         let name = ident(&i.expr)?;
@@ -161,10 +162,11 @@ impl Machine<'_> {
             let end = range.end.as_ref().map(|x| vm.index(x)).transpose()?;
             Ok((lo, end))
         })?;
-        let value = &self.variable(&name, s)?.value;
-        let len = match value {
-            Value::Array(v) => v.len(),
-            Value::Text(t) => t.len(),
+        let var = self.variable(&name, s)?;
+        let len = match (&var.shape, &var.value) {
+            (Shape::Segments(_, offsets), _) => offsets.len() - 1,
+            (_, Value::Array(v)) => v.len(),
+            (_, Value::Text(t)) => t.len(),
             _ => return Err(err(s, "配列か文字列が必要です")),
         };
         let hi = end
@@ -177,7 +179,7 @@ impl Machine<'_> {
         if lo > hi || hi > len {
             return Err(err(s, "スライスの範囲外です"));
         }
-        if let Value::Text(text) = value {
+        if let Value::Text(text) = &var.value {
             let part = text
                 .get(lo..hi)
                 .ok_or_else(|| err(s, "文字の境界で区切ってください"))?
@@ -185,9 +187,22 @@ impl Machine<'_> {
             self.note(&name, None);
             return Ok(Value::Text(part));
         }
+        // Ranges use logical row indices. Only the trace reads use flat cells.
+        let indices = if let Shape::Segments(kind, offsets) = &var.shape {
+            let dest =
+                shape.ok_or_else(|| err(s, "行スライスは変数に代入してから使用してください"))?;
+            let start = offsets[lo];
+            *dest = Shape::Segments(*kind, offsets[lo..=hi].iter().map(|n| n - start).collect());
+            start..offsets[hi]
+        } else {
+            lo..hi
+        };
+        if indices.is_empty() {
+            self.note(&name, None);
+        }
         let mut data = Vec::new();
         let mut cells = Vec::new();
-        for index in lo..hi {
+        for index in indices {
             let v = self.array(&name, s)?[index];
             data.push(v);
             self.emit_with_address(

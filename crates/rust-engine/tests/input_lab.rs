@@ -134,6 +134,73 @@ fn segmented_debug_keeps_rows_through_clones_and_parentheses() {
     );
 }
 #[test]
+fn segmented_parenthesized_bindings_retain_shape() {
+    let src = r#"fn main(){
+ input!{rows:[[i32]],words:[String]}
+ let copy=((rows.clone()));
+ let names=(words);
+ println!("{}",copy.len());
+ println!("{:?} {} {:?}",copy,copy[1][0],names);
+ }"#;
+    assert_eq!(
+        output(src, "2 2 7 8 1 9 2 cat 猫"),
+        ["2", r#"[[7, 8], [9]] 9 ["cat", "猫"]"#]
+    );
+}
+#[test]
+fn segmented_slices_select_rows_and_rebase_offsets() {
+    let src = r#"fn main(){
+ input!{rows:[[i32]]}
+ let first=rows[..1].to_vec();
+ let tail=(&rows[1..=2]);
+ let empty=rows[3..].to_vec();
+ println!("{:?}",first);
+ println!("{} {:?} {} {}",tail.len(),tail,tail[1][0],empty.is_empty());
+ println!("{:?} {:?}",&rows[1..2],rows[2..].to_vec());
+ }"#;
+    assert_eq!(
+        output(src, "3 2 7 8 0 1 9"),
+        ["[[7, 8]]", "2 [[], [9]] 9 true", "[[]] [[9]]"]
+    );
+    let bad = "fn main(){input!{rows:[[i32]]}let x=rows[..3].to_vec();}";
+    assert!(execute_with_input(bad, "2 2 7 8 1 9").is_err());
+}
+#[test]
+fn segmented_text_slices_preserve_unicode_and_cell_indices() {
+    let src = r#"fn main(){
+ input!{words:[String]}
+ let names=(words[1..].to_vec());
+ println!("{:?} {} {}",names,names[0],names[0].len());
+ }"#;
+    let input = "3 cat 猫 東京";
+    assert_eq!(output(src, input), [r#"["猫", "東京"] 猫 3"#]);
+    let events = trace(src, input);
+    assert!(events.iter().any(|event| matches!(
+        &event.action,
+        Action::ArrayCreated { name, hint: Some(hint), .. }
+            if name == "names" && hint.fields["labels"] == "0,1,3"
+    )));
+    let indices: Vec<_> = events
+        .into_iter()
+        .filter_map(|event| match event.action {
+            Action::ArrayRead { name, index, .. } if name == "words" => Some(index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(indices, [3, 4, 5]);
+}
+#[test]
+fn segmented_slice_evaluates_the_bound_once_and_copies_whole_rows() {
+    let src = r#"fn main(){
+ input!{rows:[[i32]]}
+ let mut bounds=vec![1,2];
+ let mut first=rows[..bounds.remove(0)].to_vec();
+ first[0][1]=4;
+ println!("{:?} {:?} {:?}",first,rows,bounds);
+ }"#;
+    assert_eq!(output(src, "2 2 7 8 1 9"), ["[[7, 4]] [[7, 8], [9]] [2]"]);
+}
+#[test]
 fn line_and_token_offsets_survive_trimming_and_unwrap() {
     let src = r#"use std::io::{stdin,BufRead};fn main(){
  for line in stdin().lock().lines(){

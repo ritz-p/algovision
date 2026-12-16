@@ -75,9 +75,8 @@ impl Machine<'_> {
             Ok(Value::Array(values))
         }
     }
-    pub(super) fn segment_debug(&self, e: &Expr, data: &[i64]) -> Option<String> {
-        let name = ident(clone_source(e)).ok()?;
-        let Shape::Segments(kind, offsets) = &self.variable(&name, e.span()).ok()?.shape else {
+    pub(super) fn segment_debug(shape: &Shape, data: &[i64]) -> Option<String> {
+        let Shape::Segments(kind, offsets) = shape else {
             return None;
         };
         let rows = offsets

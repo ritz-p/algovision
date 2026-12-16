@@ -80,7 +80,7 @@ impl Machine<'_> {
         }
         matches!(e,Expr::Path(p) if p.path.get_ident().is_some_and(|n| self.variable(&n.to_string(),e.span()).is_ok_and(|v|v.shape==Shape::Reader)))
     }
-    fn text_value(&mut self, e: &Expr) -> Result<String> {
+    pub(super) fn text_value(&mut self, e: &Expr) -> Result<String> {
         if let Value::Text(text) = self.eval(e)? {
             Ok(text)
         } else {
@@ -304,11 +304,6 @@ impl Machine<'_> {
         let s = m.span();
         if m.method == "collect" && m.args.is_empty() {
             return self.collect_input(m, hint);
-        }
-        if m.method == "trim" && m.args.is_empty() {
-            return Ok(Some(Value::Text(
-                self.text_value(&m.receiver)?.trim().to_string(),
-            )));
         }
         if !unwrap(m) {
             return Ok(None);

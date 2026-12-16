@@ -236,13 +236,19 @@ impl Machine<'_> {
         if matches!(e,Expr::Path(p) if p.path.is_ident("None")) {
             return Ok((Value::Optional(None), Shape::Plain));
         }
-        let shape = if let Expr::Path(_) = e {
-            match self.variable(&ident(e)?, s)?.shape.clone() {
+        let shape = match e {
+            Expr::Path(_) => match self.variable(&ident(e)?, s)?.shape.clone() {
                 Shape::Reference => Shape::Plain,
                 k => k,
+            },
+            Expr::MethodCall(m)
+                if m.method == "clone"
+                    && m.args.is_empty()
+                    && self.variable(&ident(&m.receiver)?, s)?.shape == Shape::Chars =>
+            {
+                Shape::Chars
             }
-        } else {
-            Shape::Plain
+            _ => Shape::Plain,
         };
         Ok((self.eval(e)?, shape))
     }

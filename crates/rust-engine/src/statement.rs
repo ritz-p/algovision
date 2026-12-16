@@ -311,9 +311,14 @@ impl Machine<'_> {
                 _ => unreachable!(),
             };
             self.pending.operands = operands;
-            if self.variable(&name, s)?.shape == Shape::Map {
-                return Err(err(s, "HashMap の更新は insert を使用してください"));
-            }
+            let mut v = match self.variable(&name, s)?.shape {
+                Shape::Map => return Err(err(s, "HashMap の更新は insert を使用してください")),
+                Shape::Chars => match value {
+                    Value::Character(c) if op.is_none() => c as i64,
+                    _ => return Err(err(s, "Chars の要素には文字を代入してください")),
+                },
+                _ => int(value, s)?,
+            };
             if op.is_some() {
                 self.note(&name, Some(index));
             }
@@ -323,7 +328,6 @@ impl Machine<'_> {
                 return Err(err(s, "配列が必要です"));
             };
             let elem = a.get_mut(index).ok_or_else(|| err(s, "配列の範囲外です"))?;
-            let mut v = int(value, s)?;
             let args = [*elem, v];
             if let Some(op) = op {
                 v = math(op, *elem, v, s)?

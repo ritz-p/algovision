@@ -188,6 +188,9 @@ impl Machine<'_> {
                 self.call(&call)?
                     .ok_or_else(|| err(s, "戻り値がありません"))
             }
+            Expr::MethodCall(m) if m.method == "trim" && m.args.is_empty() => {
+                Ok(Value::Text(self.text_value(&m.receiver)?.trim().to_owned()))
+            }
             Expr::MethodCall(m)
                 if matches!(
                     m.method.to_string().as_str(),
@@ -198,7 +201,7 @@ impl Machine<'_> {
             }
             Expr::MethodCall(m) if m.args.is_empty() && m.method == "clone" => {
                 let name = ident(&m.receiver)?;
-                if self.variable(&name, s)?.shape != Shape::Plain {
+                if !matches!(self.variable(&name, s)?.shape, Shape::Plain | Shape::Chars) {
                     return Err(err(s, "通常の変数のみ複製できます"));
                 }
                 let v = self.eval(&m.receiver)?;

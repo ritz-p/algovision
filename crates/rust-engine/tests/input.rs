@@ -13,6 +13,46 @@ fn output(src: &str, stdin: &str) -> String {
         .join(",")
 }
 #[test]
+fn trim_dispatches_to_the_receiver_method() {
+    let src = r#"
+        struct Counter { value: i32 }
+        impl Counter { fn trim(&self) -> i32 { self.value } }
+        fn main() {
+            let c = Counter { value: 7 };
+            let n: i32 = c.trim();
+            let s = String::from("  abc  ");
+            println!("{} {} {}", c.trim(), n, s.trim());
+        }"#;
+    assert_eq!(output(src, ""), "7 7 abc");
+}
+
+#[test]
+fn cloned_chars_keep_character_indexing() {
+    let src = r#"use proconio::{input, marker::Chars};
+        fn main() {
+            input! { s: Chars }
+            let mut copy = s.clone();
+            println!("{} {}", copy[0], copy[1] == 'あ');
+            copy[0] = '猫';
+            println!("{} {}", s[0], copy[0]);
+        }"#;
+    assert_eq!(output(src, "aあ"), "a true,a 猫");
+}
+
+#[test]
+fn cloned_char_rows_keep_character_indexing() {
+    let src = r#"use proconio::{input, marker::Chars};
+        fn main() {
+            input! { h: usize, grid: [Chars; h] }
+            let mut copy: Vec<Vec<char>> = grid.clone();
+            println!("{}", copy[1][0]);
+            copy[1][0] = '.';
+            println!("{} {}", grid[1][0], copy[1][0]);
+        }"#;
+    assert_eq!(output(src, "2 ab\n猫d"), "猫,猫 .");
+}
+
+#[test]
 fn lines_and_collect() {
     let src = r#"use std::io; fn main(){
       let mut line=String::new();

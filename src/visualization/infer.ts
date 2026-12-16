@@ -1,3 +1,4 @@
+import { insertion, adjacentInsertion } from "./movement";
 import { selection } from "./selection";
 import { traversal } from "./traversal";
 import { reduction, extrema, reversal } from "./reduction";
@@ -105,7 +106,14 @@ function linearChains(events: Event[], all: Event[]) {
 type FunctionHistory = { events: Event[]; calls: Event[][] };
 
 function detectFold(calls: Event[][], all: Event[]) {
-  for (const detect of [selection, reduction, extrema, reversal]) {
+  for (const detect of [
+    selection,
+    insertion,
+    adjacentInsertion,
+    reduction,
+    extrema,
+    reversal,
+  ]) {
     for (const call of calls) {
       const match = detect(call, all);
       if (match) return match;
@@ -358,6 +366,7 @@ export const methods: Record<string, string> = {
   twoBack: "直前2項の漸化式",
   scan: "累積計算",
   selection: "選択ソート",
+  insertion: "挿入ソート",
   bubble: "バブルソート",
   bfs: "幅優先探索",
   dfs: "深さ優先探索",

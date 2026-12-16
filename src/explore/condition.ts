@@ -1,3 +1,4 @@
+import { watch, changedPrefix } from "./watch";
 import { apply, initial, type History } from "../playback/history";
 import type { Variable } from "../playback/types";
 
@@ -65,6 +66,37 @@ export function condition(text: string) {
 }
 export function matches(h: History, text: string) {
   if (!text) return [];
+  if (text.startsWith(changedPrefix)) {
+    const expr = watch(text.slice(changedPrefix.length)),
+      points: number[] = [],
+      s = initial();
+    let prev: number | boolean | undefined;
+    for (const e of h.events) {
+      apply(s, e);
+      if (
+        ![
+          "FunctionEntered",
+          "FunctionReturned",
+          "ScopeExited",
+          "VariableChanged",
+          "VariableDeclared",
+          "ArrayCreated",
+          "ArrayWrite",
+          "ArrayRemove",
+          "ArraySwap",
+        ].includes(e.kind)
+      )
+        continue;
+      try {
+        const now = expr(s.vars);
+        if (prev !== undefined && now !== prev) points.push(e.step);
+        prev = now;
+      } catch {
+        prev = undefined;
+      }
+    }
+    return points;
+  }
   const test = condition(text),
     state = initial(),
     points: number[] = [];

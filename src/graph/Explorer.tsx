@@ -41,9 +41,10 @@ export function Explorer({
     [playing, play] = useState(false),
     [speed, rate] = useState(1);
 
+  const binary = pair.includes("zeroOne");
   const traces = useMemo(
-    () => pair.map((a) => search(graph, a)),
-    [graph, pair],
+    () => pair.map((a) => search(graph, a, binary)),
+    [graph, pair, binary],
   );
   const end = Math.max(...traces.map((t) => t.length)) - 1;
   const seek = (at: number) => {
@@ -115,12 +116,14 @@ export function Explorer({
             <button onClick={read} title="実行履歴からグラフの初期値をコピー">
               コードから読込
             </button>
-            <Writeback
-              key={JSON.stringify(graph.weights)}
-              graph={graph}
-              leave={close}
-              report={report}
-            />
+            {!binary && (
+              <Writeback
+                key={JSON.stringify(graph.weights)}
+                graph={graph}
+                leave={close}
+                report={report}
+              />
+            )}
             <button onClick={() => change(example())}>例に戻す</button>
           </>
         )}
@@ -151,7 +154,14 @@ export function Explorer({
             ))}
             {editor.toolbar}
           </div>
-          {!error && <div className="g-hint">{editor.hint}</div>}
+          {!error && (
+            <div className="g-hint">
+              {binary
+                ? "両側の辺のコストを変換　入力 1 → 0、2〜99 → 1（辺なしはそのまま）　"
+                : ""}
+              {editor.hint}
+            </div>
+          )}
           {error && (
             <div role="alert" className="error">
               {error}
@@ -207,10 +217,15 @@ export function Explorer({
                     editor={editor}
                     graph={graph}
                     frame={f}
+                    binary={binary}
                     id={"search" + i}
                   />
                   <div className="g-stats">
-                    {["訪問数", "経路の辺数", "重みの合計"].map((label, k) => (
+                    {[
+                      "訪問回数",
+                      "経路の辺数",
+                      binary ? "変換後の合計" : "重みの合計",
+                    ].map((label, k) => (
                       <span key={k}>
                         {label}
                         <b>

@@ -63,12 +63,86 @@ export function questions(events: Event[]) {
     return [];
   });
 }
+export function drills(events: Event[], kind: string) {
+  const records = events.filter(
+    (
+      e,
+    ): e is Extract<
+      Event,
+      { kind: "ArrayWrite" | "VariableChanged" | "ArrayRead" }
+    > & { value: number } =>
+      (e.kind === "VariableChanged" ||
+        e.kind === "ArrayWrite" ||
+        e.kind === "ArrayRead") &&
+      typeof e.value === "number",
+  );
+  return records.flatMap((e, index) => {
+    const label = (f: typeof e) =>
+      f.name +
+      ("index" in f ? "[" + f.index + "]" : "") +
+      (f.kind === "ArrayRead" ? " → " : " ← ");
+    const target = label(e);
+    const actual = e.value,
+      calc = e.flow?.expression;
+    const options: string[] = [];
+    if (kind === "間違い探し") {
+      // Use disjoint groups so review can identify a question by its step.
+      if (index % 3 !== 2) return [];
+      const facts = records.slice(index - 2, index + 1);
+      const wrong = (e.step + e.line) % 3;
+      facts.forEach((f, i) => {
+        const value = f.value;
+        options[i] =
+          "#" +
+          f.step +
+          "　" +
+          label(f) +
+          (i === wrong
+            ? value + (value === Number.MAX_SAFE_INTEGER ? -1 : 1)
+            : value);
+      });
+      const bad = facts[wrong];
+      return [
+        {
+          step: bad.step,
+          line: bad.line,
+          question: "実行履歴と違う記録を 1 つ選んでください",
+          options,
+          answer: options[wrong],
+          level: kind,
+          hint: "各ステップの更新前の値と式を比べましょう。",
+          actual: "#" + bad.step + "　" + detail(bad),
+        },
+      ];
+    }
+    return [
+      {
+        step: e.step,
+        line: e.line,
+        question: target + (calc ? calc + " → " : "") + " □",
+        options,
+        answer: String(actual),
+        level: kind,
+        hint: "式を計算して空欄に整数を入れます。",
+        actual: detail(e),
+      },
+    ];
+  });
+}
 export function Quiz({ done }: { done: () => void }) {
   const { step, history, source, seek } = useSession();
   const [level, filter] = useState("すべて"),
     [missed, review] = useState<number[]>([]),
     [hint, reveal] = useState(false);
-  const all = useMemo(() => questions(history.events), [history]);
+  const [reviewType, retain] = useState("すべて");
+  const kind = level === "復習" ? reviewType : level;
+  const all = useMemo(
+    () =>
+      kind === "穴埋め" || kind === "間違い探し"
+        ? drills(history.events, kind)
+        : questions(history.events),
+    [history, kind],
+  );
   const list = useMemo(
     () =>
       level === "復習"
@@ -97,16 +171,27 @@ export function Quiz({ done }: { done: () => void }) {
         aria-label="難易度"
         value={level}
         onChange={(e) => {
+          if (e.target.value !== "復習") {
+            if (
+              (["穴埋め", "間違い探し"].includes(e.target.value) ||
+                ["穴埋め", "間違い探し"].includes(reviewType)) &&
+              e.target.value !== reviewType
+            )
+              review([]);
+            retain(e.target.value);
+          }
           filter(e.target.value);
           reset(0);
         }}
       >
-        {["すべて", "初級", "中級", "上級", "復習"].map((l) => (
-          <option key={l} value={l}>
-            {l}
-            {l === "復習" ? " (" + missed.length + ")" : ""}
-          </option>
-        ))}
+        {["すべて", "初級", "中級", "上級", "穴埋め", "間違い探し", "復習"].map(
+          (l) => (
+            <option key={l} value={l}>
+              {l}
+              {l === "復習" ? " (" + missed.length + ")" : ""}
+            </option>
+          ),
+        )}
       </select>
       <span>
         正答率 {score[1] ? Math.round((100 * score[0]) / score[1]) + "%" : "—"}{" "}
@@ -126,16 +211,34 @@ export function Quiz({ done }: { done: () => void }) {
         </p>
       </>
     );
-  const before = history.at(q.step - 1);
+  const start =
+    kind === "間違い探し" ? Number(q.options[0].match(/\d+/)?.[0]) : q.step;
+  const before = history.at(start - 1);
   const correct = choice.trim() === q.answer;
   return (
     <>
       {menu}
       <h3>操作を予測　{q.level}</h3>
       <p>
-        ステップ {q.step} の直前 ・ {q.line} 行目
+        {kind === "間違い探し"
+          ? "記録をコードと照らし合わせましょう"
+          : "ステップ " + q.step + " の直前 ・ " + q.line + " 行目"}
       </p>
-      <pre>{source.split("\n")[q.line - 1]}</pre>
+      <pre>
+        {kind === "間違い探し"
+          ? q.options
+              .map((o) => {
+                const n = Number(o.match(/\d+/)?.[0]);
+                return (
+                  "#" +
+                  n +
+                  "　" +
+                  source.split("\n")[history.events[n - 1].line - 1].trim()
+                );
+              })
+              .join("\n")
+          : source.split("\n")[q.line - 1]}
+      </pre>
       <pre>
         {before.vars
           .map(

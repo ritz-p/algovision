@@ -15,6 +15,9 @@ export const algorithms = {
   dfs: "深さ優先探索  DFS",
   dijkstra: "ダイクストラ法",
   astar: "A* 探索",
+  bellman: "Bellman-Ford 法",
+  zeroOne: "0-1 BFS",
+  bidirectional: "双方向 BFS（辺数）",
 };
 export type Algorithm = keyof typeof algorithms;
 export function example(): Graph {
@@ -92,7 +95,7 @@ export type Frame = {
   done: boolean;
   parent: number[];
 };
-function estimates({ points, weights, goal }: Graph) {
+function estimates({ points, weights, goal }: Graph, binary: boolean) {
   const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
   // Every edge pays at least this much per unit of straight-line distance.
   let scale = Infinity;
@@ -101,17 +104,26 @@ function estimates({ points, weights, goal }: Graph) {
     if (w)
       scale = Math.min(
         scale,
-        w / distance(points[Math.floor(i / n)], points[i % n]),
+        edgeCost(w, binary) /
+          distance(points[Math.floor(i / n)], points[i % n]),
       );
   });
   return points.map((p) =>
     Number.isFinite(scale) ? Math.floor(distance(p, points[goal]) * scale) : 0,
   );
 }
-export function search(graph: Graph, algorithm: Algorithm): Frame[] {
+// Matrix zero denotes an absent edge, even in binary cost mode.
+export const edgeCost = (w: number, binary: boolean) =>
+  binary ? Number(w > 1) : w;
+export function search(
+  graph: Graph,
+  algorithm: Algorithm,
+  binary = algorithm === "zeroOne",
+): Frame[] {
   const { start, goal, weights, points } = graph,
     n = points.length;
-  const h = algorithm === "astar" ? estimates(graph) : points.map(() => 0);
+  const h =
+    algorithm === "astar" ? estimates(graph, binary) : points.map(() => 0);
   const weighted = algorithm === "astar" || algorithm === "dijkstra",
     dfs = algorithm === "dfs";
   const dist = points.map(() => Infinity),
@@ -131,6 +143,86 @@ export function search(graph: Graph, algorithm: Algorithm): Frame[] {
       cost: path.length ? dist[goal] : undefined,
     });
   }
+  function finish() {
+    frontier.length = 0;
+    if (Number.isFinite(dist[goal])) {
+      for (let v = goal; v !== -1; v = parent[v]) path.unshift(v);
+    }
+    record(true);
+    return frames;
+  }
+  if (algorithm === "zeroOne" && !binary)
+    throw Error("0-1 BFS には二値の重みを使ってください");
+  if (algorithm === "bellman") {
+    if (weights.some((w) => w < 0))
+      throw Error("比較画面では負の辺は扱えません");
+    record(false);
+    for (let pass = 1; pass < n; pass++) {
+      frontier.length = 0;
+      for (let u = 0; u < n; u++) {
+        if (!Number.isFinite(dist[u])) continue;
+        order.push(u);
+        for (let v = 0; v < n; v++) {
+          const w = weights[u * n + v],
+            d = dist[u] + edgeCost(w, binary);
+          if (!w || dist[v] <= d) continue;
+          dist[v] = d;
+          parent[v] = u;
+          if (!frontier.includes(v)) frontier.push(v);
+        }
+        record(false);
+      }
+      if (!frontier.length) break;
+    }
+    return finish();
+  }
+  if (algorithm === "bidirectional") {
+    const queues = [[start], [goal]],
+      depth = [points.map(() => Infinity), points.map(() => Infinity)],
+      next = points.map(() => -1);
+    depth[0][start] = depth[1][goal] = 0;
+    let best = Infinity,
+      meeting = -1;
+    frontier.push(goal);
+    record(false);
+    for (let side = 0; queues.every((q) => q.length); side = 1 - side) {
+      const q = queues[side];
+      const u = q.shift()!;
+      order.push(u);
+      for (let v = 0; v < n; v++) {
+        if (
+          !weights[side ? v * n + u : u * n + v] ||
+          depth[side][v] !== Infinity
+        )
+          continue;
+        depth[side][v] = depth[side][u] + 1;
+        (side ? next : parent)[v] = u;
+        q.push(v);
+      }
+      for (let v = 0; v < n; v++) {
+        const length = depth[0][v] + depth[1][v];
+        if (length < best) {
+          best = length;
+          meeting = v;
+        }
+      }
+      frontier.splice(0, frontier.length, ...new Set(queues.flat()));
+      record(false);
+      if (
+        !queues[0].length ||
+        !queues[1].length ||
+        best <= depth[0][queues[0][0]] + depth[1][queues[1][0]]
+      )
+        break;
+    }
+    if (meeting !== -1) {
+      for (let v = meeting; next[v] !== -1; v = next[v]) parent[next[v]] = v;
+      dist[goal] = 0;
+      for (let v = goal; parent[v] !== -1; v = parent[v])
+        dist[goal] += edgeCost(weights[parent[v] * n + v], binary);
+    }
+    return finish();
+  }
   record(false);
   while (frontier.length) {
     const u = frontier.shift()!;
@@ -145,16 +237,26 @@ export function search(graph: Graph, algorithm: Algorithm): Frame[] {
         w = weights[u * n + v];
       if (!w || order.includes(v)) continue;
       const pending = frontier.indexOf(v);
-      if (dfs) {
+      if (algorithm === "zeroOne") {
+        const c = edgeCost(w, true);
+        if (dist[v] <= dist[u] + c) continue;
+        if (pending >= 0) frontier.splice(pending, 1);
+        if (c) frontier.push(v);
+        else frontier.unshift(v);
+      } else if (dfs) {
         // Promote the deeper branch to match recursive DFS, even if already queued.
         if (pending >= 0) frontier.splice(pending, 1);
         frontier.unshift(v);
       } else {
-        if (pending >= 0 && (!weighted || dist[v] <= dist[u] + w)) continue;
+        if (
+          pending >= 0 &&
+          (!weighted || dist[v] <= dist[u] + edgeCost(w, binary))
+        )
+          continue;
         if (pending < 0) frontier.push(v);
       }
       parent[v] = u;
-      dist[v] = dist[u] + w;
+      dist[v] = dist[u] + edgeCost(w, binary);
     }
     if (weighted)
       frontier.sort(

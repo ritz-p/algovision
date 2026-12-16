@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useRef } from "react";
 import { useSession } from "../store";
 import { samples } from "../samples";
 import {
@@ -209,50 +209,109 @@ export function Board({
   Draw: (p: ViewProps) => React.JSX.Element;
 }) {
   const { cols, tiles } = useBoard();
+  const [free, toggle] = useState(false);
+  const [positions, move] = useState<
+    Record<number, { left: number; top: number }>
+  >({});
+  const [epoch, reset] = useState(0);
+  const drag = useRef<{ x: number; y: number; id: number } | null>(null);
   return (
-    <div
-      className="sync-board"
-      style={{
-        gridTemplateColumns:
-          "repeat(" + Math.min(cols, tiles.length) + ", minmax(0,1fr))",
-      }}
-    >
-      {tiles.map(({ name, label, color, mode }, i) => {
-        const v = vars.findLast((x) => x.name === name);
-        const valid =
-          v &&
-          Array.isArray(v.value) &&
-          (!(mode === "graph") ||
-            (v.cols && v.cols * v.cols === v.value.length));
-        return (
-          <div
-            key={i}
-            style={
-              {
-                "--blue": color,
-                "--mint": color,
-                borderColor: color + "77",
-              } as React.CSSProperties
-            }
-          >
-            <b style={{ color }}>
-              {label || name} · {modes[mode]}
-            </b>
-            {valid ? (
-              <Draw
-                v={v as ArrayVar}
-                mode={mode}
-                event={event}
-                info={overlay(vars)}
-              />
-            ) : (
-              <small>
-                {v ? "配列の形状を確認してください" : name + " の宣言待ち"}
-              </small>
-            )}
-          </div>
-        );
-      })}
-    </div>
+    <>
+      <div className="sync-switch">
+        <button aria-pressed={free} onClick={() => toggle(!free)}>
+          自由配置
+        </button>
+        {free && (
+          <>
+            見出しをドラッグ・右下でサイズ変更
+            <button
+              onClick={() => {
+                move({});
+                reset(epoch + 1);
+              }}
+            >
+              配置を戻す
+            </button>
+          </>
+        )}
+      </div>
+      <div
+        key={epoch + "-" + free}
+        className={"sync-board" + (free ? " free" : "")}
+        style={{
+          gridTemplateColumns:
+            "repeat(" + Math.min(cols, tiles.length) + ", minmax(0,1fr))",
+        }}
+      >
+        {tiles.map(({ name, label, color, mode }, i) => {
+          const v = vars.findLast((x) => x.name === name);
+          const valid =
+            v &&
+            Array.isArray(v.value) &&
+            (!(mode === "graph") ||
+              (v.cols && v.cols * v.cols === v.value.length));
+          return (
+            <div
+              key={i}
+              style={
+                {
+                  ...(free
+                    ? {
+                        width: 278,
+                        height: 202,
+                        ...(positions[i] ?? {
+                          left: 8 + (i % cols) * 286,
+                          top: 8 + Math.floor(i / cols) * 210,
+                        }),
+                      }
+                    : {}),
+                  "--blue": color,
+                  "--mint": color,
+                  borderColor: color + "77",
+                } as React.CSSProperties
+              }
+            >
+              <b
+                style={{ color }}
+                tabIndex={free ? 0 : undefined}
+                onPointerDown={(e) => {
+                  if (!free) return;
+                  const tile = e.currentTarget.parentElement!;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  e.currentTarget.focus({ preventScroll: true });
+                  drag.current = {
+                    x: e.clientX - tile.offsetLeft,
+                    y: e.clientY - tile.offsetTop,
+                    id: i,
+                  };
+                }}
+                onLostPointerCapture={() => (drag.current = null)}
+                onPointerMove={(e) => {
+                  const d = drag.current;
+                  if (!free || d?.id !== i) return;
+                  const left = Math.max(0, e.clientX - d.x),
+                    top = Math.max(0, e.clientY - d.y);
+                  move((p) => ({ ...p, [i]: { left, top } }));
+                }}
+              >
+                {label || name} · {modes[mode]}
+              </b>
+              {valid ? (
+                <Draw
+                  v={v as ArrayVar}
+                  mode={mode}
+                  event={event}
+                  info={overlay(vars)}
+                />
+              ) : (
+                <small>
+                  {v ? "配列の形状を確認してください" : name + " の宣言待ち"}
+                </small>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </>
   );
 }

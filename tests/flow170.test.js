@@ -1,3 +1,4 @@
+import { pathEdge } from "../src/visualization/More";
 import { it, expect, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { samples } from "../src/samples";
@@ -188,3 +189,12 @@ it("一括再生の直前値・書き手・キャッシュ済み状態が逐次�
   }
   for (const [a, v] of saved) expect(a).toEqual(v);
 }, 15000);
+it("IDA* は順方向、ビーム探索は逆順の復元配列から有向辺を選ぶ", () => {
+  for (const id of ["idastar", "beam"]) {
+    const path = id === "beam" ? [2, 1, 0] : [0, 1, 2];
+    expect(pathEdge(id, path, 0, 1)).toBe(true);
+    expect(pathEdge(id, path, 1, 0)).toBe(false);
+    expect(pathEdge(id, path, 1, 2)).toBe(true);
+  }
+  expect(pathEdge("diameter", [0, 1, 2], 1, 0)).toBe(true);
+});

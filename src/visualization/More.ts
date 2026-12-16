@@ -28,6 +28,14 @@ const mint = "#63e0c3",
   dim = "#50678d";
 const range = (n: number) =>
   Array.from({ length: Math.max(0, Math.min(n, 1024)) }, (_, i) => i);
+export function pathEdge(id: string, path: number[], u: number, v: number) {
+  return path.some(
+    (x, i) =>
+      i > 0 &&
+      ((id !== "beam" && x === v && path[i - 1] === u) ||
+        ((id === "beam" || id === "diameter") && x === u && path[i - 1] === v)),
+  );
+}
 export function drawMore({
   id,
   read,
@@ -73,13 +81,7 @@ export function drawMore({
       const u = Math.floor(k / n),
         v = k % n;
       if (!w || (!directed && u >= v)) return;
-      const marked =
-        path.some(
-          (x, i) =>
-            i > 0 &&
-            ((x === v && path[i - 1] === u) || (x === u && path[i - 1] === v)),
-        ) ||
-        (!tree && parent[v] === u);
+      const marked = pathEdge(id, path, u, v) || (!tree && parent[v] === u);
       const p = points[u],
         q = points[v];
       if (!p || !q) return;

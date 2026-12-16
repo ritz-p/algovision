@@ -35,6 +35,38 @@ function trace(source, stdin = "") {
   expect(r.Err?.message).toBeUndefined();
   return r.Ok;
 }
+it("関数引数の更新を呼び出しごとに対応付ける", () => {
+  const run = (n) =>
+    trace(`fn f(mut x:i32)->i32 {x+=${n}; x}
+    fn main(){println!("{}",f(0));}`);
+  const diff = divergence(run(1), run(2));
+  expect(diff?.target).toBe("x");
+  expect([diff?.actual.value, diff?.reference.value]).toEqual(["1", "2"]);
+  const swap = (i) =>
+    trace(`fn f(mut a:Vec<i32>)->i32{a.swap(0,${i});a[0]}
+    fn main(){let a=vec![5,6,7];println!("{}",f(a));}`);
+  expect(divergence(swap(1), swap(2))?.target).toBe("a[0]");
+});
+it("BIT の再代入前後を巻き戻しても元の履歴を変更しない", () => {
+  const source =
+    "fn main(){let mut bit=vec![0;3];bit[1]=5;bit=vec![0;3];let x=bit[1];bit[2]=7;}";
+  const events = trace(source);
+  const t = structures(events, source)[0];
+  const reset = events.find((e) => e.kind === "VariableChanged");
+  expect(inspect(t, reset.step - 1).data).toEqual([0, 5, 0]);
+  expect(inspect(t, events.length).data).toEqual([0, 0, 7]);
+  expect(inspect(t, t.points.at(-2).step).data).toEqual([0, 0, 0]);
+  expect(inspect(t, reset.step).data).toEqual([0, 0, 0]);
+  expect(reset.value).toEqual([0, 0, 0]);
+});
+it("配列全体の置換後に集合と担当区間を再計算する", () => {
+  const source =
+    "fn main(){let mut parent=vec![0,0];let roots=1;parent=vec![0,1,2];let mut seg=vec![0;4];seg=vec![0;8];}";
+  const events = trace(source),
+    [uf, seg] = structures(events, source);
+  expect(inspect(uf, events.length).groups.size).toBe(3);
+  expect(inspect(seg, events.length).ranges[1]).toEqual([0, 4]);
+});
 it("WA で最初に異なるセルと両方の行へ対応付ける", async () => {
   const code = (n) =>
     "fn main(){let mut a=[1,2];\na[1]=a[0]+" + n + ';println!("{}",a[1]);}';

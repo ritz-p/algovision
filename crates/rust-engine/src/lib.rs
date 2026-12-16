@@ -20,7 +20,7 @@ mod priority;
 use algovision_trace::{Flow, Inputs, Origin};
 mod branches;
 mod wasi;
-pub use wasi::check_comparison;
+pub use wasi::{check_comparison, comparison_uses_proconio};
 mod profile;
 pub use profile::{run_profile, Config, Report, LARGE_INPUT};
 mod statement;

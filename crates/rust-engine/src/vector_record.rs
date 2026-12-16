@@ -183,15 +183,7 @@ impl VisitMut for Records {
         self.locals = saved;
     }
     fn visit_macro_mut(&mut self, m: &mut syn::Macro) {
-        if m.path.is_ident("println") {
-            if let Ok(mut args) = eval::args(m) {
-                for arg in &mut args {
-                    self.visit_expr_mut(arg)
-                }
-                let tmp: syn::Macro = parse_quote_spanned!(m.span()=>println!(#(#args),*));
-                m.tokens = tmp.tokens;
-            }
-        }
+        syntax_ext::visit_macro_args(self, m);
     }
     fn visit_expr_mut(&mut self, e: &mut Expr) {
         let s = e.span();

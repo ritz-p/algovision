@@ -2,13 +2,21 @@ import type { Event } from "../playback/types";
 import { trackBindings } from "./traceMaps";
 
 type Kind = "Union-Find" | "BIT" | "セグメント木" | "最小ヒープ";
-type Operation = {
-  step: number;
-  index: number;
-  write: boolean;
-  value: number;
-  heap?: number[];
-};
+type Operation =
+  | {
+      step: number;
+      index: number;
+      write: boolean;
+      value: number;
+      heap?: number[];
+      replacement?: never;
+    }
+  | {
+      step: number;
+      index?: never;
+      write: true;
+      replacement: number[];
+    };
 export type Structure = {
   kind: Kind;
   name: string;
@@ -99,6 +107,11 @@ export function structures(events: Event[], source: string) {
         write: true,
         heap: e.value,
       });
+    } else if (e.kind === "VariableChanged" && Array.isArray(e.value)) {
+      const item = active.get(e.name);
+      if (item && item.kind !== "最小ヒープ") {
+        item.points.push({ step: e.step, write: true, replacement: e.value });
+      }
     }
     if (
       (e.kind === "ArrayRead" || e.kind === "ArrayWrite") &&
@@ -141,6 +154,12 @@ export function inspect(s: Structure, step: number) {
   for (const p of s.points) {
     if (p.step > step) break;
     current = p;
+    if (p.replacement) {
+      // Later writes and rewind must never mutate the recorded snapshot.
+      data = p.replacement.slice();
+      message = s.name + " 全体を更新　" + data.length + " 要素";
+      continue;
+    }
     if (p.heap) {
       message =
         (p.heap.length < data.length

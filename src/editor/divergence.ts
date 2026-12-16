@@ -30,7 +30,21 @@ function* updates(events: Event[]) {
   const calls = ["main"];
   for (const e of events) {
     const active = track(e);
-    if (e.kind === "FunctionEntered") calls.push(e.function);
+    if (e.kind === "FunctionEntered") {
+      calls.push(e.function);
+      // Parameters have no declaration events. Count calls separately from
+      // same-named locals, and keep a private copy for subsequent swaps.
+      const key = "call:" + e.function;
+      const call = (counts.get(key) ?? 0) + 1;
+      counts.set(key, call);
+      for (const [name, value] of e.args) {
+        active.set(name, {
+          id: key + "#" + call + "." + name,
+          cols: 0,
+          data: Array.isArray(value) ? value.slice() : undefined,
+        });
+      }
+    }
     if (e.kind === "FunctionReturned") calls.pop();
     if (e.kind === "VariableDeclared" || e.kind === "ArrayCreated") {
       const n = calls.at(-1) + "." + e.name;

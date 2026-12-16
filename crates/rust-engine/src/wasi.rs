@@ -4,6 +4,11 @@ use proc_macro2::{TokenStream, TokenTree};
 // Keep host-side compiler input to a single file. This is a preflight check,
 // not a sandbox for the compiler. Comparison must be explicitly requested.
 pub fn check_comparison(source: &str) -> Result<()> {
+    comparison_uses_proconio(source).map(|_| ())
+}
+
+/// Validate the entire source and detect the bundled dependency in the same pass.
+pub fn comparison_uses_proconio(source: &str) -> Result<bool> {
     if source.len() > MAX_SOURCE {
         return Err(err(Span::call_site(), "ソースは32 KiB以内です"));
     }
@@ -13,11 +18,21 @@ pub fn check_comparison(source: &str) -> Result<()> {
     check_depth(stream.clone(), 0)?;
     check_tokens(stream)
 }
-fn check_tokens(stream: TokenStream) -> Result<()> {
-    for token in stream {
+fn check_tokens(stream: TokenStream) -> Result<bool> {
+    let mut tokens = stream.into_iter().peekable();
+    let mut proconio = false;
+    while let Some(token) = tokens.next() {
         let unsupported = match &token {
             TokenTree::Group(g) => {
-                check_tokens(g.stream())?;
+                proconio |= check_tokens(g.stream())?;
+                false
+            }
+            TokenTree::Ident(id)
+                if id == "proconio"
+                    || (id == "input"
+                        && matches!(tokens.peek(), Some(TokenTree::Punct(p)) if p.as_char() == '!')) =>
+            {
+                proconio = true;
                 false
             }
             TokenTree::Ident(id) => matches!(
@@ -46,7 +61,20 @@ fn check_tokens(stream: TokenStream) -> Result<()> {
             ));
         }
     }
-    Ok(())
+    Ok(proconio)
+}
+#[test]
+fn detects_input_tokens_across_trivia() {
+    for source in [
+        "fn main(){input ! {n:usize}}",
+        "fn main(){input /* comment */ ! (n:usize);}",
+        "fn main(){input // next line\n ! [n:usize];}",
+        "use proconio::{input,marker::Chars};fn main(){}",
+    ] {
+        assert!(comparison_uses_proconio(source).unwrap());
+    }
+    assert!(!comparison_uses_proconio(r#"fn main(){let input="input!"; /* proconio */}"#).unwrap());
+    assert!(comparison_uses_proconio("fn main(){input ! {n:usize} {unsafe{}}}").is_err());
 }
 #[test]
 fn rejects_external_inputs() {

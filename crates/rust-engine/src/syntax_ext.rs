@@ -25,33 +25,36 @@ impl Lower {
         Some(parse_quote_spanned!(p.span()=> #lit))
     }
 }
+pub(super) fn visit_macro_args(visitor: &mut impl VisitMut, m: &mut syn::Macro) {
+    if !m.path.is_ident("println") && !m.path.is_ident("vec") {
+        return;
+    }
+    // Both argument lists and vec![expr; n] can be parsed inside brackets.
+    // Leave unsupported syntax for the ordinary evaluator diagnostic.
+    let s = m.span();
+    let mut group = proc_macro2::Group::new(proc_macro2::Delimiter::Bracket, m.tokens.clone());
+    group.set_span(s);
+    let Ok(mut args) = syn::parse2::<Expr>(proc_macro2::TokenTree::Group(group).into()) else {
+        return;
+    };
+    visitor.visit_expr_mut(&mut args);
+    let rewritten: syn::Macro = match args {
+        Expr::Array(a) => {
+            let elements = a.elems;
+            parse_quote_spanned!(s=>vec![#elements])
+        }
+        Expr::Repeat(a) => {
+            let expr = a.expr;
+            let len = a.len;
+            parse_quote_spanned!(s=>vec![#expr;#len])
+        }
+        _ => return,
+    };
+    m.tokens = rewritten.tokens;
+}
 impl VisitMut for Lower {
     fn visit_macro_mut(&mut self, m: &mut syn::Macro) {
-        if !m.path.is_ident("println") && !m.path.is_ident("vec") {
-            return;
-        }
-        // Both argument lists and vec![expr; n] can be parsed inside brackets.
-        // Leave unsupported syntax for the ordinary evaluator diagnostic.
-        let s = m.span();
-        let mut group = proc_macro2::Group::new(proc_macro2::Delimiter::Bracket, m.tokens.clone());
-        group.set_span(s);
-        let Ok(mut args) = syn::parse2::<Expr>(proc_macro2::TokenTree::Group(group).into()) else {
-            return;
-        };
-        self.visit_expr_mut(&mut args);
-        let rewritten: syn::Macro = match args {
-            Expr::Array(a) => {
-                let elements = a.elems;
-                parse_quote_spanned!(s=>vec![#elements])
-            }
-            Expr::Repeat(a) => {
-                let expr = a.expr;
-                let len = a.len;
-                parse_quote_spanned!(s=>vec![#expr;#len])
-            }
-            _ => return,
-        };
-        m.tokens = rewritten.tokens;
+        visit_macro_args(self, m);
     }
     fn visit_type_mut(&mut self, t: &mut Type) {
         if matches!(t,Type::Path(p) if self.types.iter().any(|n| p.path.is_ident(n.as_str()))) {

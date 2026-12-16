@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSession } from "../store";
-import { latest, gridSteps, type Table } from "../editor/traceMaps";
+import { latest, gridSteps, dpRoute, type Table } from "../editor/traceMaps";
 import "./traceMaps.css";
 
 export function TraceControls({
@@ -70,7 +70,7 @@ export function TraceControls({
     </div>
   );
 }
-function MapDialog({
+export function MapDialog({
   title,
   close,
   children,
@@ -185,6 +185,12 @@ export function TablePreview({
     table = tables[id],
     cols = table.cols;
   const change = latest(table.changes, step);
+  const path = useMemo(
+    () => dpRoute(history.events, table, change),
+    [history, table, change],
+  );
+  const route = new Set(path);
+  const chosen = change?.sources.find((s) => s.step === change.chosen);
   const updates = useCellSteps(table.changes);
   const vars = history.at(step).vars;
   const variable = vars.findLast(
@@ -215,7 +221,21 @@ export function TablePreview({
       <div className="map-note">
         同じ配列の計算結果を別の要素で再利用した履歴から推定 ・{" "}
         <b>水色が遷移元</b> ／ <em>黄色が更新先</em>
+        {chosen && <span>紫が採用経路</span>}
       </div>
+      {change && (
+        <div className="map-note dp-formula">
+          <code>
+            {table.name}
+            {at(change.index)} = {change.formula || "式を取得できません"}
+          </code>
+          {chosen ? (
+            <span>採用経路　{path.map(at).join(" → ")}</span>
+          ) : (
+            <small>採用元を一つに特定できません</small>
+          )}
+        </div>
+      )}
       <div className="map-scroll">
         {Array.isArray(data) &&
         step >= table.created &&
@@ -235,6 +255,7 @@ export function TablePreview({
                 <button
                   key={i}
                   data-origin={change?.sources.some((r) => r.index === i)}
+                  data-route={route.has(i) && !!chosen}
                   aria-pressed={change?.index === i}
                   onClick={() => {
                     const hit = hits.find((c) => c.step > step) ?? hits[0];
@@ -259,6 +280,7 @@ export function TablePreview({
             {" "}
             {change.sources.map((r) => (
               <button key={r.step} onClick={() => seek(r.step)}>
+                {r.step === change.chosen ? "採用 " : ""}
                 {table.name}
                 {at(r.index)} = {r.value}
               </button>

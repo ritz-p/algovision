@@ -184,72 +184,83 @@ impl Machine<'_> {
             let mut borrow = None;
             let (value, mutable, fixed, shape) = if let Type::Reference(t) = &*p.ty {
                 let change = t.mutability.is_some();
-                let (original, requested) = match e {
-                    Expr::Reference(r) => (ident(&r.expr)?, r.mutability.is_some()),
-                    Expr::Path(_)
-                        if self.variable(&ident(e)?, e.span())?.shape == Shape::Reference =>
-                    {
-                        (ident(e)?, change)
-                    }
-                    _ => {
-                        return Err(err(
-                            e.span(),
-                            "参照引数には &変数 または &mut 変数 が必要です",
-                        ))
-                    }
-                };
-                if change != requested {
-                    return Err(err(e.span(), "参照の可変性または重複を確認してください"));
-                }
-
-                self.note(&original, None);
-                if let Some(f) = self.frames[self.base..]
-                    .iter()
-                    .rev()
-                    .find(|f| f.vars.contains_key(&original))
+                if !change
+                    && matches!(referenced(t)?, Kind::Vector)
+                    && matches!(e,Expr::Reference(r) if r.mutability.is_none()&&matches!(&*r.expr,Expr::Index(i) if matches!(*i.index,Expr::Range(_))))
                 {
-                    borrow = Some(algovision_trace::Borrow {
-                        name: original.clone(),
-                        scope: f.id,
-                        mutable: change,
-                    });
-                }
-                let v = if change {
-                    &*self.writable(&original, s)?
+                    let value = self.eval(e)?;
+                    if !matches!(value, Value::Array(_)) {
+                        return Err(err(s, "整数列のスライスが必要です"));
+                    }
+                    (value, false, true, Shape::Reference)
                 } else {
-                    self.variable(&original, s)?
-                };
-                let receiver = name == "__av_self"
-                    && matches!(&v.shape, Shape::Record(record) if function.starts_with(&format!("__av_{}_{}_",record.len(),record)));
-                if !(receiver || matches!(v.shape, Shape::Plain | Shape::Reference))
-                    || !matches!(
-                        (referenced(t)?, &v.value),
-                        (Kind::Int, Value::Int(_))
-                            | (Kind::Text, Value::Text(_))
-                            | (Kind::Character, Value::Character(_))
-                            | (Kind::Bool, Value::Bool(_))
-                            | (Kind::Vector, Value::Array(_))
-                    )
-                {
-                    return Err(err(e.span(), "参照の型と値が異なります"));
+                    let (original, requested) = match e {
+                        Expr::Reference(r) => (ident(&r.expr)?, r.mutability.is_some()),
+                        Expr::Path(_)
+                            if self.variable(&ident(e)?, e.span())?.shape == Shape::Reference =>
+                        {
+                            (ident(e)?, change)
+                        }
+                        _ => {
+                            return Err(err(
+                                e.span(),
+                                "参照引数には &変数 または &mut 変数 が必要です",
+                            ))
+                        }
+                    };
+                    if change != requested {
+                        return Err(err(e.span(), "参照の可変性または重複を確認してください"));
+                    }
+
+                    self.note(&original, None);
+                    if let Some(f) = self.frames[self.base..]
+                        .iter()
+                        .rev()
+                        .find(|f| f.vars.contains_key(&original))
+                    {
+                        borrow = Some(algovision_trace::Borrow {
+                            name: original.clone(),
+                            scope: f.id,
+                            mutable: change,
+                        });
+                    }
+                    let v = if change {
+                        &*self.writable(&original, s)?
+                    } else {
+                        self.variable(&original, s)?
+                    };
+                    let receiver = name == "__av_self"
+                        && matches!(&v.shape, Shape::Record(record) if function.starts_with(&format!("__av_{}_{}_",record.len(),record)));
+                    if !(receiver || matches!(v.shape, Shape::Plain | Shape::Reference))
+                        || !matches!(
+                            (referenced(t)?, &v.value),
+                            (Kind::Int, Value::Int(_))
+                                | (Kind::Text, Value::Text(_))
+                                | (Kind::Character, Value::Character(_))
+                                | (Kind::Bool, Value::Bool(_))
+                                | (Kind::Vector, Value::Array(_))
+                        )
+                    {
+                        return Err(err(e.span(), "参照の型と値が異なります"));
+                    }
+                    let fixed = v.fixed || matches!(&*t.elem, Type::Slice(_));
+                    if change {
+                        write_back.push((original.clone(), name.clone()))
+                    }
+                    let value = v.value.clone();
+                    let owner = self.frames[self.base..]
+                        .iter_mut()
+                        .rev()
+                        .find(|f| f.vars.contains_key(&original))
+                        .unwrap();
+                    owner
+                        .loans
+                        .entry(original.clone())
+                        .or_default()
+                        .push(change);
+                    borrowed.push(original);
+                    (value, change, fixed, Shape::Reference)
                 }
-                let fixed = v.fixed || matches!(&*t.elem, Type::Slice(_));
-                if change {
-                    write_back.push((original.clone(), name.clone()))
-                }
-                let value = v.value.clone();
-                let owner = self.frames[self.base..]
-                    .iter_mut()
-                    .rev()
-                    .find(|f| f.vars.contains_key(&original))
-                    .unwrap();
-                owner
-                    .loans
-                    .entry(original.clone())
-                    .or_default()
-                    .push(change);
-                borrowed.push(original);
-                (value, change, fixed, Shape::Reference)
             } else {
                 let v = self.eval(e)?;
                 check(&p.ty, &v, e.span())?;
@@ -351,7 +362,9 @@ impl Machine<'_> {
                     direct_binding: true,
                     ..Default::default()
                 };
-                self.add_origin(frame.versions[&param].last);
+                if let Some(writer) = frame.versions.get(&param) {
+                    self.add_origin(writer.last);
+                }
                 self.emit(s, Action::VariableChanged { name, value })?;
             }
         }

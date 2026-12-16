@@ -1,4 +1,5 @@
 import { Cases } from "./Cases";
+import { ChangeSearch } from "./ChangeSearch";
 import { Scale } from "./Scale";
 import { BoardPreview, TablePreview } from "./TraceMaps";
 import { gridInput, dpTables, destination } from "../editor/traceMaps";
@@ -22,6 +23,27 @@ const examples = [
   ...inputExamples,
   ...labExamples,
   ...workExamples,
+  {
+    title: "最小コストの DP 経路",
+    stdin: "4\n1 3 2 5\n2 1 2 1\n4 1 1 4\n3 2 1 1\n",
+    source: `use proconio::input;
+fn main() {
+    input! { n: usize, cost: [[i64; n]; n] }
+    let mut dp = vec![vec![0; n]; n];
+    dp[0][0] = cost[0][0];
+    for i in 1..n {
+        dp[i][0] = dp[i-1][0] + cost[i][0];
+        dp[0][i] = dp[0][i-1] + cost[0][i];
+    }
+    for i in 1..n {
+        for j in 1..n {
+            dp[i][j] = dp[i-1][j].min(dp[i][j-1]) + cost[i][j];
+        }
+    }
+    println!("{}", dp[n-1][n-1]);
+}
+`,
+  },
   {
     title: "大規模実行 · 配列の合計",
     stdin: "5\n1 2 3 4 5\n",
@@ -53,7 +75,7 @@ fn main() {
 `,
   },
 ];
-type Panel = "cases" | "graph" | "board" | "dp" | "scale";
+type Panel = "cases" | "graph" | "board" | "dp" | "scale" | "changes";
 export function Stdin() {
   const { source, sample, inputs, drafts, edit, load, history, step, busy } =
     useSession();
@@ -173,6 +195,13 @@ export function Stdin() {
           onClick={() => openPanel("cases")}
         >
           テストケース
+        </button>
+        <button
+          className="case-button"
+          disabled={busy || !history.events.length}
+          onClick={() => openPanel("changes")}
+        >
+          変更検索
         </button>
         <button
           className="case-button"
@@ -315,6 +344,7 @@ export function Stdin() {
         </>
       )}
       {panel === "cases" && <Cases close={close} />}
+      {panel === "changes" && <ChangeSearch close={() => close()} />}
       {panel === "scale" && (
         <Scale source={source} stdin={stdin} close={() => close()} />
       )}

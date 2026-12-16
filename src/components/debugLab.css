@@ -1,0 +1,60 @@
+.debug-search input {
+  width: 220px;
+  padding: 8px;
+  border: 1px solid var(--grid);
+  border-radius: 5px;
+  color: var(--ink);
+  background: var(--bg);
+}
+.debug-log {
+  overflow: auto;
+  max-height: 26vh;
+}
+.debug-log button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 110px minmax(145px, 1fr) minmax(160px, 1.5fr);
+  padding: 9px 16px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  gap: 10px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.debug-log button > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.debug-log b {
+  color: var(--mint);
+}
+.debug-log button[aria-pressed="true"] {
+  background: #243750;
+  color: var(--yellow);
+}
+.heat-scroll {
+  max-height: 36vh;
+}
+.heat-ramp {
+  display: inline-block;
+  height: 9px;
+  width: 110px;
+  background: linear-gradient(90deg, hsl(216 55% 15%), hsl(164 55% 37%));
+}
+.graph-run {
+  padding: 10px 16px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  max-height: 112px;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+.graph-run b {
+  color: var(--mint);
+}
+.graph-run span {
+  overflow-wrap: anywhere;
+}

@@ -1,3 +1,19 @@
+.dp-formula {
+  max-height: 100px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.dp-formula code {
+  color: var(--ink);
+}
+.dp-formula span {
+  color: #ddbaff;
+}
+.trace-board button[data-route="true"] {
+  background: #412c62;
+  border-color: #c7a2ff;
+  color: #ecdfff;
+}
 .trace-controls,
 .map-note,
 .graph-config {

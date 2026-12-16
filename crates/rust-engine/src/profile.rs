@@ -7,6 +7,7 @@ pub const LARGE_INPUT: usize = 4 * 1024 * 1024;
 #[derive(Deserialize, Serialize, Clone)]
 #[serde(default)]
 pub struct Config {
+    pub at: usize,
     pub light: bool,
     pub interval: usize,
     pub variable: String,
@@ -18,6 +19,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            at: 0,
             light: false,
             interval: 1,
             variable: String::new(),
@@ -39,6 +41,10 @@ pub struct Snapshot {
 type Change = (usize, usize, String, &'static str, Option<usize>, String);
 #[derive(Debug, Default, Serialize)]
 pub struct Report {
+    pub lines: HashMap<usize, Load>,
+    pub functions: HashMap<String, Load>,
+    pub scalars: Vec<(String, String)>,
+    pub stopped: bool,
     pub output: String,
     pub steps: usize,
     pub ms: f64,
@@ -47,6 +53,11 @@ pub struct Report {
     pub arrays: Vec<Snapshot>,
     pub omitted: usize,
     pub peak: Option<usize>,
+}
+#[derive(Debug, Default, Serialize)]
+pub struct Load {
+    pub hits: usize,
+    pub steps: usize,
 }
 pub(super) struct Recorder {
     start: Instant,
@@ -76,21 +87,36 @@ impl Recorder {
         }
         Ok(())
     }
-    pub fn capture(&mut self, frame: Frame) {
+    pub fn capture(&mut self, frames: &[Frame]) {
         if !self.config.light {
             return;
         }
         let mut remaining = 400_000;
-        let mut vars = frame.vars.into_iter().collect::<Vec<_>>();
-        vars.sort_by(|a, b| a.0.cmp(&b.0));
-        for (name, v) in vars {
-            if frame.moved.contains(&name) || matches!(v.shape, Shape::Segments(..)) {
-                continue;
+        let mut vars = vec![];
+        for frame in frames.iter().rev() {
+            for (name, v) in &frame.vars {
+                if !frame.moved.contains(name) && !matches!(v.shape, Shape::Segments(..)) {
+                    vars.push((name, v, frame.id));
+                }
             }
-            let (data, cols) = match v.value {
+        }
+        vars.sort_by(|a, b| a.0.cmp(b.0));
+        let mut seen = std::collections::HashSet::new();
+        for (name, v, id) in vars {
+            let name = if seen.insert(name) {
+                name.clone()
+            } else {
+                format!("{name} (scope {id})")
+            };
+            let (data, cols) = match &v.value {
                 Value::Matrix { data, cols } => (data, cols),
-                Value::Array(a) => (a, 0),
-                _ => continue,
+                Value::Array(a) => (a, &0),
+                _ => {
+                    if self.report.scalars.len() < 128 {
+                        self.report.scalars.push((name, scalar(&v.value)))
+                    }
+                    continue;
+                }
             };
             if data.len() > remaining || self.report.arrays.len() >= 64 {
                 self.report.omitted += 1;
@@ -99,11 +125,14 @@ impl Recorder {
             remaining -= data.len();
             self.report.arrays.push(Snapshot {
                 name,
-                cols,
-                data,
+                cols: *cols,
+                data: data.clone(),
                 chars: v.shape == Shape::Chars,
             })
         }
+    }
+    pub fn stopped(&self) -> bool {
+        self.report.stopped
     }
     pub fn record(&mut self, s: Span, a: &Action) -> Result<()> {
         let cfg = &self.config;
@@ -128,11 +157,22 @@ impl Recorder {
         if !cfg.light {
             return Ok(());
         }
+        r.stopped = r.steps == cfg.at;
+        let line = s.start().line;
+        let load = r.lines.entry(line).or_default();
+        load.steps += 1;
+        load.hits += usize::from(matches!(a, Action::LineExecuted));
+        if let Action::FunctionEntered { function, .. } = a {
+            self.stack.push(function.clone());
+        }
+        let function = self.stack.last().map_or("main", String::as_str);
+        if !r.functions.contains_key(function) {
+            r.functions.insert(function.to_string(), Load::default());
+        }
+        let load = r.functions.get_mut(function).unwrap();
+        load.steps += 1;
+        load.hits += usize::from(matches!(a, Action::FunctionEntered { .. }) || r.steps == 1);
         let (name, op, index, value) = match a {
-            Action::FunctionEntered { function, .. } => {
-                self.stack.push(function.clone());
-                return Ok(());
-            }
             Action::FunctionReturned { .. } => {
                 self.stack.pop();
                 return Ok(());
@@ -160,7 +200,6 @@ impl Recorder {
         {
             return Ok(());
         }
-        let line = s.start().line;
         if self.range.is_some_and(|(lo, hi)| line < lo || line > hi) {
             return Ok(());
         }
@@ -185,6 +224,8 @@ fn scalar(v: &Value) -> String {
 }
 pub fn run_profile(src: &str, stdin: &str, config: Config) -> Result<Report> {
     if stdin.len() > LARGE_INPUT
+        || config.at > config.steps
+        || (config.at != 0 && !config.light)
         || !(1..=5_000_000).contains(&config.steps)
         || !(1..=10_000).contains(&config.timeout)
         || !(1..=5_000_000).contains(&config.interval)
@@ -203,6 +244,9 @@ pub fn run_profile(src: &str, stdin: &str, config: Config) -> Result<Report> {
     });
     execute_inner(src, stdin, &mut vec![], &mut p)?;
     let mut p = p.unwrap();
+    if p.config.at != 0 && !p.report.stopped {
+        return Err(err(Span::call_site(), "指定ステップは実行終了後です"));
+    }
     p.report.ms = p.start.elapsed().as_secs_f64() * 1000.;
     Ok(p.report)
 }

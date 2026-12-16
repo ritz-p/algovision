@@ -12,7 +12,7 @@ impl Pairs {
     }
 }
 impl Machine<'_> {
-    pub(super) fn pairs(&self, e: &Expr) -> Result<Option<Pairs>> {
+    pub(super) fn pairs(&mut self, e: &Expr) -> Result<Option<Pairs>> {
         let Expr::MethodCall(m) = e else {
             return Ok(None);
         };
@@ -20,12 +20,17 @@ impl Machine<'_> {
         if !zip && !(m.method == "enumerate" && m.args.is_empty()) {
             return Ok(None);
         }
-        let parse = |expr: &Expr| {
-            let (name, idx, numbered) = self.iterator(expr)?;
-            if numbered || !matches!(self.variable(&name, expr.span())?.value, Value::Array(_)) {
+        let mut parse = |expr: &Expr| {
+            let extra::Iteration {
+                name,
+                indices,
+                indexed,
+                ..
+            } = self.iterator(expr)?;
+            if indexed || !matches!(self.variable(&name, expr.span())?.value, Value::Array(_)) {
                 return Err(err(expr.span(), "整数の一次元配列を指定してください"));
             }
-            Ok((name, idx))
+            Ok((name, indices))
         };
         let (left, mut indices) = parse(&m.receiver)?;
         let right = if zip {

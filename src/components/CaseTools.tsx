@@ -9,12 +9,20 @@ import {
 import type { TestCase } from "../editor/inputLab";
 export function CaseTools({
   remaining,
+  trials,
   running,
   add,
   measure,
   points,
 }: {
   remaining: number;
+  trials?: (
+    kind: Format,
+    n: number,
+    seed: number,
+    base: number,
+    count: number,
+  ) => void;
   running: boolean;
   add: (items: TestCase[]) => void;
   measure: (kind: Format, n: number, seed: number, base: number) => void;
@@ -24,7 +32,8 @@ export function CaseTools({
     [n, size] = useState(16),
     [seed, random] = useState(1),
     [base, from] = useState(1),
-    [count, many] = useState(3);
+    [count, many] = useState(3),
+    [rounds, repeat] = useState(30);
   const graph = kind !== "array" && kind !== "boundary";
   const valid =
     Number.isInteger(n) &&
@@ -103,7 +112,34 @@ export function CaseTools({
         >
           操作数を計測
         </button>
+        <label>
+          試行回数
+          <input
+            type="number"
+            min="1"
+            max="1000"
+            value={rounds}
+            onChange={(e) => repeat(+e.target.value)}
+          />
+        </label>
+        <button
+          disabled={
+            !trials ||
+            remaining < 2 ||
+            !valid ||
+            !Number.isInteger(rounds) ||
+            rounds < 1 ||
+            rounds > 1000
+          }
+          onClick={() => trials?.(kind, n, seed, base, rounds)}
+        >
+          ランダムテスト
+        </button>
       </fieldset>
+      <small>
+        「愚直解と比較」に参照解を入力すると、シードを順に変えて比較し、最初の
+        WA を自動縮小します。空きが 2 件必要です。
+      </small>
       <small>
         {graph ? "N M と辺リスト（2〜64 頂点）" : "N と整数列（1〜256 要素）"}{" "}
         ・ 追加可能 {remaining} 件。計測は指定 N まで段階的に実行します。

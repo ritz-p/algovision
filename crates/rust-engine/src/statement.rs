@@ -522,6 +522,33 @@ impl Machine<'_> {
                                 .collect::<Vec<_>>()
                         )
                     }
+                    Value::Matrix { data, cols } if shape == Shape::Tuples => {
+                        let rows = data
+                            .chunks(cols)
+                            .map(|row| {
+                                format!(
+                                    "({}{})",
+                                    row.iter()
+                                        .map(i64::to_string)
+                                        .collect::<Vec<_>>()
+                                        .join(", "),
+                                    if cols == 1 { "," } else { "" }
+                                )
+                            })
+                            .collect::<Vec<_>>();
+                        format!("[{}]", rows.join(", "))
+                    }
+                    Value::Matrix { data, cols } if matches!(shape, Shape::Cube(..)) => {
+                        let Shape::Cube(_, w) = shape else {
+                            unreachable!()
+                        };
+                        format!(
+                            "{:?}",
+                            data.chunks(cols)
+                                .map(|a| a.chunks(w).collect::<Vec<_>>())
+                                .collect::<Vec<_>>()
+                        )
+                    }
                     Value::Matrix { data, cols } => {
                         format!("{:?}", data.chunks(cols).collect::<Vec<_>>())
                     }

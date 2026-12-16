@@ -25,7 +25,13 @@ pub fn compile(source: &str, cancelled: impl Fn() -> bool) -> std::io::Result<Ve
     ));
     fs::create_dir(&dir)?;
     let tmp = Scratch(dir);
-    fs::write(tmp.0.join("compare.rs"), source)?;
+    // Keep the caller's file and all generated input parsing inside WASI.
+    let code = if source.contains("proconio") || source.contains("input") {
+        format!("{}\n{source}", include_str!("input_compat.rs"))
+    } else {
+        source.to_owned()
+    };
+    fs::write(tmp.0.join("compare.rs"), code)?;
     let mut command = Command::new("rustc");
     #[cfg(windows)]
     {

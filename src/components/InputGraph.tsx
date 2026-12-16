@@ -7,6 +7,8 @@ import {
 import { useSession } from "../store";
 import { graphSteps, latest } from "../editor/traceMaps";
 import { TraceControls } from "./TraceMaps";
+import { searchPath } from "../editor/searchPath";
+import "./debugLab.css";
 
 export function GraphPreview({
   graph: initial,
@@ -66,6 +68,12 @@ export function GraphPreview({
     () => neighborhood(g, center, selected),
     [g, center, selected],
   );
+  const pathTo = vertex ?? current?.to ?? center;
+  const trace = useMemo(
+    () => searchPath(history.events, g, step, origin, directed, pathTo),
+    [history, g, step, origin, directed, pathTo],
+  );
+  const labels = (a: number[]) => a.map((v) => v + g.base).join(" → ");
   const viewport = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const box = viewport.current,
@@ -185,6 +193,23 @@ export function GraphPreview({
           頂点 {center + g.base} ・ 表示 {ids.length} 頂点 / {edges.length} 辺
         </span>
       </form>
+      <div className="graph-run" aria-label="探索の記録">
+        <span>
+          <b>訪問順（推定）</b>　{labels(trace.order) || "未訪問"}
+        </span>
+        <span>
+          <b>頂点 {pathTo + g.base} への経路</b>
+          {"　"}
+          {trace.path.length > 1 ? labels(trace.path) : "—"}
+        </span>
+        {trace.distance.has(pathTo) ? (
+          <span>距離 {trace.distance.get(pathTo)}</span>
+        ) : (
+          trace.path.length > 1 && (
+            <span>経路の辺数 {trace.path.length - 1}</span>
+          )
+        )}
+      </div>
       <div className="graph-input-body">
         <div ref={viewport}>
           <svg
@@ -198,7 +223,14 @@ export function GraphPreview({
               const a = points[ids.indexOf(from)],
                 b = points[ids.indexOf(to)],
                 active = l === selected;
-              const color = active ? "var(--yellow)" : "#728aad";
+              const onPath =
+                trace.route.has(from * g.n + to) ||
+                (!directed && trace.route.has(to * g.n + from));
+              const color = onPath
+                ? "#d3a4ff"
+                : active
+                  ? "var(--yellow)"
+                  : "#728aad";
               const rank = edges
                 .slice(0, i)
                 .filter(
@@ -300,7 +332,9 @@ export function GraphPreview({
                         ? "#855911"
                         : current?.to === i
                           ? "#187461"
-                          : "#17333a"
+                          : trace.visited.has(i)
+                            ? "#126054"
+                            : "#17333a"
                     }
                   />
                   <text
@@ -312,6 +346,23 @@ export function GraphPreview({
                   >
                     {i + g.base}
                   </text>
+                  {(trace.visited.has(i) || trace.distance.has(i)) && (
+                    <text
+                      x={x}
+                      y={y + 30}
+                      fontSize="11"
+                      textAnchor="middle"
+                      fill="var(--ink)"
+                      stroke="var(--bg)"
+                      strokeWidth="3"
+                      paintOrder="stroke"
+                    >
+                      {trace.visited.has(i) ? "#" + trace.visited.get(i) : ""}{" "}
+                      {trace.distance.has(i)
+                        ? "d=" + trace.distance.get(i)
+                        : ""}
+                    </text>
+                  )}
                 </g>
               );
             })}

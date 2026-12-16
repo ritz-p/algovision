@@ -11,7 +11,7 @@ it("20万要素の末尾と横長の行列を切り出す", () => {
     data: Array.from({ length: 200000 }, (_, i) => i),
   };
   expect(windowed(a, 0, 0).flat()).toHaveLength(120);
-  expect(windowed(a, 16666, 0).flat().at(-1)).toEqual({
+  expect(windowed(a, 199999, 0).flat().at(-1)).toEqual({
     index: 199999,
     value: 199999,
   });

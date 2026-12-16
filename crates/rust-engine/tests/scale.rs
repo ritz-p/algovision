@@ -1,6 +1,33 @@
 use rust_engine::{execute, run_profile, Config};
 
 #[test]
+fn standard_io_and_matrix() {
+    let src = r#"use std::io::{self,Read};
+ fn main(){let mut buf=String::new();io::stdin().read_to_string(&mut buf).unwrap();
+ let mut it=buf.split_whitespace();
+ let n:usize=it.next().unwrap().parse().unwrap();
+ let a:Vec<i32>=(0..n).map(|_|it.next().unwrap().parse::<i32>().unwrap()).collect();
+ println!("{}",a[n-1]);}"#;
+    let input = format!("18000 {}", "4 ".repeat(18000));
+    assert_eq!(
+        run_profile(src, &input, Config::default()).unwrap().output,
+        "4\n"
+    );
+    let matrix = r#"use proconio::input;fn main(){input!{n:usize,a:[[usize;n];n]};println!("{}",a[n-1][n-1]);}"#;
+    let data = run_profile(
+        matrix,
+        &format!("40 {}", "5 ".repeat(1600)),
+        Config {
+            light: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!((data.arrays[0].cols, data.arrays[0].data.len()), (40, 1600));
+    assert_eq!(data.output, "5\n");
+}
+
+#[test]
 fn profile_large() {
     let src = "use proconio::input;fn main(){input!{n:usize,a:[usize;n]};println!(\"{}\",a[n-1]);}";
     let input = format!("200000 {}", "3 ".repeat(200000));

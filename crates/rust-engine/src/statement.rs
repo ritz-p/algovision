@@ -526,7 +526,12 @@ impl Machine<'_> {
                         format!("{:?}", data.chunks(cols).collect::<Vec<_>>())
                     }
                 });
-                if text.len() > 32768 {
+                let output_limit = if self.profile.is_some() {
+                    1024 * 1024
+                } else {
+                    32768
+                };
+                if text.len() > output_limit {
                     return Err(err(m.span(), "出力が長すぎます"));
                 }
             }

@@ -58,11 +58,12 @@ export function guess(a: Snapshot) {
 }
 export function windowed(a: Snapshot, row: number, col: number) {
   const width = a.cols || 12;
-  const h = Math.ceil(a.data.length / width);
-  const start = Math.min(Math.max(row, 0), Math.max(0, h - 1)),
+  const h = a.cols ? Math.ceil(a.data.length / width) : a.data.length;
+  const start = Math.min(Math.max(Math.floor(row), 0), Math.max(0, h - 1)),
     left = Math.min(Math.max(col, 0), width - 1);
-  return Array.from({ length: Math.min(10, h - start) }, (_, j) => {
-    const offset = (start + j) * width + left;
+  const available = a.cols ? h - start : Math.ceil((h - start) / width);
+  return Array.from({ length: Math.min(10, available) }, (_, j) => {
+    const offset = (a.cols ? start * width : start) + j * width + left;
     return a.data
       .slice(offset, offset + Math.min(12, width - left))
       .map((value, i) => ({ value, index: offset + i }));

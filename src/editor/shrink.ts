@@ -65,11 +65,12 @@ export async function shrink(
   let best = item.stdin,
     answer: Result | undefined;
   const seen = new Set([best]);
-  let attempts = 0;
+  let attempts = 0,
+    generated = 0;
   while (attempts < 64 && alive()) {
     let changed = false;
     for (const input of candidates(best)) {
-      if (!alive() || attempts >= 64) break;
+      if (!alive() || attempts >= 64 || ++generated > 256) break;
       if (seen.has(input) || byteLength(input) > byteLength(best)) continue;
       seen.add(input);
       progress(++attempts);

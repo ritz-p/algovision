@@ -21,7 +21,8 @@ function ArrayView({ a }: { a: Snapshot }) {
   const kind = useMemo(() => guess(a), [a]);
   const view = mode || kind;
   const rows = windowed(a, row, col);
-  const maxRow = Math.max(0, height - 1);
+  const maxRow = Math.max(0, (a.cols ? height : a.data.length) - 1);
+  const page = a.cols ? 10 : 120;
   function move(n: number) {
     start(Math.max(0, Math.min(n, maxRow)));
   }
@@ -51,11 +52,9 @@ function ArrayView({ a }: { a: Snapshot }) {
           <input
             type="number"
             min={0}
-            max={a.cols ? maxRow : a.data.length - 1}
-            value={a.cols ? row : row * width}
-            onChange={(e) =>
-              move(Math.floor(+e.target.value / (a.cols ? 1 : width)))
-            }
+            max={maxRow}
+            value={row}
+            onChange={(e) => move(Math.floor(+e.target.value))}
           />
         </label>
         {width > 12 && (
@@ -74,10 +73,10 @@ function ArrayView({ a }: { a: Snapshot }) {
             />
           </label>
         )}
-        <button disabled={!row} onClick={() => move(row - 10)}>
+        <button disabled={!row} onClick={() => move(row - page)}>
           前へ
         </button>
-        <button disabled={row + 10 >= height} onClick={() => move(row + 10)}>
+        <button disabled={row + page > maxRow} onClick={() => move(row + page)}>
           次へ
         </button>
       </div>
@@ -94,7 +93,7 @@ function ArrayView({ a }: { a: Snapshot }) {
           <tbody>
             {rows.map((cells, r) => (
               <tr key={r}>
-                <th>{a.cols ? row + r : (row + r) * width}</th>
+                <th>{a.cols ? row + r : row + r * width}</th>
                 {cells.map(({ index, value }) => {
                   const display =
                     view === "グリッド" &&
@@ -319,7 +318,15 @@ export function Scale({
           <div className="scale-row">
             <button
               aria-pressed={!config.light}
-              onClick={() => update({ light: false })}
+              onClick={() =>
+                update({
+                  light: false,
+                  interval: 1,
+                  line: 0,
+                  variable: "",
+                  function: "",
+                })
+              }
             >
               出力のみ
             </button>
@@ -400,6 +407,31 @@ export function Scale({
               </small>
             </>
           )}
+          <div className="scale-row">
+            <button
+              onClick={() => {
+                if (
+                  input !== stdin &&
+                  !window.confirm("この画面で編集した入力を置き換えますか？")
+                )
+                  return;
+                edit("200000\n" + "1 ".repeat(199999) + "1\n");
+                reset();
+              }}
+            >
+              20 万要素を生成
+            </button>
+            <button
+              disabled={input === stdin}
+              onClick={() => {
+                edit(stdin);
+                reset();
+              }}
+            >
+              元の入力に戻す
+            </button>
+            <small>生成形式は N の後に 1 を N 個並べた整数列です。</small>
+          </div>
           <div className="scale-io">
             <label>
               標準入力　{bytes.toLocaleString()} B

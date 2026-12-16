@@ -33,7 +33,7 @@ impl Machine<'_> {
                         Expr::Array(_) | Expr::Repeat(_) => true,
                         Expr::Path(p) if p.path.is_ident("None") => false,
                         Expr::MethodCall(m) if m.method == "clone" => {
-                            self.variable(&ident(&m.receiver)?, s)?.fixed
+                            self.variable(&ident(clone_source(&m.receiver))?, s)?.fixed
                         }
                         Expr::Path(_) => self.variable(&ident(&init.expr)?, s)?.fixed,
                         _ => false,

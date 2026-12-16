@@ -195,6 +195,12 @@ impl Machine<'_> {
         if m.args.len() != 1 {
             return Err(err(s, "remove には添字を 1 つ指定してください"));
         }
+        if matches!(self.variable(&name, s)?.shape, Shape::Segments(..)) {
+            return Err(err(
+                s,
+                "可変長配列や文字列配列の行を remove で削除する操作は未対応です",
+            ));
+        }
         let (index, address) = self.address_inputs(|vm| vm.index(&m.args[0]))?;
         let var = self.writable(&name, s)?;
         match &mut var.value {

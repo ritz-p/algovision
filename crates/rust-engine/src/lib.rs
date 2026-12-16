@@ -49,6 +49,16 @@ fn err(s: Span, m: impl Into<String>) -> Diagnostic {
 fn syntax(e: syn::Error) -> Diagnostic {
     err(e.span(), format!("構文エラー: {e}"))
 }
+// Parentheses and clone() preserve the source variable's collection shape.
+fn clone_source(mut e: &Expr) -> &Expr {
+    loop {
+        match e {
+            Expr::Paren(p) => e = &p.expr,
+            Expr::MethodCall(m) if m.method == "clone" && m.args.is_empty() => e = &m.receiver,
+            _ => return e,
+        }
+    }
+}
 fn ident(e: &Expr) -> Result<String> {
     if let Expr::Path(p) = e {
         if let Some(i) = p.path.get_ident() {

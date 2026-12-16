@@ -91,6 +91,49 @@ fn string_lists_and_jagged_chars() {
     assert!(execute_with_input("fn main(){input!{a:[[i32]]}}", "2 1 2 1").is_err());
 }
 #[test]
+fn segmented_remove_returns_a_diagnostic_before_changing_cells() {
+    let src = r#"fn main(){
+ input!{mut rows:[[i32]]}
+ let removed=rows.remove(0);
+ println!("{:?}",rows);
+ }"#;
+    let failure = execute_with_input(src, "2 1 7 1 8").unwrap_err();
+    assert!(failure.error.message.contains("remove"));
+    assert_eq!(
+        output(
+            r#"fn main(){input!{mut a:[i32]}let x=a.remove(0);println!("{} {:?}",x,a);}"#,
+            "2 7 8"
+        ),
+        ["7 [8]"]
+    );
+}
+#[test]
+fn segmented_emptiness_counts_rows_even_when_all_rows_are_empty() {
+    let src = r#"fn main(){input!{rows:[[i32]]}println!("{} {}",rows.len(),rows.is_empty());}"#;
+    assert_eq!(output(src, "0"), ["0 true"]);
+    assert_eq!(output(src, "1 0"), ["1 false"]);
+    assert_eq!(output(src, "2 0 0"), ["2 false"]);
+}
+#[test]
+fn segmented_debug_keeps_rows_through_clones_and_parentheses() {
+    let src = r#"fn main(){
+ input!{words:[String],rows:[[i32]],grid:[Chars;2]}
+ println!("{:?}",words.clone());
+ println!("{:?}",(rows));
+ println!("{:?}",((rows).clone()));
+ println!("{:?}",grid.clone());
+ }"#;
+    assert_eq!(
+        output(src, "1 cat 3 1 7 0 2 8 9 abc 猫"),
+        [
+            r#"["cat"]"#,
+            "[[7], [], [8, 9]]",
+            "[[7], [], [8, 9]]",
+            "[['a', 'b', 'c'], ['猫']]"
+        ]
+    );
+}
+#[test]
 fn line_and_token_offsets_survive_trimming_and_unwrap() {
     let src = r#"use std::io::{stdin,BufRead};fn main(){
  for line in stdin().lock().lines(){

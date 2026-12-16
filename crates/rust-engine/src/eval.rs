@@ -203,7 +203,7 @@ impl Machine<'_> {
                 self.transform(m)
             }
             Expr::MethodCall(m) if m.args.is_empty() && m.method == "clone" => {
-                let name = ident(&m.receiver)?;
+                let name = ident(clone_source(&m.receiver))?;
                 if !matches!(
                     self.variable(&name, s)?.shape,
                     Shape::Plain | Shape::Chars | Shape::Segments(..)

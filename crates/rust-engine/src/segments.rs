@@ -76,7 +76,7 @@ impl Machine<'_> {
         }
     }
     pub(super) fn segment_debug(&self, e: &Expr, data: &[i64]) -> Option<String> {
-        let name = ident(e).ok()?;
+        let name = ident(clone_source(e)).ok()?;
         let Shape::Segments(kind, offsets) = &self.variable(&name, e.span()).ok()?.shape else {
             return None;
         };

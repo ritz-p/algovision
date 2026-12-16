@@ -255,7 +255,7 @@ impl Machine<'_> {
                 k => k,
             },
             Expr::MethodCall(m) if m.method == "clone" && m.args.is_empty() => {
-                match &self.variable(&ident(&m.receiver)?, s)?.shape {
+                match &self.variable(&ident(clone_source(&m.receiver))?, s)?.shape {
                     shape @ (Shape::Chars | Shape::Segments(..)) => shape.clone(),
                     _ => Shape::Plain,
                 }
@@ -316,7 +316,12 @@ impl Machine<'_> {
             self.note(&name, None);
         }
         if op == "is_empty" && args.is_empty() && !unwrap && !matches!(shape, Shape::Record(_)) {
-            return Ok(Some(Value::Bool(self.array(&name, s)?.is_empty())));
+            let empty = match shape {
+                // The initial zero offset is present even when there are no rows.
+                Shape::Segments(_, offsets) => offsets.len() == 1,
+                _ => self.array(&name, s)?.is_empty(),
+            };
+            return Ok(Some(Value::Bool(empty)));
         }
         if matches!(shape, Shape::Heap | Shape::Set) {
             return self.extra_method(m, &name, shape, unwrap);

@@ -169,9 +169,9 @@ impl Machine<'_> {
     pub fn io_local(&mut self, e: &Expr, p: &Pat) -> Result<Option<Value>> {
         let Some(m) = method(e) else { return Ok(None) };
         let Pat::Type(t) = p else { return Ok(None) };
-        self.io_value(m, type_name(&t.ty))
+        self.io_value(m, type_name(&t.ty).as_deref())
     }
-    fn next_word(&mut self, name: &str, s: Span) -> Result<Option<Value>> {
+    fn next_word(&mut self, name: &str, s: Span, hint: Option<&str>) -> Result<Option<Value>> {
         let v = self.writable(name, s)?;
         let (Shape::Words(cursor, mapper), Value::Int(count)) = (&mut v.shape, &mut v.value) else {
             return Err(err(s, "split_whitespace() の変数が必要です"));
@@ -180,7 +180,15 @@ impl Machine<'_> {
             return Ok(None);
         };
         let result = match mapper {
-            Some(t) => scalar(word, if t.is_empty() { "i64" } else { t }, s)?,
+            Some(t) => scalar(
+                word,
+                if t.is_empty() {
+                    hint.unwrap_or("i64")
+                } else {
+                    t
+                },
+                s,
+            )?,
             None => Value::Text(word.to_owned()),
         };
         *count += 1;
@@ -198,8 +206,10 @@ impl Machine<'_> {
         self.note(name, None);
         Ok(Some(result))
     }
-    fn collect_input(&mut self, m: &Method, hint: Option<String>) -> Result<Option<Value>> {
+    fn collect_input(&mut self, m: &Method, hint: Option<&str>) -> Result<Option<Value>> {
         let s = m.span();
+        let collected = generic(m);
+        let element_ty = collected.as_deref().or(hint);
         if let Some(stage) =
             method(&m.receiver).filter(|stage| stage.method == "map" && stage.args.len() == 1)
         {
@@ -231,7 +241,8 @@ impl Machine<'_> {
                 let mut a = vec![];
                 let mut cells = vec![];
                 for _ in start..end {
-                    a.push(self.integer(&c.body)?);
+                    let value = self.eval_with_hint(&c.body, element_ty)?;
+                    a.push(eval::int(value, c.body.span())?);
                     let deps = std::mem::take(&mut self.pending);
                     outer.partial |= deps.partial;
                     cells.push(deps.inputs);
@@ -313,9 +324,9 @@ impl Machine<'_> {
             return Err(err(s, "整数への map と parse を指定してください"));
         };
         let ty = if parsed.is_empty() {
-            generic(m).or(hint).unwrap_or("i64".into())
+            element_ty.unwrap_or("i64")
         } else {
-            parsed
+            &parsed
         };
         let count = limit
             .map(|e| self.index(e))
@@ -327,11 +338,11 @@ impl Machine<'_> {
             if a.len() == MAX_ARRAY {
                 return Err(err(s, "配列は 1024 要素までです"));
             }
-            a.push(eval::int(scalar(word, &ty, s)?, s)?);
+            a.push(eval::int(scalar(word, ty, s)?, s)?);
         }
         Ok(Some(Value::Array(a)))
     }
-    pub fn io_value(&mut self, m: &Method, hint: Option<String>) -> Result<Option<Value>> {
+    pub fn io_value(&mut self, m: &Method, hint: Option<&str>) -> Result<Option<Value>> {
         let s = m.span();
         if m.method == "collect" && m.args.is_empty() {
             return self.collect_input(m, hint);
@@ -375,9 +386,10 @@ impl Machine<'_> {
             self.emit(s, Action::VariableChanged { name, value })?;
             Ok(Some(Value::Int(chunk.len() as i64)))
         } else if inner.method == "parse" && inner.args.is_empty() {
-            let ty = generic(inner).or(hint).unwrap_or("i64".into());
+            let explicit = generic(inner);
+            let ty = explicit.as_deref().or(hint).unwrap_or("i64");
             let text = self.text_value(&inner.receiver)?;
-            Ok(Some(scalar(&text, &ty, s)?))
+            Ok(Some(scalar(&text, ty, s)?))
         } else if inner.method == "next" && inner.args.is_empty() {
             if let Some(splitter) = method(&inner.receiver).filter(|n| split(n)) {
                 let data = self.text_value(&splitter.receiver)?;
@@ -388,7 +400,7 @@ impl Machine<'_> {
             }
             let name = ident(&inner.receiver)?;
             Ok(Some(
-                self.next_word(&name, s)?
+                self.next_word(&name, s, hint)?
                     .ok_or_else(|| err(s, "標準入力が不足しています"))?,
             ))
         } else {

@@ -137,8 +137,11 @@ impl Machine<'_> {
         Ok(Value::Bool(result))
     }
     pub fn eval(&mut self, e: &Expr) -> Result<Value> {
+        self.eval_with_hint(e, None)
+    }
+    pub(super) fn eval_with_hint(&mut self, e: &Expr, hint: Option<&str>) -> Result<Value> {
         if let Expr::MethodCall(m) = e {
-            if let Some(value) = self.io_value(m, None)? {
+            if let Some(value) = self.io_value(m, hint)? {
                 return Ok(value);
             }
         }
@@ -241,7 +244,7 @@ impl Machine<'_> {
             {
                 self.pipeline(m)
             }
-            Expr::Paren(p) => self.eval(&p.expr),
+            Expr::Paren(p) => self.eval_with_hint(&p.expr, hint),
             Expr::Unary(u) => match u.op {
                 syn::UnOp::Deref(_) => match &*u.expr {
                     Expr::Path(_)

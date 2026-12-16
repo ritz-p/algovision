@@ -78,6 +78,48 @@ fn swap_preserves_characters_and_checks_bounds() {
 }
 
 #[test]
+fn range_parse_uses_the_bound_vector_element_type() {
+    let src = r#"fn main() {
+        let buf = std::io::read_to_string(std::io::stdin()).unwrap();
+        let mut it = buf.split_whitespace();
+        let a: Vec<u8> = (0..2).map(|_| it.next().unwrap().parse().unwrap()).collect();
+        println!("{} {}", a[0], a[1]);
+    }"#;
+    assert_eq!(output(src, "0 255"), "0 255");
+    for input in ["0 256", "-1 2"] {
+        let err = execute_with_input(src, input).unwrap_err();
+        assert!(err.error.message.contains("u8"));
+    }
+}
+
+#[test]
+fn range_parse_uses_the_collect_element_type() {
+    let src = r#"fn main() {
+        let buf = std::io::read_to_string(std::io::stdin()).unwrap();
+        let mut it = buf.split_whitespace();
+        let a = (0..1).map(|_| it.next().unwrap().parse().expect("integer")).collect::<Vec<i8>>();
+        println!("{}", a[0]);
+    }"#;
+    assert_eq!(output(src, "-128"), "-128");
+    for input in ["-129", "128"] {
+        let err = execute_with_input(src, input).unwrap_err();
+        assert!(err.error.message.contains("i8"));
+    }
+}
+
+#[test]
+fn range_parse_uses_the_hint_for_a_mapped_iterator() {
+    let src = r#"fn main() {
+        let buf = std::io::read_to_string(std::io::stdin()).unwrap();
+        let mut it = buf.split_whitespace().map(|s| s.parse().unwrap());
+        let a: Vec<u8> = (0..1).map(|_| (it.next().unwrap())).collect::<Vec<_>>();
+        println!("{}", a[0]);
+    }"#;
+    assert_eq!(output(src, "255"), "255");
+    assert!(execute_with_input(src, "-1").is_err());
+}
+
+#[test]
 fn range_collection_tracks_each_word_beyond_the_shared_origin_limit() {
     let src = r#"fn main() {
         let buf = std::io::read_to_string(std::io::stdin()).unwrap();

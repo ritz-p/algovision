@@ -1,5 +1,25 @@
 use algovision_trace::Action;
 #[test]
+fn vector_fields_in_macro_arguments() {
+    verify(
+        r#"struct S { data: Vec<i32> }
+    impl S {
+        fn first(&self) -> i32 {
+            let a = vec![self.data[0], self.data[1]];
+            let b = vec![self.data[0]; self.data.len()];
+            a[0] + b[1]
+        }
+    }
+    fn main(){
+        let s=S{data:vec![7,8]};
+        let a=vec![s.first();s.data.len()];
+        println!("{} {} {:?}",a[1],s.data[1],vec![s.data[0]]);
+    }"#,
+        "",
+        "14 8 [7]",
+    );
+}
+#[test]
 fn records() {
     verify(
         r#"struct UnionFind { parent: Vec<usize>, size: Vec<usize> }

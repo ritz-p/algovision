@@ -17,12 +17,13 @@ export function Structures({
     [s, step],
   );
   const heap = s.kind === "最小ヒープ";
-  const range = current && ranges[current.index];
+  const range = current?.index !== undefined && ranges[current.index];
   const points = s.points;
   const jumps = useMemo(() => {
     const first = new Map<number, number>(),
       next = new Map<number, number>();
     for (const p of points) {
+      if (p.index === undefined) continue;
       if (!first.has(p.index)) first.set(p.index, p.step);
       if (p.step > step && !next.has(p.index)) next.set(p.index, p.step);
     }
@@ -113,9 +114,11 @@ export function Structures({
               aria-pressed={p === current}
             >
               #{p.step}　
-              {heap
-                ? p.value + " 組"
-                : (p.write ? "更新" : "参照") + " [" + p.index + "]"}
+              {p.replacement
+                ? "全体を更新"
+                : heap
+                  ? p.value + " 組"
+                  : (p.write ? "更新" : "参照") + " [" + p.index + "]"}
             </button>
           ))}
       </div>

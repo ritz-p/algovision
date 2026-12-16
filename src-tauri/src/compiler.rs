@@ -14,7 +14,8 @@ impl Drop for Scratch {
 }
 pub fn compile(source: &str, cancelled: impl Fn() -> bool) -> std::io::Result<Vec<u8>> {
     use std::io::Error;
-    rust_engine::check_comparison(source).map_err(|e| Error::other(e.message))?;
+    let proconio =
+        rust_engine::comparison_uses_proconio(source).map_err(|e| Error::other(e.message))?;
     let dir = std::env::temp_dir().join(format!(
         "algovision-{}-{}",
         std::process::id(),
@@ -26,7 +27,6 @@ pub fn compile(source: &str, cancelled: impl Fn() -> bool) -> std::io::Result<Ve
     fs::create_dir(&dir)?;
     let tmp = Scratch(dir);
     let started = Instant::now();
-    let proconio = source.contains("proconio") || source.contains("input!");
     let code = if proconio {
         // Only the bundled, pinned library is compiled. No user manifest,
         // build scripts, proc macros or dependency resolution are involved.

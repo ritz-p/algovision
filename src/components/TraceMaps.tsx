@@ -187,7 +187,9 @@ export function TablePreview({
   const change = latest(table.changes, step);
   const updates = useCellSteps(table.changes);
   const vars = history.at(step).vars;
-  const variable = vars.findLast((v) => v.name === table.name);
+  const variable = vars.findLast(
+    (v) => v.name === table.name && v.scope === table.scope,
+  );
   const data = variable?.value;
   const at = (i: number) =>
     cols ? "[" + Math.floor(i / cols) + "][" + (i % cols) + "]" : "[" + i + "]";
@@ -205,7 +207,7 @@ export function TablePreview({
         >
           {tables.map((t, i) => (
             <option key={t.created} value={i}>
-              {t.name} ・ {t.changes.length} 更新
+              {t.name} ・ 宣言 #{t.created} ・ {t.changes.length} 更新
             </option>
           ))}
         </select>

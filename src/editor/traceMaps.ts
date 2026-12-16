@@ -119,30 +119,62 @@ export type DPChange = {
 };
 export type Table = {
   name: string;
+  scope: number;
   created: number;
   cols: number;
   changes: DPChange[];
 };
 export function dpTables(events: Event[]) {
-  const active = new Map<string, Table>(),
-    found = new Set<Table>(),
+  let active = new Map<string, Table>();
+  const callers: Map<string, Table>[] = [];
+  const shadows = new Map<number, Map<string, Table | undefined>>();
+  const bindings = new Map<number, Table>();
+  const found = new Set<Table>(),
     writers = new Map<number, Table>();
   for (const e of events) {
-    if (e.kind === "ArrayCreated") {
+    if (e.kind === "FunctionEntered") {
+      callers.push(active);
+      active = new Map();
+      continue;
+    }
+    if (e.kind === "FunctionReturned") {
+      active = callers.pop() ?? new Map();
+      continue;
+    }
+    if (e.kind === "ScopeExited") {
+      for (const [name, previous] of shadows.get(e.scope) ?? []) {
+        if (previous) active.set(name, previous);
+        else active.delete(name);
+      }
+      shadows.delete(e.scope);
+      continue;
+    }
+    if (e.kind === "ArrayCreated" || e.kind === "VariableDeclared") {
+      let frame = shadows.get(e.scope);
+      if (!frame) {
+        frame = new Map();
+        shadows.set(e.scope, frame);
+      }
+      if (!frame.has(e.name)) frame.set(e.name, active.get(e.name));
       active.delete(e.name);
-      if (!e.hint?.fields.kind)
+      if (e.kind === "ArrayCreated" && !e.hint?.fields.kind)
         active.set(e.name, {
           name: e.name,
+          scope: e.scope,
           created: e.step,
           cols: Array.isArray(e.value) ? 0 : e.value.cols,
           changes: [],
         });
     }
+    if (e.kind === "ArrayRead") {
+      const table = active.get(e.name);
+      if (table) bindings.set(e.step, table);
+    }
     if (e.kind !== "ArrayWrite" || e.value === null) continue;
     const t = active.get(e.name);
     if (!t) continue;
     const other = (r: Extract<Event, { kind: "ArrayRead" }>) =>
-      r.name === e.name && r.index !== e.index && r.step > t.created;
+      bindings.get(r.step) === t && r.index !== e.index;
     let deps = reads(events, e, "computed").filter(other);
     if (
       !deps.length &&

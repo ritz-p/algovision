@@ -9,6 +9,27 @@ it("next の読み取りから代入変数と collect の要素をたどる", ()
   expect(destination(ex.stdin, events, ranges, 0).label).toBe("n");
   expect(destination(ex.stdin, events, ranges, 4).label).toBe("a[1]");
 });
+it("内側の同名配列が消えたら外側の一次元 DP に戻る", () => {
+  const events = trace({
+    source:
+      "fn main(){let mut dp=vec![1;3];{let dp=vec![vec![0;2];2];}for i in 1..3{dp[i]=dp[i-1]+1;}}",
+    stdin: "",
+  });
+  const first = events.find((e) => e.kind === "ArrayCreated");
+  expect(dpTables(events)).toMatchObject([
+    { name: "dp", created: first.step, cols: 0, scope: first.scope },
+  ]);
+});
+it("関数内と呼び出し元の同名 DP を混同しない", () => {
+  const events = trace({
+    source:
+      "fn inner(){let mut dp=vec![1;3];for i in 1..3{dp[i]=dp[i-1]+1;}}fn main(){let mut dp=vec![1;4];inner();for i in 1..4{dp[i]=dp[i-1]+1;}}",
+    stdin: "",
+  });
+  const tables = dpTables(events);
+  expect(tables.map((t) => t.changes.length)).toEqual([2, 3]);
+  expect(new Set(tables.map((t) => t.scope)).size).toBe(2);
+});
 it("任意の変数名を使った二次元 DP を実際の依存関係から推定", () => {
   const events = trace({
     source:

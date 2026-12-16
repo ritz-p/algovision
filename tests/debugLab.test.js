@@ -1,0 +1,143 @@
+import { it, expect } from "vitest";
+import { execFileSync } from "node:child_process";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { changes, searchChanges, heatCounts } from "../src/editor/changes";
+import { dpTables, dpRoute } from "../src/editor/traceMaps";
+import { searchPath } from "../src/editor/searchPath";
+import { inputGraph } from "../src/editor/inputGraph";
+import { workExamples } from "../src/editor/workExamples";
+import { randomTest } from "../src/editor/randomTest";
+function trace(source, stdin = "") {
+  const data = JSON.parse(
+    execFileSync(
+      "cargo",
+      ["run", "-q", "-p", "rust-engine", "--example", "trace", "--", "--input"],
+      { input: JSON.stringify([source, stdin]), maxBuffer: 8 * 1024 * 1024 },
+    ),
+  );
+  expect(data.Err?.message).toBeUndefined();
+  return data.Ok;
+}
+it("照合用の input! で三次元配列と重み付き辺を続けて読める", () => {
+  const source = `use proconio::{input, marker::Usize1};
+fn main() {
+    input! { n: usize, cube: [[[usize; 2]; 2]; n] }
+    input! { m: usize, edges: [(Usize1, Usize1, i64); m] }
+    let (u, v, w) = edges[0];
+    println!("{} {} {} {}", cube[0][1][0], u, v, w);
+}`;
+  const input = "1 1 2 3 4 1 1 2 8";
+  const prefix = readFileSync("src-tauri/src/input_compat.rs", "utf8");
+  const dir = mkdtempSync(join(tmpdir(), "algovision-compat-"));
+  try {
+    const exe = join(dir, process.platform === "win32" ? "read.exe" : "read");
+    execFileSync("rustc", ["--edition=2021", "-", "-o", exe], {
+      input: prefix + "\n" + source,
+    });
+    const actual = execFileSync(exe, { input, encoding: "utf8" }).trim();
+    expect(actual).toBe("3 0 1 8");
+    expect(trace(source, input).find((e) => e.kind === "Output").text).toBe(
+      actual,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30000);
+it("添字とスコープを区別して書き込みを数える", () => {
+  const e = trace(
+    "fn main(){let mut dp=[[0,0],[0,0]];dp[1][0]=5;{let mut dp=[0,1];dp.swap(0,1);}dp[1][0]+=1;}",
+  );
+  const log = changes(e),
+    a = searchChanges(log, "dp[1][0]");
+  expect(a).toHaveLength(2);
+  expect(searchChanges(log, "dp[0]")).toHaveLength(1);
+  expect(heatCounts(log, a[0].binding, 4, a[0].step)).toEqual([0, 0, 1, 0]);
+  expect(heatCounts(log, a[0].binding, 4, e.length)).toEqual([0, 0, 2, 0]);
+});
+it("min / max が実際に選択したセルをたどり、上書きの影響を受けない", () => {
+  for (const op of ["min", "max"]) {
+    const e = trace(
+      "fn main(){let mut dp=[[1,5],[2,0]];dp[1][1]=dp[0][1]." +
+        op +
+        "(dp[1][0])+1;dp[0][1]=100;}",
+    );
+    const table = dpTables(e)[0],
+      c = table.changes[0];
+    expect(c.sources).toHaveLength(2);
+    expect(dpRoute(e, table, c)).toEqual([op === "min" ? 2 : 1, 3]);
+  }
+});
+it("合算の DP で単一の経路を捏造しない", () => {
+  const e = trace(
+    "fn main(){let mut dp=[1;5];for i in 2..5{dp[i]=dp[i-1]+dp[i-2];}}",
+  );
+  const table = dpTables(e)[0];
+  expect(dpRoute(e, table, table.changes.at(-1))).toHaveLength(1);
+});
+it.each(workExamples.slice(0, 3))(
+  "$title の探索順を実際の出力・更新と照合",
+  ({ source, stdin, title }) => {
+    const e = trace(source, stdin),
+      g = inputGraph(stdin);
+    const at = (step) => searchPath(e, g, step, 0, false, g.n - 1);
+    const end = at(e.length);
+    expect(at(0).order).toHaveLength(0);
+    if (title.includes("Dijkstra")) {
+      expect(end.order).toEqual([0, 2, 1, 3, 4]);
+      expect(end.path).toEqual([0, 2, 1, 3, 4]);
+      expect(end.distance.get(4)).toBe(7);
+    } else {
+      expect(end.order).toEqual(
+        e.filter((x) => x.kind === "Output").map((x) => Number(x.text) - 1),
+      );
+      expect(end.path[0]).toBe(0);
+      expect(end.path.at(-1)).toBe(6);
+    }
+  },
+);
+it("再現可能なシードで最初の WA を検出し元と縮小結果を返す", async () => {
+  const run = async (src, stdin) => ({
+    Ok: [
+      {
+        kind: "Output",
+        text:
+          src === "ref"
+            ? "0"
+            : String(Number(stdin.trim().split(/\s+/).length > 1)),
+      },
+    ],
+  });
+  const args = ["main", { reference: "ref" }, "array", 8, 13, 1, 20];
+  const check = () =>
+    randomTest(
+      ...args,
+      () => true,
+      () => {},
+      run,
+    );
+  const r = await check();
+  expect(r.trials.length).toBe(2);
+  expect(r.trials[0].item.name).toContain("#13");
+  expect(r.trials[1].item.stdin.length).toBeLessThan(
+    r.trials[0].item.stdin.length,
+  );
+  expect(await check()).toEqual(r);
+  expect(
+    await randomTest(
+      ...args,
+      () => false,
+      () => {},
+      run,
+    ),
+  ).toBeUndefined();
+  const failed = await randomTest(
+    ...args,
+    () => true,
+    () => {},
+    async () => ({ Err: { line: 1, message: "RE" } }),
+  );
+  expect(failed.trials).toHaveLength(1);
+  expect(failed.trials[0].answer.status).toBe("RE");
+});

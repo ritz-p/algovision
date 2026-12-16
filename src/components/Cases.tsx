@@ -1,5 +1,12 @@
 import { useState, useRef, useEffect } from "react";
 import { cancel } from "../engine";
+import {
+  savedCases,
+  saveCases,
+  maxCaseInput,
+  maxCaseOutput,
+} from "../editor/caseStorage";
+import { randomTest } from "../editor/randomTest";
 import { shrink } from "../editor/shrink";
 import { CaseTools } from "./CaseTools";
 import {
@@ -26,6 +33,25 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
   const stdin = s.inputs[s.sample];
   const key = "algovision.cases.v1." + samples[s.sample].file;
   const [items, setItems] = useState(() => loadCases(key, stdin));
+  const [loading, loaded] = useState(true),
+    [pending, saving] = useState(false);
+  const revision = useRef(0);
+  useEffect(() => {
+    let active = true;
+    savedCases(key)
+      .then((stored) => {
+        if (active && stored?.length) setItems(stored);
+      })
+      .catch(() => {
+        if (active) warn("ケースの保存領域を開けませんでした");
+      })
+      .finally(() => {
+        if (active) loaded(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [key]);
   const [index, select] = useState(0);
   const [results, show] = useState<(Result | undefined)[]>([]);
   const [running, busy] = useState(false);
@@ -43,9 +69,13 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
       return "";
     }
   });
-  const [fast, speed] = useState(false);
+  const [preferFast, speed] = useState(false);
+  const large = items.some((c) => byteLength(c.stdin) > maxBytes);
+  const fast = large || preferFast;
   const [message, notify] = useState("");
-  const [task, setTask] = useState<"cases" | "bench" | "shrink">("cases");
+  const [task, setTask] = useState<"cases" | "bench" | "shrink" | "random">(
+    "cases",
+  );
   const invalid =
     mode === "numeric" &&
     (!epsilon.trim() || !Number.isFinite(+epsilon) || +epsilon < 0);
@@ -62,18 +92,24 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
   const item = items[index],
     answer = results[index];
   const oversized = (c: TestCase) =>
-    byteLength(c.stdin) > maxBytes || byteLength(c.expected) > maxBytes;
-  function save(next: TestCase[]) {
+    byteLength(c.stdin) > maxCaseInput ||
+    byteLength(c.expected) > maxCaseOutput;
+  async function save(next: TestCase[]) {
     setItems(next);
+    const version = ++revision.current;
+    saving(true);
     try {
       if (next.some(oversized))
         throw Error(
-          "標準入力と期待出力は各 32 KiB 以内です。未保存の変更があります。",
+          "標準入力は4 MiB、期待出力は1 MiB以内です。未保存の変更があります。",
         );
-      localStorage.setItem(key, JSON.stringify(next));
-      warn("");
+      await saveCases(key, next);
+      if (version === revision.current) warn("");
     } catch (e) {
-      warn("保存できませんでした　" + String(e));
+      if (version === revision.current)
+        warn("保存できませんでした　" + String(e));
+    } finally {
+      if (version === revision.current) saving(false);
     }
   }
   function change(patch: Partial<TestCase>) {
@@ -117,12 +153,14 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
   function stop() {
     if (running) {
       if (task === "shrink") notify("縮小を中断しました");
+      if (task === "random") notify("ランダムテストを中断しました");
       token.current++;
       cancel();
       busy(false);
     }
   }
   function dismiss(replay = false) {
+    if (pending) return false;
     if (
       (warning || refWarning) &&
       !window.confirm("保存できなかった変更を破棄しますか？")
@@ -167,6 +205,45 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
       if (id === token.current) busy(false);
     }
   }
+  async function trials(
+    kind: Format,
+    n: number,
+    seed: number,
+    base: number,
+    count: number,
+  ) {
+    const id = ++token.current;
+    busy(true);
+    setTask("random");
+    try {
+      const found = await randomTest(
+        s.source,
+        { mode, tolerance: +epsilon, reference: code, fast },
+        kind,
+        n,
+        seed,
+        base,
+        count,
+        () => id === token.current,
+        notify,
+      );
+      if (id !== token.current || !found) return;
+      notify(found.message);
+      if (!found.trials.length) return;
+      save([...items, ...found.trials.map((t) => t.item)]);
+      show((old) => {
+        const a = old.slice();
+        found.trials.forEach((t, i) => (a[items.length + i] = t.answer));
+        return a;
+      });
+      select(items.length + found.trials.length - 1);
+      configure(false);
+    } catch (e) {
+      if (id === token.current) notify(String(e));
+    } finally {
+      if (id === token.current) busy(false);
+    }
+  }
   async function run() {
     notify("");
     const id = ++token.current;
@@ -207,272 +284,311 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
       <div className="case-top">
         <strong>テストケース</strong>
         <span>{samples[s.sample].name}</span>
-        <button aria-label="テストケースを閉じる" onClick={() => dismiss()}>
+        <button
+          disabled={pending}
+          aria-label="テストケースを閉じる"
+          onClick={() => dismiss()}
+        >
           閉じる ×
         </button>
       </div>
-      <div className="judge-bar">
-        <select
-          aria-label="比較方法"
-          disabled={running}
-          value={mode}
-          onChange={(e) => {
-            setMode(e.target.value as CompareOptions["mode"]);
-            show([]);
-          }}
-        >
-          <option value="exact">厳密比較</option>
-          <option value="words">空白差を無視</option>
-          <option value="numeric">数値の誤差を許容</option>
-        </select>
-        {mode === "numeric" && (
-          <label>
-            絶対誤差{" "}
-            <input
-              type="number"
-              min="0"
-              step="any"
-              value={epsilon}
-              aria-invalid={invalid}
+      {loading ? (
+        <div className="case-top">ケースを読み込んでいます…</div>
+      ) : (
+        <>
+          <div className="judge-bar">
+            <select
+              aria-label="比較方法"
               disabled={running}
+              value={mode}
               onChange={(e) => {
-                setEpsilon(e.target.value);
+                setMode(e.target.value as CompareOptions["mode"]);
                 show([]);
               }}
-            />
-          </label>
-        )}
-        <label>
-          <input
-            type="checkbox"
-            disabled={running}
-            checked={reference}
-            onChange={(e) => {
-              setReference(e.target.checked);
-              show([]);
-            }}
-          />{" "}
-          愚直解と比較
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={fast}
-            disabled={running}
-            onChange={(e) => {
-              speed(e.target.checked);
-              show([]);
-            }}
-          />{" "}
-          高速判定（出力のみ）
-        </label>
-        <button
-          aria-expanded={tools}
-          disabled={running}
-          onClick={() => configure(!tools)}
-        >
-          入力生成・計測 {tools ? "▴" : "▾"}
-        </button>
-      </div>
-      <div hidden={!tools}>
-        <CaseTools
-          remaining={32 - items.length}
-          running={running}
-          points={points}
-          measure={measure}
-          add={(a) => {
-            save([...items, ...a]);
-            select(items.length);
-            configure(false);
-          }}
-        />
-      </div>
-      {reference && (
-        <div className="ref-code">
-          <label>
-            参照解（Rust）
-            <textarea
-              aria-label="参照解"
-              disabled={running}
-              spellCheck={false}
-              placeholder="同じ標準入力で実行する Rust コード"
-              value={code}
-              onChange={(e) => {
-                setCode(e.target.value);
-                show([]);
-                try {
-                  localStorage.setItem(key + ".reference", e.target.value);
-                  refWarn("");
-                } catch {
-                  refWarn("参照解を保存できませんでした");
-                }
-              }}
-            />
-          </label>
-          <small>端末に自動保存 ・ 登録した期待出力は変更しません。</small>
-        </div>
-      )}
-      <div className="case-body">
-        <aside>
-          <div className="case-list">
-            {items.map((c, i) => (
-              <button
-                key={i}
-                aria-pressed={i === index}
-                onClick={() => select(i)}
-              >
-                <span>{c.name || "ケース " + (i + 1)}</span>
-                <b data-status={results[i]?.status}>
-                  {oversized(c)
-                    ? "超過"
-                    : (results[i]?.status ??
-                      (running && task === "cases" && done === i
-                        ? "実行中"
-                        : "—"))}
-                </b>
-              </button>
-            ))}
-          </div>
-          <button disabled={running || items.length >= 32} onClick={add}>
-            ＋ ケース追加
-          </button>
-        </aside>
-        <div className="case-detail">
-          <div className="case-row">
-            <input
-              aria-label="ケース名"
-              maxLength={60}
-              disabled={running}
-              value={item.name}
-              onChange={(e) => change({ name: e.target.value })}
-            />
-            <button disabled={running} onClick={() => change({ stdin })}>
-              編集中の入力をコピー
-            </button>
-            <button disabled={running} onClick={remove}>
-              削除
-            </button>
-          </div>
-          <div className="case-columns">
-            <label>
-              標準入力
-              <textarea
-                aria-label="ケースの標準入力"
-                disabled={running}
-                spellCheck={false}
-                value={item.stdin}
-                onChange={(e) => change({ stdin: e.target.value })}
-              />
-            </label>
-            {reference ? (
+            >
+              <option value="exact">厳密比較</option>
+              <option value="words">空白差を無視</option>
+              <option value="numeric">数値の誤差を許容</option>
+            </select>
+            {mode === "numeric" && (
               <label>
-                参照解の出力
-                <textarea readOnly value={answer?.reference ?? ""} />
-              </label>
-            ) : (
-              <label>
-                <span>
-                  期待出力　
-                  <input
-                    type="checkbox"
-                    aria-label="出力を判定"
-                    disabled={running}
-                    checked={item.judge}
-                    onChange={(e) => change({ judge: e.target.checked })}
-                  />{" "}
-                  判定する
-                </span>
-                <textarea
-                  aria-label="期待出力"
+                絶対誤差{" "}
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={epsilon}
+                  aria-invalid={invalid}
                   disabled={running}
-                  spellCheck={false}
-                  placeholder="入力すると判定が有効になります"
-                  value={item.expected}
-                  onChange={(e) =>
-                    change({ expected: e.target.value, judge: true })
-                  }
+                  onChange={(e) => {
+                    setEpsilon(e.target.value);
+                    show([]);
+                  }}
                 />
               </label>
             )}
+            <label>
+              <input
+                type="checkbox"
+                disabled={running}
+                checked={reference}
+                onChange={(e) => {
+                  setReference(e.target.checked);
+                  show([]);
+                }}
+              />{" "}
+              愚直解と比較
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={fast}
+                disabled={running || large}
+                onChange={(e) => {
+                  speed(e.target.checked);
+                  show([]);
+                }}
+              />{" "}
+              高速判定（出力のみ）
+              {large && " ・ 32 KiB超のため自動選択"}
+            </label>
+            <button
+              aria-expanded={tools}
+              disabled={running}
+              onClick={() => configure(!tools)}
+            >
+              入力生成・計測 {tools ? "▴" : "▾"}
+            </button>
           </div>
-          <div className="case-row">
-            実際の出力 <b data-status={answer?.status}>{answer?.status}</b>
-            <span className="case-error">{answer?.detail}</span>
+          <div hidden={!tools}>
+            <CaseTools
+              trials={
+                reference &&
+                code.trim() &&
+                !invalid &&
+                byteLength(code) <= maxBytes
+                  ? trials
+                  : undefined
+              }
+              remaining={32 - items.length}
+              running={running}
+              points={points}
+              measure={measure}
+              add={(a) => {
+                save([...items, ...a]);
+                select(items.length);
+                configure(false);
+              }}
+            />
           </div>
-          <pre>
-            {answer
-              ? answer.actual || "（出力なし）"
-              : "一括実行するとここに結果を表示します"}
-          </pre>
-          <small>
-            {mode === "exact"
-              ? "改行コードの違いと末尾の改行 1 つを無視します。"
-              : mode === "words"
-                ? "空白と改行で区切った単語を比較します。"
-                : "空白で区切った数値の絶対誤差を比較します。数値以外は単語単位で比較します。"}
-          </small>
-          <div className="case-error" role="alert">
-            {warning} {refWarning}{" "}
-            {reference && byteLength(code) > maxBytes
-              ? "参照解は32 KiB以内です。"
-              : ""}
+          {reference && (
+            <div className="ref-code">
+              <label>
+                参照解（Rust）
+                <textarea
+                  aria-label="参照解"
+                  disabled={running}
+                  spellCheck={false}
+                  placeholder="同じ標準入力で実行する Rust コード"
+                  value={code}
+                  onChange={(e) => {
+                    setCode(e.target.value);
+                    show([]);
+                    try {
+                      localStorage.setItem(key + ".reference", e.target.value);
+                      refWarn("");
+                    } catch {
+                      refWarn("参照解を保存できませんでした");
+                    }
+                  }}
+                />
+              </label>
+              <small>端末に自動保存 ・ 登録した期待出力は変更しません。</small>
+            </div>
+          )}
+          <div className="case-body">
+            <aside>
+              <div className="case-list">
+                {items.map((c, i) => (
+                  <button
+                    key={i}
+                    aria-pressed={i === index}
+                    onClick={() => select(i)}
+                  >
+                    <span>{c.name || "ケース " + (i + 1)}</span>
+                    <b data-status={results[i]?.status}>
+                      {oversized(c)
+                        ? "超過"
+                        : (results[i]?.status ??
+                          (running && task === "cases" && done === i
+                            ? "実行中"
+                            : "—"))}
+                    </b>
+                  </button>
+                ))}
+              </div>
+              <button disabled={running || items.length >= 32} onClick={add}>
+                ＋ ケース追加
+              </button>
+            </aside>
+            <div className="case-detail">
+              <div className="case-row">
+                <input
+                  aria-label="ケース名"
+                  maxLength={60}
+                  disabled={running}
+                  value={item.name}
+                  onChange={(e) => change({ name: e.target.value })}
+                />
+                <button disabled={running} onClick={() => change({ stdin })}>
+                  編集中の入力をコピー
+                </button>
+                <button disabled={running} onClick={remove}>
+                  削除
+                </button>
+              </div>
+              <div className="case-columns">
+                <label>
+                  標準入力
+                  <textarea
+                    aria-label="ケースの標準入力"
+                    disabled={running}
+                    spellCheck={false}
+                    value={item.stdin}
+                    onChange={(e) => change({ stdin: e.target.value })}
+                  />
+                </label>
+                {reference ? (
+                  <label>
+                    参照解の出力
+                    <textarea readOnly value={answer?.reference ?? ""} />
+                  </label>
+                ) : (
+                  <label>
+                    <span>
+                      期待出力　
+                      <input
+                        type="checkbox"
+                        aria-label="出力を判定"
+                        disabled={running}
+                        checked={item.judge}
+                        onChange={(e) => change({ judge: e.target.checked })}
+                      />{" "}
+                      判定する
+                    </span>
+                    <textarea
+                      aria-label="期待出力"
+                      disabled={running}
+                      spellCheck={false}
+                      placeholder="入力すると判定が有効になります"
+                      value={item.expected}
+                      onChange={(e) =>
+                        change({ expected: e.target.value, judge: true })
+                      }
+                    />
+                  </label>
+                )}
+              </div>
+              <div className="case-row">
+                実際の出力 <b data-status={answer?.status}>{answer?.status}</b>
+                <span className="case-error">{answer?.detail}</span>
+              </div>
+              <pre>
+                {answer
+                  ? answer.actual || "（出力なし）"
+                  : "一括実行するとここに結果を表示します"}
+              </pre>
+              <small>
+                {mode === "exact"
+                  ? "改行コードの違いと末尾の改行 1 つを無視します。"
+                  : mode === "words"
+                    ? "空白と改行で区切った単語を比較します。"
+                    : "空白で区切った数値の絶対誤差を比較します。数値以外は単語単位で比較します。"}
+              </small>
+              <div className="case-error" role="alert">
+                {warning} {refWarning}{" "}
+                {reference && byteLength(code) > maxBytes
+                  ? "参照解は32 KiB以内です。"
+                  : ""}
+              </div>
+            </div>
           </div>
-        </div>
-      </div>
-      <div className="case-bottom">
-        <div>
-          {message && <small aria-live="polite">{message}</small>}
-          <strong aria-live="polite">
-            {done} / {items.length} 件{"　"}
-            {["AC", "WA", "RE", "未判定"]
-              .map(
-                (k) => k + " " + results.filter((r) => r?.status === k).length,
-              )
-              .join("　")}
-          </strong>
-          <small>
-            編集したケースはこの端末に教材別に自動保存します（最大 32 件）。
-          </small>
-        </div>
-        {reference && answer?.status === "WA" && (
-          <button
-            disabled={running || items.length >= 32 || invalid}
-            onClick={reduceWA}
-            title="最大64回試し、両方の実行に成功して不一致になる入力を別ケースに追加します"
-          >
-            反例を縮小
-          </button>
-        )}
-        {answer?.status === "WA" && answer.step !== undefined && (
-          <button
-            disabled={running || oversized(item)}
-            onClick={() => replay(answer.step)}
-          >
-            {answer.missing ? "出力不足・末尾へ" : "不一致の出力へ"} #
-            {answer.step}
-          </button>
-        )}
-        <button disabled={running || oversized(item)} onClick={() => replay()}>
-          この入力で再生
-        </button>
-        {running ? (
-          <button className="case-run" onClick={stop}>
-            一括停止
-          </button>
-        ) : (
-          <button
-            className="case-run"
-            onClick={run}
-            disabled={
-              items.some(oversized) ||
-              invalid ||
-              (reference && (!code.trim() || byteLength(code) > maxBytes))
-            }
-          >
-            一括実行
-          </button>
-        )}
-      </div>
+          <div className="case-bottom">
+            <div>
+              {message && <small aria-live="polite">{message}</small>}
+              <strong aria-live="polite">
+                {done} / {items.length} 件{"　"}
+                {["AC", "WA", "RE", "未判定"]
+                  .map(
+                    (k) =>
+                      k + " " + results.filter((r) => r?.status === k).length,
+                  )
+                  .join("　")}
+              </strong>
+              <small>
+                {pending
+                  ? "保存中…"
+                  : "端末に自動保存 ・ 最大32件、入力4 MiB、期待出力1 MiB。"}{" "}
+                {byteLength(item.stdin) > maxBytes &&
+                  "詳細再生は32 KiB以内です。"}
+              </small>
+            </div>
+            {reference &&
+              answer?.status === "WA" &&
+              byteLength(item.stdin) <= 131072 && (
+                <button
+                  disabled={running || items.length >= 32 || invalid}
+                  onClick={reduceWA}
+                  title="最大64回試し、両方の実行に成功して不一致になる入力を別ケースに追加します"
+                >
+                  反例を縮小
+                </button>
+              )}
+            {reference &&
+              answer?.status === "WA" &&
+              byteLength(item.stdin) > 131072 && (
+                <span>反例の縮小は入力 128 KiB までです</span>
+              )}
+            {answer?.status === "WA" && answer.step !== undefined && (
+              <button
+                disabled={running || oversized(item)}
+                onClick={() => replay(answer.step)}
+              >
+                {answer.missing ? "出力不足・末尾へ" : "不一致の出力へ"} #
+                {answer.step}
+              </button>
+            )}
+            <button
+              disabled={
+                running ||
+                pending ||
+                oversized(item) ||
+                byteLength(item.stdin) > maxBytes
+              }
+              onClick={() => replay()}
+            >
+              この入力で再生
+            </button>
+            {running ? (
+              <button className="case-run" onClick={stop}>
+                一括停止
+              </button>
+            ) : (
+              <button
+                className="case-run"
+                onClick={run}
+                disabled={
+                  items.some(oversized) ||
+                  invalid ||
+                  (reference && (!code.trim() || byteLength(code) > maxBytes))
+                }
+              >
+                一括実行
+              </button>
+            )}
+          </div>
+        </>
+      )}
     </dialog>
   );
 }

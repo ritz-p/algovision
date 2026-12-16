@@ -218,7 +218,15 @@ impl Machine<'_> {
             self.pending = Inputs::default();
             self.emit(tail.span(), Action::LineExecuted)?;
             self.pending = flow::expression(tail);
-            let v = self.eval_into(tail, hint, shape)?;
+            // Keep the same constructor semantics as a direct let binding.
+            // In scalar contexts (e.g. input parsing), retain the type hint.
+            let v = if let Some(dest) = shape {
+                let (value, selected_shape) = self.initializer(tail)?;
+                *dest = selected_shape;
+                value
+            } else {
+                self.eval_with_hint(tail, hint)?
+            };
             if !prefix.is_empty() {
                 self.leave_binding(b.brace_token.span.close())?;
             }

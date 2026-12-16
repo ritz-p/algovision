@@ -149,6 +149,9 @@ pub fn definitions(file: &syn::File) -> Result<HashMap<String, Vec<String>>> {
 }
 impl Machine<'_> {
     pub fn initializer(&mut self, e: &Expr) -> Result<(Value, Shape)> {
+        if let Expr::Paren(p) = e {
+            return self.initializer(&p.expr);
+        }
         if let Expr::MethodCall(m) = e {
             if m.method == "unwrap"
                 && m.args.is_empty()

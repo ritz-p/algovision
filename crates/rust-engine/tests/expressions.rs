@@ -79,6 +79,31 @@ fn shadowing_a_mutable_parameter_preserves_the_original_writeback() {
     );
 }
 #[test]
+fn selected_if_arm_preserves_initializer_shape() {
+    let src = r#"fn main() {
+        let (a, b) = if true { (1, 2) } else { (3, 4) };
+        let pair = if a > b { (0, 0) } else if b == 2 {
+            let x = a + b;
+            (x, b)
+        } else { (1 / 0, 0) };
+        let (c, d) = if false { (1 / 0, 2) } else { ((pair.0, pair.1)) };
+        println!("{} {} {} {}", a, b, c, d);
+    }"#;
+    verify(src, "", "1 2 3 2");
+}
+#[test]
+fn selected_if_arm_runs_side_effects_once() {
+    let src = r#"use std::collections::BinaryHeap;
+    fn main() {
+        let mut v = BinaryHeap::new();
+        v.push(3);
+        v.push(5);
+        let pair = if false { (0, v.pop().unwrap()) } else { (v.pop().unwrap(), v.len()) };
+        println!("{} {} {}", pair.0, pair.1, v.len());
+    }"#;
+    verify(src, "", "5 1 1");
+}
+#[test]
 fn select_only_the_taken_branch() {
     let src = r#"fn pick(x:i32)->i32 {
         return if x==0 { 3 } else if x>1 { let y=x+1; y*2 } else { 1 };

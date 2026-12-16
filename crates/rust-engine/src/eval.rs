@@ -137,6 +137,11 @@ impl Machine<'_> {
         Ok(Value::Bool(result))
     }
     pub fn eval(&mut self, e: &Expr) -> Result<Value> {
+        if let Expr::MethodCall(m) = e {
+            if let Some(value) = self.io_value(m, None)? {
+                return Ok(value);
+            }
+        }
         let s = e.span();
         match e {
             Expr::Lit(l) => match &l.lit {
@@ -146,6 +151,7 @@ impl Machine<'_> {
                     .filter(|v| *v <= MAX_INT)
                     .map(Value::Int)
                     .ok_or_else(|| err(s, "整数の範囲超過です")),
+                Lit::Byte(b) => Ok(Value::Int(i64::from(b.value()))),
                 Lit::Char(c) => Ok(Value::Character(c.value())),
                 Lit::Str(t) => Ok(Value::Text(t.value())),
                 Lit::Bool(b) => Ok(Value::Bool(b.value)),
@@ -328,7 +334,15 @@ impl Machine<'_> {
                 let value = *data
                     .get(index)
                     .ok_or_else(|| err(s, format!("添字 {index} は配列の範囲外です")))?;
+                let is_char = self.variable(&name, s)?.shape == Shape::Chars;
                 self.emit_with_address(s, Action::ArrayRead { name, index, value }, Some(address))?;
+                if is_char {
+                    return u32::try_from(value)
+                        .ok()
+                        .and_then(char::from_u32)
+                        .map(Value::Character)
+                        .ok_or_else(|| err(s, "文字コードが不正です"));
+                }
                 Ok(Value::Int(value))
             }
             Expr::MethodCall(m)

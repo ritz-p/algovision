@@ -39,7 +39,11 @@ impl Machine<'_> {
                         _ => false,
                     };
                     self.pending = flow::expression(&init.expr);
-                    let (value, shape) = self.initializer(&init.expr)?;
+                    let (value, shape) = if let Some(value) = self.io_local(&init.expr, &l.pat)? {
+                        (value, Shape::Plain)
+                    } else {
+                        self.initializer(&init.expr)?
+                    };
                     if matches!(&*init.expr, Expr::Path(_))
                         && !fixed
                         && shape == Shape::Plain
@@ -59,6 +63,9 @@ impl Machine<'_> {
                             self.pending.moved = Some((src, owner.id));
                         }
                     }
+                    if self.shadows_buffer(&init.expr, &name) {
+                        self.frames.last_mut().unwrap().vars.remove(&name);
+                    }
                     self.declare(
                         name,
                         Variable {
@@ -73,6 +80,7 @@ impl Machine<'_> {
                 Stmt::Expr(e, semi) => {
                     self.statement(e, tail && semi.is_none() && index + 1 == b.stmts.len())?
                 }
+                Stmt::Macro(m) if input::macro_path(&m.mac.path) => self.input_macro(&m.mac)?,
                 Stmt::Macro(m) if m.mac.path.is_ident("println") => self.print(&m.mac)?,
                 _ => return Err(err(s, "未対応の文です")),
             }
@@ -99,7 +107,7 @@ impl Machine<'_> {
                     return Err(err(p.span(), "enumerate には (位置, 値) が必要です"));
                 };
                 self.unpack(t, &[k, i])?;
-            } else {
+            } else if !matches!(p, Pat::Wild(_)) {
                 let p = if let Pat::Reference(r) = p {
                     &*r.pat
                 } else {
@@ -138,6 +146,9 @@ impl Machine<'_> {
             Expr::If(_) | Expr::While(_) | Expr::Block(_) | Expr::ForLoop(_)
         ) {
             self.pending = flow::expression(e);
+        }
+        if self.io_statement(e)? {
+            return Ok(());
         }
         match e {
             Expr::Match(m) => {
@@ -269,6 +280,7 @@ impl Machine<'_> {
                 self.assign(&b.left, &b.right, Some(&b.op))?
             }
             Expr::MethodCall(m) => self.method(m)?,
+            Expr::Macro(m) if input::macro_path(&m.mac.path) => self.input_macro(&m.mac)?,
             Expr::Macro(m) if m.mac.path.is_ident("println") => self.print(&m.mac)?,
             _ => {
                 return Err(err(

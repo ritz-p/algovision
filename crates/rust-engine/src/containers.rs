@@ -4,6 +4,9 @@ use algovision_trace::ViewHint;
 pub(super) enum Shape {
     #[default]
     Plain,
+    Words(input::Cursor, Option<String>),
+    Reader,
+    Chars,
     Reference,
     Map,
     Deque,
@@ -63,6 +66,7 @@ pub fn definitions(file: &syn::File) -> Result<HashMap<String, Vec<String>>> {
     let mut defs = HashMap::new();
     for item in &file.items {
         match item {
+            syn::Item::Use(u) if input::allowed(&u.tree) => (),
             syn::Item::Use(u) => {
                 let mut path = &u.tree;
                 for part in ["std", "collections"] {
@@ -121,6 +125,9 @@ pub fn definitions(file: &syn::File) -> Result<HashMap<String, Vec<String>>> {
 }
 impl Machine<'_> {
     pub fn initializer(&mut self, e: &Expr) -> Result<(Value, Shape)> {
+        if let Some(value) = self.io_binding(e)? {
+            return Ok(value);
+        }
         let s = e.span();
         if let Expr::Macro(m) = e {
             if m.mac.path.is_ident("vec") {

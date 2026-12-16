@@ -1,0 +1,105 @@
+.trace-controls,
+.map-note,
+.graph-config {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  font-size: 13px;
+  border-bottom: 1px solid var(--line);
+}
+.trace-controls input {
+  flex: 1;
+  min-width: 90px;
+  accent-color: var(--mint);
+}
+.trace-controls button,
+.map-note button,
+.graph-config button {
+  padding: 6px 10px;
+}
+.trace-controls b,
+.map-note b,
+.graph-config b {
+  color: var(--mint);
+}
+.trace-controls small,
+.map-note,
+.graph-config {
+  color: var(--muted);
+}
+.map-note em {
+  color: var(--yellow);
+  font-style: normal;
+}
+.map-scroll {
+  max-height: 55vh;
+  overflow: auto;
+  padding: 24px;
+  background: var(--bg);
+}
+.trace-board {
+  display: grid;
+  width: max-content;
+  gap: 4px;
+  margin: auto;
+}
+.trace-board button {
+  transition: none;
+  min-height: 38px;
+  display: flex;
+  flex-direction: column;
+  background: #192b40;
+  border: 1px solid #34485e;
+  gap: 4px;
+  font: 15px var(--mono);
+  padding: 5px;
+}
+.trace-board button small {
+  font-size: 10px;
+  opacity: 0.8;
+}
+.trace-board button[data-tile="#"] {
+  background: #566479;
+  color: #ced8ea;
+}
+.trace-board button[data-tile="S"],
+.trace-board button[data-origin="true"] {
+  color: #7df8ed;
+  border-color: #5fe8d2;
+  background: #113939;
+}
+.trace-board button[data-tile="G"] {
+  color: #ffc4ff;
+  border-color: #b68ae0;
+}
+.trace-board button[aria-pressed="true"] {
+  background: var(--yellow) !important;
+  border-color: var(--yellow);
+  color: #171c24;
+}
+.graph-config label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.graph-config button[aria-pressed="true"] {
+  color: var(--mint);
+  border-color: var(--mint);
+}
+.stdin-graph .graph-input-body > div {
+  max-height: 54vh;
+}
+.stdin-graph .graph-input-body button {
+  font-size: 12px;
+}
+.stdin-note .destination {
+  max-width: 220px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stdin-note .destination strong {
+  color: var(--yellow);
+}

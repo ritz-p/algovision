@@ -204,7 +204,10 @@ impl Machine<'_> {
             }
             Expr::MethodCall(m) if m.args.is_empty() && m.method == "clone" => {
                 let name = ident(&m.receiver)?;
-                if !matches!(self.variable(&name, s)?.shape, Shape::Plain | Shape::Chars) {
+                if !matches!(
+                    self.variable(&name, s)?.shape,
+                    Shape::Plain | Shape::Chars | Shape::Segments(..)
+                ) {
                     return Err(err(s, "通常の変数のみ複製できます"));
                 }
                 let v = self.eval(&m.receiver)?;
@@ -332,6 +335,10 @@ impl Machine<'_> {
                 Ok(Value::Int(value))
             }
             Expr::Index(i) => {
+                if let Some(name) = self.segment_name(&i.expr) {
+                    let r = self.index(&i.index)?;
+                    return self.read_segment(&name, r, s);
+                }
                 let ((name, index), address) = self.address_inputs(|vm| vm.cell(i))?;
                 let data = match &self.variable(&name, s)?.value {
                     Value::Array(data) | Value::Matrix { data, .. } => data,
@@ -340,7 +347,10 @@ impl Machine<'_> {
                 let value = *data
                     .get(index)
                     .ok_or_else(|| err(s, format!("添字 {index} は配列の範囲外です")))?;
-                let is_char = self.variable(&name, s)?.shape == Shape::Chars;
+                let is_char = matches!(
+                    self.variable(&name, s)?.shape,
+                    Shape::Chars | Shape::Segments(RowKind::Chars, _)
+                );
                 self.emit_with_address(s, Action::ArrayRead { name, index, value }, Some(address))?;
                 if is_char {
                     return u32::try_from(value)

@@ -92,6 +92,135 @@ impl Machine<'_> {
             Err(err(e.span(), "標準入力の文字列が必要です"))
         }
     }
+    fn split_cursor(&mut self, m: &Method) -> Result<Cursor> {
+        let text = self.text_value(&m.receiver)?;
+        let mut source = &*m.receiver;
+        let mut trim = false;
+        while let Expr::MethodCall(call) = source {
+            if call.method == "trim" {
+                trim = true
+            } else if !unwrap(call) {
+                break;
+            }
+            source = &call.receiver;
+        }
+        let base = ident(source).ok().and_then(|name| {
+            let var = self.variable(&name, source.span()).ok()?;
+            let Value::Text(original) = &var.value else {
+                return None;
+            };
+            let writer = self.frames[self.base..]
+                .iter()
+                .rev()
+                .find_map(|f| f.versions.get(&name))?;
+            let event = self.events.get(writer.last.step.checked_sub(1)?)?;
+            // lines().unwrap() and a direct copy can introduce one extra binding.
+            let [_, end] = event.input_span.or_else(|| {
+                let [origin] = event.flow.as_ref()?.data.inputs.as_slice() else {
+                    return None;
+                };
+                self.events.get(origin.step.checked_sub(1)?)?.input_span
+            })?;
+            let start = self.stdin.start_of(original, end)?;
+            if trim {
+                (original.trim() == text)
+                    .then_some(start + original.len() - original.trim_start().len())
+            } else {
+                (original == &text).then_some(start)
+            }
+        });
+        Ok(Cursor::split(
+            &text,
+            m.method == "split_ascii_whitespace",
+            base,
+        ))
+    }
+    pub(super) fn is_lines(&self, e: &Expr) -> bool {
+        match e {
+            Expr::MethodCall(m) => {
+                m.method == "lines" && m.args.is_empty() && self.reader(&m.receiver)
+            }
+            Expr::Path(_) => ident(e).is_ok_and(|n| {
+                self.variable(&n, e.span())
+                    .is_ok_and(|v| v.shape == Shape::Lines)
+            }),
+            _ => false,
+        }
+    }
+    fn line_value(&mut self) -> Option<String> {
+        let mut line = self.stdin.read(true);
+        if line.is_empty() {
+            return None;
+        }
+        if line.ends_with('\n') {
+            line.pop();
+            if line.ends_with('\r') {
+                line.pop();
+            }
+        }
+        if let Some([start, end]) = self.stdin.take_span() {
+            self.stdin.include(Some([
+                start,
+                if line.is_empty() {
+                    end
+                } else {
+                    start + line.len()
+                },
+            ]));
+        }
+        Some(line)
+    }
+    fn is_line_result(&self, e: &Expr) -> bool {
+        ident(e).is_ok_and(|name| {
+            self.variable(&name, e.span())
+                .is_ok_and(|v| v.shape == Shape::LineResult)
+        })
+    }
+    fn next_line(&mut self, m: &Method) -> Result<Option<Value>> {
+        if !unwrap(m) {
+            return Ok(None);
+        }
+        let Some(next) = method(&m.receiver) else {
+            return Ok(None);
+        };
+        if next.method != "next" || !next.args.is_empty() || !self.is_lines(&next.receiver) {
+            return Ok(None);
+        }
+        if let Expr::Path(_) = &*next.receiver {
+            self.writable(&ident(&next.receiver)?, m.span())?;
+        }
+        self.line_value()
+            .map(|v| Some(Value::Text(v)))
+            .ok_or_else(|| err(m.span(), "標準入力に次の行がありません"))
+    }
+    pub(super) fn lines_loop(
+        &mut self,
+        pat: &Pat,
+        body: &syn::Block,
+        s: Span,
+        unwrapped: bool,
+    ) -> Result<()> {
+        self.emit(s, Action::LoopStarted { depth: 1 })?;
+        while let Some(text) = self.line_value() {
+            self.pending = Inputs::default();
+            let span = self.stdin.take_span();
+            self.emit(s, Action::LoopIteration)?;
+            self.stdin.include(span);
+            self.push_binding(pat, Value::Text(text))?;
+            if !unwrapped {
+                let (name, _) = binding(pat)?;
+                if let Some(v) = self.frames.last_mut().and_then(|f| f.vars.get_mut(&name)) {
+                    v.shape = Shape::LineResult;
+                }
+            }
+            self.block(body, false)?;
+            self.leave_binding(body.brace_token.span.close())?;
+            if self.end_iteration() {
+                break;
+            }
+        }
+        Ok(())
+    }
     pub fn io_binding(&mut self, e: &Expr) -> Result<Option<(Value, Shape)>> {
         if !matches!(e, Expr::Path(_)) && self.reader(e) {
             return Ok(Some((Value::Text("stdin".into()), Shape::Reader)));
@@ -106,6 +235,12 @@ impl Machine<'_> {
             }
         }
         let Some(m) = method(e) else { return Ok(None) };
+        if self.is_lines(e) {
+            return Ok(Some((Value::Text("lines".into()), Shape::Lines)));
+        }
+        if let Some(line) = self.next_line(m)? {
+            return Ok(Some((line, Shape::LineResult)));
+        }
         let mapper = map_parse(m);
         let stage = if mapper.is_some() {
             method(&m.receiver)
@@ -113,14 +248,8 @@ impl Machine<'_> {
             Some(m)
         };
         if let Some(stage) = stage.filter(|m| split(m) && self.record_call(m).is_none()) {
-            let data = self.text_value(&stage.receiver)?;
-            return Ok(Some((
-                Value::Int(0),
-                Shape::Words(
-                    Cursor::new(&data, stage.method == "split_ascii_whitespace"),
-                    mapper,
-                ),
-            )));
+            let cursor = self.split_cursor(stage)?;
+            return Ok(Some((Value::Int(0), Shape::Words(cursor, mapper))));
         }
         Ok(None)
     }
@@ -149,6 +278,12 @@ impl Machine<'_> {
         let Some(top) = method(e) else {
             return false;
         };
+        if unwrap(top)
+            && self.is_line_result(&top.receiver)
+            && matches!(&*top.receiver,Expr::Path(p) if p.path.is_ident(name))
+        {
+            return true;
+        }
         if !unwrap(top) && top.method != "collect" && !split(top) {
             return false;
         }
@@ -191,8 +326,10 @@ impl Machine<'_> {
             )?,
             None => Value::Text(word.to_owned()),
         };
+        let span = cursor.take_span();
         *count += 1;
         let value = Value::Int(*count);
+        self.stdin.include(span);
         let outer = std::mem::take(&mut self.pending);
         self.note(name, None);
         self.emit(
@@ -292,8 +429,7 @@ impl Machine<'_> {
             }
         }
         let mut data = if let Some(raw) = method(source).filter(|n| split(n)) {
-            let text = self.text_value(&raw.receiver)?;
-            Cursor::new(&text, raw.method == "split_ascii_whitespace")
+            self.split_cursor(raw)?
         } else if let Expr::Path(p) = source {
             let Some(id) = p.path.get_ident() else {
                 return Ok(None);
@@ -340,6 +476,7 @@ impl Machine<'_> {
             }
             a.push(eval::int(scalar(word, ty, s)?, s)?);
         }
+        self.stdin.include(data.take_span());
         Ok(Some(Value::Array(a)))
     }
     pub fn io_value(&mut self, m: &Method, hint: Option<&str>) -> Result<Option<Value>> {
@@ -349,6 +486,9 @@ impl Machine<'_> {
         }
         if !unwrap(m) {
             return Ok(None);
+        }
+        if self.is_line_result(&m.receiver) {
+            return self.eval(&m.receiver).map(Some);
         }
         if let Expr::Call(c) = &*m.receiver {
             if matches!(&*c.func,Expr::Path(p) if matches!(path(&p.path).as_str(),"std::io::read_to_string"|"io::read_to_string"))
@@ -361,6 +501,9 @@ impl Machine<'_> {
         let Some(inner) = method(&m.receiver) else {
             return Ok(None);
         };
+        if let Some(line) = self.next_line(inner)? {
+            return Ok(Some(line));
+        }
         if inner.method == "read_line" || inner.method == "read_to_string" {
             if !self.reader(&inner.receiver) || inner.args.len() != 1 {
                 return Err(err(s, "stdin() と &mut String を指定してください"));
@@ -392,11 +535,13 @@ impl Machine<'_> {
             Ok(Some(scalar(&text, ty, s)?))
         } else if inner.method == "next" && inner.args.is_empty() {
             if let Some(splitter) = method(&inner.receiver).filter(|n| split(n)) {
-                let data = self.text_value(&splitter.receiver)?;
-                return Cursor::new(&data, splitter.method == "split_ascii_whitespace")
+                let mut cursor = self.split_cursor(splitter)?;
+                let word = cursor
                     .word()
-                    .map(|x| Some(Value::Text(x.to_owned())))
-                    .ok_or_else(|| err(s, "標準入力が不足しています"));
+                    .ok_or_else(|| err(s, "標準入力が不足しています"))?
+                    .to_owned();
+                self.stdin.include(cursor.take_span());
+                return Ok(Some(Value::Text(word)));
             }
             let name = ident(&inner.receiver)?;
             Ok(Some(

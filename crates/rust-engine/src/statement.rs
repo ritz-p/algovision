@@ -191,9 +191,16 @@ impl Machine<'_> {
                 let (pat, call) = super::containers::queue_loop(w).ok_or_else(|| {
                     err(
                         s,
-                        "while let は Some(x) = queue.pop_front() / pop_back() / heap.pop() に対応しています",
+                        "while let は Some(x) = queue.pop_front() / pop_back() / heap.pop() / lines.next() に対応しています",
                     )
                 })?;
+                if call.method == "next" {
+                    if !self.is_lines(&call.receiver) {
+                        return Err(err(s, "lines() のイテレータが必要です"));
+                    }
+                    self.writable(&ident(&call.receiver)?, s)?;
+                    return self.lines_loop(pat, &w.body, s, false);
+                }
                 let name = ident(&call.receiver)?;
                 let shape = &self.writable(&name, s)?.shape;
                 if !(call.method == "pop" && *shape == Shape::Heap
@@ -310,7 +317,7 @@ impl Machine<'_> {
             self.pending.operands = operands;
             let mut v = match self.variable(&name, s)?.shape {
                 Shape::Map => return Err(err(s, "HashMap の更新は insert を使用してください")),
-                Shape::Chars => match value {
+                Shape::Chars | Shape::Segments(RowKind::Chars, _) => match value {
                     Value::Character(c) if op.is_none() => c as i64,
                     _ => return Err(err(s, "Chars の要素には文字を代入してください")),
                 },
@@ -490,7 +497,9 @@ impl Machine<'_> {
                     Value::Bool(b) => b.to_string(),
                     Value::Optional(v) => format!("{v:?}"),
                     Value::Outcome(v) => format!("{v:?}"),
-                    Value::Array(a) => format!("{a:?}"),
+                    Value::Array(a) => self
+                        .segment_debug(arg, &a)
+                        .unwrap_or_else(|| format!("{a:?}")),
                     Value::Matrix { data, cols } => {
                         format!("{:?}", data.chunks(cols).collect::<Vec<_>>())
                     }

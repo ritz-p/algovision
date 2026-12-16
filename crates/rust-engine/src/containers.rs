@@ -6,7 +6,10 @@ pub(super) enum Shape {
     Plain,
     Words(input::Cursor, Option<String>),
     Reader,
+    Lines,
+    LineResult,
     Chars,
+    Segments(RowKind, Vec<usize>),
     Reference,
     Map,
     Deque,
@@ -20,6 +23,16 @@ pub(super) enum Shape {
 impl Shape {
     pub fn hint(&self, defs: &HashMap<String, Vec<String>>) -> Option<ViewHint> {
         let (mode, reason, kind, labels) = match self {
+            Self::Segments(kind, offsets) => (
+                "cells",
+                "入力された行の区切り",
+                kind.label(),
+                offsets
+                    .iter()
+                    .map(usize::to_string)
+                    .collect::<Vec<_>>()
+                    .join(","),
+            ),
             Self::Heap => (
                 "heap",
                 "BinaryHeap の最大値を根に保持",
@@ -241,12 +254,11 @@ impl Machine<'_> {
                 Shape::Reference => Shape::Plain,
                 k => k,
             },
-            Expr::MethodCall(m)
-                if m.method == "clone"
-                    && m.args.is_empty()
-                    && self.variable(&ident(&m.receiver)?, s)?.shape == Shape::Chars =>
-            {
-                Shape::Chars
+            Expr::MethodCall(m) if m.method == "clone" && m.args.is_empty() => {
+                match &self.variable(&ident(&m.receiver)?, s)?.shape {
+                    shape @ (Shape::Chars | Shape::Segments(..)) => shape.clone(),
+                    _ => Shape::Plain,
+                }
             }
             _ => Shape::Plain,
         };
@@ -445,7 +457,10 @@ pub(super) fn queue_loop(w: &syn::ExprWhile) -> Option<(&syn::Pat, &syn::ExprMet
     if pat.path.is_ident("Some")
         && pat.elems.len() == 1
         && call.args.is_empty()
-        && (call.method == "pop_front" || call.method == "pop_back" || call.method == "pop")
+        && (call.method == "pop_front"
+            || call.method == "pop_back"
+            || call.method == "pop"
+            || call.method == "next")
     {
         return Some((&pat.elems[0], call));
     }

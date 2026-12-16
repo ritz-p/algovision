@@ -66,7 +66,7 @@ impl Machine<'_> {
             _ => Err(err(s, "クロージャの戻り値を確認してください")),
         }
     }
-    fn push_binding(&mut self, p: &Pat, value: Value) -> Result<()> {
+    pub(super) fn push_binding(&mut self, p: &Pat, value: Value) -> Result<()> {
         let (name, mutable) = value_arg(p)?;
         self.sequence += 1;
         self.frames.push(Frame {
@@ -84,7 +84,7 @@ impl Machine<'_> {
             p.span(),
         )
     }
-    fn leave_binding(&mut self, s: Span) -> Result<()> {
+    pub(super) fn leave_binding(&mut self, s: Span) -> Result<()> {
         let frame = self
             .frames
             .pop()

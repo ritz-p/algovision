@@ -2,6 +2,8 @@
 mod calls;
 mod containers;
 mod input;
+mod segments;
+use segments::RowKind;
 mod recursive;
 mod stdio;
 mod syntax_ext;
@@ -150,6 +152,7 @@ impl Machine<'_> {
             .checked_sub(cost)
             .ok_or_else(|| err(s, "メモリ使用量の上限に達しました"))?;
         self.events.push(Event {
+            input_span: self.stdin.take_span(),
             step,
             flow,
             at: location(s),

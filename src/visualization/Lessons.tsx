@@ -1,3 +1,4 @@
+import { drawInsight, insightIds } from "./Insights";
 import { useId, type ReactNode } from "react";
 import { useSession } from "../store";
 import { highlights } from "./model";
@@ -15,6 +16,7 @@ export const lessonIds = new Set([
   "jordan",
   "dlog",
   "primitive",
+  ...insightIds,
   "condense",
   "twosat",
   "lcp",
@@ -174,7 +176,22 @@ export function Lessons({
       ),
     );
   }
-  if (id === "independent" || id === "mincut") {
+  if (insightIds.has(id)) {
+    const frame = drawInsight({
+      id,
+      read,
+      num,
+      show,
+      line,
+      text,
+      cell,
+      row,
+      cols: v.cols ?? 1,
+      children,
+    });
+    width = Math.max(width, frame.width);
+    height = Math.max(height, frame.height);
+  } else if (id === "independent" || id === "mincut") {
     const cut = id === "mincut",
       k = cut ? "cap" : "edges",
       a = read(k),

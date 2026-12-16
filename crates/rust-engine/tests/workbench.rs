@@ -36,6 +36,22 @@ fn collected_pairs_keep_tuple_format_and_iteration() {
     assert_eq!(output(src, ""), ["[(0, 4), (1, 9)]", "0 4", "1 9"]);
 }
 #[test]
+fn collected_pairs_report_emptiness_by_pair_count() {
+    let src = r#"fn main(){
+        let a = vec![1];
+        let empty: Vec<i32> = vec![];
+        let numbered = a.iter().enumerate().collect::<Vec<_>>();
+        let none = empty.iter().enumerate().collect::<Vec<_>>();
+        let zipped = a.iter().zip(&a).collect::<Vec<_>>();
+        let truncated = a.iter().zip(&empty).collect::<Vec<_>>();
+        println!("{} {}", numbered.len(), numbered.is_empty());
+        println!("{} {}", none.len(), none.is_empty());
+        println!("{} {}", zipped.len(), zipped.is_empty());
+        println!("{} {}", truncated.len(), truncated.is_empty());
+    }"#;
+    assert_eq!(output(src, ""), ["1 false", "0 true", "1 false", "0 true"]);
+}
+#[test]
 fn graph_rows() {
     let src = r#"fn main(){
  input!{n:usize}

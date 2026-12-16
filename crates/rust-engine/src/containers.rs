@@ -321,6 +321,12 @@ impl Machine<'_> {
             let empty = match shape {
                 // The initial zero offset is present even when there are no rows.
                 Shape::Segments(_, offsets) => offsets.len() == 1,
+                Shape::Pairs => {
+                    let Value::Matrix { data, .. } = &self.variable(&name, s)?.value else {
+                        return Err(bad());
+                    };
+                    data.is_empty()
+                }
                 _ => self.array(&name, s)?.is_empty(),
             };
             return Ok(Some(Value::Bool(empty)));

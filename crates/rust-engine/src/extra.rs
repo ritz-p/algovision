@@ -160,7 +160,7 @@ impl Machine<'_> {
         let n = ident(current)?;
         if !matches!(
             self.variable(&n, e.span())?.shape,
-            Shape::Plain | Shape::Deque | Shape::Reference
+            Shape::Plain | Shape::Deque | Shape::Pairs | Shape::Reference
         ) {
             return Err(err(e.span(), "配列またはキューが必要です"));
         }
@@ -197,6 +197,12 @@ impl Machine<'_> {
         Ok(value)
     }
     pub(super) fn iterate(&mut self, f: &syn::ExprForLoop) -> Result<()> {
+        if let Some(p) = self.pairs(&f.expr)? {
+            return self.pair_loop(f, p);
+        }
+        if let Some((name, row)) = self.row_iterator(&f.expr)? {
+            return self.adjacency_loop(f, &name, row);
+        }
         if let Some(name) = self.segment_iterator(&f.expr) {
             return self.segment_loop(f, &name);
         }

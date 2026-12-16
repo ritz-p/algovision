@@ -66,6 +66,7 @@ type Action =
   | { kind: "Output"; text: string };
 export type Event = Action & {
   input_span?: [number, number];
+  row_offsets?: number[];
   flow?: Flow;
   step: number;
   scope: number;

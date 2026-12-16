@@ -2,6 +2,7 @@
 mod calls;
 mod containers;
 mod input;
+mod iter_pairs;
 mod segments;
 use segments::RowKind;
 mod recursive;
@@ -156,12 +157,27 @@ impl Machine<'_> {
             flow.data.indices = address.inputs;
             flow.data.partial |= address.partial;
         }
-        let cost = cost + flow.as_ref().map_or(0, |f| flow::input_cost(&f.data));
+        let row_offsets = if let Action::VariableChanged {
+            name,
+            value: Value::Array(_),
+        } = &a
+        {
+            match &self.variable(name, s)?.shape {
+                Shape::Segments(_, offsets) => Some(offsets.clone()),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let cost = cost
+            + flow.as_ref().map_or(0, |f| flow::input_cost(&f.data))
+            + row_offsets.as_ref().map_or(0, |v| v.len() * 8);
         self.budget = self
             .budget
             .checked_sub(cost)
             .ok_or_else(|| err(s, "メモリ使用量の上限に達しました"))?;
         self.events.push(Event {
+            row_offsets,
             input_span: self.stdin.take_span(),
             step,
             flow,

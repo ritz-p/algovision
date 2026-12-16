@@ -221,7 +221,7 @@ impl Machine<'_> {
                 let name = ident(clone_source(&m.receiver))?;
                 if !matches!(
                     self.variable(&name, s)?.shape,
-                    Shape::Plain | Shape::Chars | Shape::Segments(..)
+                    Shape::Plain | Shape::Chars | Shape::Pairs | Shape::Segments(..)
                 ) {
                     return Err(err(s, "通常の変数のみ複製できます"));
                 }
@@ -260,7 +260,7 @@ impl Machine<'_> {
                     || ((m.method == "sum" || m.method == "count")
                         && matches!(&*m.receiver,Expr::MethodCall(c) if matches!(c.method.to_string().as_str(),"map"|"filter"|"filter_map"|"take_while"|"skip_while"))) =>
             {
-                self.pipeline(m)
+                self.pipeline(m, shape)
             }
             Expr::Paren(p) => self.eval_into(&p.expr, hint, shape),
             Expr::Unary(u) => match u.op {

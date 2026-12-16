@@ -144,7 +144,7 @@ function Tools({ close }: { close: () => void }) {
           </div>
           <p>
             GIF・WebM は要点または依存再生の最大36コマを保存します。JSON
-            にはコード全文と履歴が含まれます。読み込み時は端末内の制限付き実行器で再実行して一致を確認し、自由入力に復元します。
+            にはコード全文・標準入力・履歴が含まれます。読み込み時は端末内の制限付き実行器で再実行して一致を確認し、自由入力に復元します。
           </p>
           <label>
             履歴 JSON を読み込む　
@@ -163,10 +163,12 @@ function Tools({ close }: { close: () => void }) {
                   const data = await verified(await file.text());
                   const s = useSession.getState();
                   if (
-                    s.drafts[scratch] !== samples[scratch].source &&
-                    s.drafts[scratch] !== data.source &&
+                    ((s.drafts[scratch] !== samples[scratch].source &&
+                      s.drafts[scratch] !== data.source) ||
+                      (s.inputs[scratch] &&
+                        s.inputs[scratch] !== data.stdin)) &&
                     !window.confirm(
-                      "自由入力にある下書きを履歴のコードに置き換えますか？",
+                      "自由入力にある下書きと標準入力を保存した履歴に置き換えますか？",
                     )
                   ) {
                     status("キャンセルしました");

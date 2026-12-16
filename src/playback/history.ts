@@ -77,6 +77,11 @@ export function apply(s: State, e: Event) {
               : typeof value === "string"
                 ? variantType(value)
                 : "int");
+      // Parsed input can shadow its own line buffer in the same Rust scope.
+      const old = s.vars.findIndex(
+        (v) => v.scope === e.scope && v.name === e.name,
+      );
+      if (old >= 0) s.vars.splice(old, 1);
       s.vars.push({
         scope: e.scope,
         name: e.name,

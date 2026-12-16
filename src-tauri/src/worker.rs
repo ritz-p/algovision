@@ -1,21 +1,30 @@
 //! Keep parser failures and cancellation independent of the WebView process.
 use std::{
-    io::{self, Read, Write},
+    io::{self, Read},
     process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
 
-pub fn interpret() -> io::Result<()> {
+pub fn interpret(with_input: bool) -> io::Result<()> {
     let mut src = String::new();
     io::stdin()
-        .take(rust_engine::MAX_SOURCE as u64 + 1)
+        .take(if with_input {
+            ((rust_engine::MAX_SOURCE + rust_engine::MAX_STDIN) * 6 + 16) as u64
+        } else {
+            rust_engine::MAX_SOURCE as u64 + 1
+        })
         .read_to_string(&mut src)?;
-    let result = rust_engine::execute_recorded(&src);
+    let (source, stdin) = if with_input {
+        serde_json::from_str::<(String, String)>(&src)?
+    } else {
+        (src, String::new())
+    };
+    let result = rust_engine::execute_with_input(&source, &stdin);
     serde_json::to_writer(io::stdout().lock(), &result)?;
     Ok(())
 }
-pub fn run(source: String, cancelled: impl Fn() -> bool) -> io::Result<Vec<u8>> {
+pub fn run(source: String, stdin: String, cancelled: impl Fn() -> bool) -> io::Result<Vec<u8>> {
     let start = Instant::now();
     let mut command = Command::new(std::env::current_exe()?);
     #[cfg(windows)]
@@ -24,7 +33,7 @@ pub fn run(source: String, cancelled: impl Fn() -> bool) -> io::Result<Vec<u8>> 
         command.creation_flags(0x08000000);
     }
     let mut child = command
-        .arg("--interpret")
+        .arg("--interpret-input")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -38,7 +47,7 @@ pub fn run(source: String, cancelled: impl Fn() -> bool) -> io::Result<Vec<u8>> 
         .take()
         .ok_or_else(|| io::Error::other("出力エラー"))?;
     let reader = thread::spawn(move || {
-        input.write_all(source.as_bytes())?;
+        serde_json::to_writer(&mut input, &(source, stdin))?;
         drop(input);
         let mut bytes = Vec::new();
         output.take(32 * 1024 * 1024).read_to_end(&mut bytes)?;

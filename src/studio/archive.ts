@@ -37,12 +37,14 @@ export function archive(
   events: Event[],
   step: number,
   focus: boolean,
+  stdin = "",
 ) {
   const compact = events.length >= 512;
   const json = JSON.stringify({
     format: "algovision",
     version: compact ? 2 : 1,
     source,
+    ...(stdin ? { stdin } : {}),
     step,
     focus,
     events: compact ? pack(events) : events,
@@ -62,6 +64,9 @@ export async function verified(json: string, verify = execute) {
     ![1, 2].includes(data.version) ||
     typeof data.source !== "string" ||
     new TextEncoder().encode(data.source).length > 32768 ||
+    (data.stdin !== undefined &&
+      (typeof data.stdin !== "string" ||
+        new TextEncoder().encode(data.stdin).length > 32768)) ||
     typeof data.focus !== "boolean" ||
     !Number.isInteger(data.step) ||
     data.step < 0 ||
@@ -79,7 +84,7 @@ export async function verified(json: string, verify = execute) {
         data.events.some((e: Event, i: number) => e?.step !== i + 1))
   )
     throw Error("履歴形式・バージョン・再生位置を確認してください");
-  const result = await verify(data.source);
+  const result = await verify(data.source, data.stdin ?? "");
   if (
     "Err" in result ||
     (JSON.stringify(data.events) !==
@@ -95,6 +100,7 @@ export async function verified(json: string, verify = execute) {
     throw Error("現在の実行器による検証結果と履歴が一致しません");
   return {
     source: data.source as string,
+    ...(data.stdin ? { stdin: data.stdin as string } : {}),
     step: data.step as number,
     focus: data.focus as boolean,
     events: result.Ok,

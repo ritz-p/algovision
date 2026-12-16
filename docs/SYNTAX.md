@@ -36,7 +36,7 @@
 |HashSet|整数の集合。HashSet::new()、insert(x)、remove(&x)、contains(&x)、len、is_empty。挿入と削除は変更があれば true。表示順は挿入順。ヒープと集合はそれぞれ 1,024 要素まで|
 |タプル|1 ～ 64 個の整数のローカル変数。let mut pair = (2,3)、pair.0、pair.1 += 1、let (x,y) = pair。入れ子やタプル型の引数・戻り値は対象外|
 |イテレータ|整数配列・Vec・VecDeque の for、&a、iter()、into_iter()、copied()、cloned()、rev()、末尾の enumerate() と (i,x) の束縛。iter().sum::<i32>()、iter().count() に対応。要素は整数値として扱い、反復中の変更は想定しない|
-|use|std::collections の HashMap、VecDeque、BinaryHeap、HashSet。これらを波括弧でまとめてもよい。外部モジュールのロードは行わない|
+|use|標準入力用の std::io、proconio::input、proconio::marker の一部。std::collections の HashMap、VecDeque、BinaryHeap、HashSet。これらを波括弧でまとめてもよい。外部モジュールのロードは行わない|
 
 ### 文字列・スライス・構造体配列と反復
 
@@ -103,3 +103,63 @@ fn main() {
 ## 制限
 
 入力 32 KiB、識別子 80 バイト、括弧などの入れ子 32 段、配列 1,024 要素（二次元では行数 × 列数）、main を除く呼び出しの深さ 32 段、60,000 イベント。評価時はイベント発行ごとに 2 秒の上限を確認し、親プロセスは 5 秒を超える子プロセスを停止する。関数の引数・戻り値、配列の作成・全体代入、出力、依存関係の入力元と式に合計 4 MiB の記録予算（整数 1 個を 16 バイトで換算）を設ける。単一出力の置換途中にも長さ制限がある。これらはデータ量の制限であり、OS のプロセスメモリ総量を固定するものではない。
+
+## 標準入力
+
+エディタ下部の「入力例を開く」から `read_line`、`read_to_string`、`proconio` を選べます。「自由入力」にコードと標準入力をセットし、同じバブルソートで読み方を比較できます。下書きがある場合は置き換え前に確認します。
+
+「標準入力」に次の 2 行を貼り付け、F5 で実行して最後に進むと、どの例でも `[-1, 4, 7]` が出力されます。先頭の 3 は配列長です。
+
+```text
+3
+7 -1 4
+```
+
+### Rust の標準ライブラリ
+
+```rust
+use std::io;
+
+fn main() {
+    let mut line = String::new();
+    io::stdin().read_line(&mut line).unwrap();
+    let n: usize = line.trim().parse().unwrap();
+    line.clear();
+    io::stdin().read_line(&mut line).unwrap();
+    let a: Vec<i32> = line.split_whitespace()
+        .map(|x| x.parse().unwrap()).collect();
+    println!("{} {}", n, a[0]);
+}
+```
+
+- [read_line](https://doc.rust-lang.org/std/io/struct.Stdin.html#method.read_line) は改行があれば改行までバッファへ追記し、読み込んだバイト数を返します。末尾での読み取りは 0 です。内容を置き換えるには `clear()` を呼びます。
+- 一括読み込みは `use std::io::{self, Read};` と `io::stdin().read_to_string(&mut buf).unwrap()`、または `std::io::read_to_string(std::io::stdin()).unwrap()` が使えます。
+- `let mut it = buf.split_whitespace();` の後で `it.next().unwrap().parse::<usize>().unwrap()` を呼ぶと、区切られた値を順に取り出します。変数欄には取り出した個数が表示されます。`split_ascii_whitespace()`、数値への `map` と `collect`、`take(n)`、文字列リテラルを渡す `expect` にも対応します。
+
+### proconio
+
+```rust
+use proconio::{input, marker::Usize1};
+
+fn main() {
+    input! {
+        n: usize,
+        mut a: [i32; n],
+        pos: Usize1,
+    }
+    a[pos] += 1;
+    println!("{:?}", a);
+}
+```
+
+上の 2 行に 3 行目として `2` を加えると、2 番目の要素が 1 増えて `[7, 0, 4]` になります。
+
+- [proconio](https://docs.rs/proconio/latest/proconio/) の `input!` と `proconio::input!` の対応構文をアプリ内で解釈します。複数回呼ぶと、前回の続きから読みます。
+- 整数、`bool`、`char`、`String`、整数タプル、長さを前置する `[i32]`、`[[i32; w]; h]`、`[(Usize1, Usize1); m]` が使えます。`Usize1` は正の値から 1 を引き、`Isize1` は符号付き整数から 1 を引きます。
+- `Chars` は文字、`Bytes` は UTF-8 バイトに分けます。配列図には数値が表示されます。`Chars` の添字読み出しでは `s[i] == 'あ'` のように比較できます。
+
+### 制限と保存
+
+入力は実行前に用意し、毎回先頭から読みます。UTF-8 で 32 KiB まで、整数は既存の正確に扱える範囲、配列・長方形の行列は合計 1,024 要素までです。浮動小数点数、可変長の行が混在する行列、任意のイテレータ連鎖、対話式の入力待ち、外部クレートの実行には対応していません。
+
+標準入力はサンプル別の下書きに含まれます。履歴 JSON にも保存されるため、共有前に内容を確認してください。古い JSON は空の標準入力で再検証します。

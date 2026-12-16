@@ -55,7 +55,7 @@ export function predict(h: History, at: number) {
   }
 }
 export function Practice({ lock }: { lock: (b: boolean) => void }) {
-  const { source, history, step, seek } = useSession();
+  const { source, history, step, seek, sample, inputs: stdin } = useSession();
   const [guess, input] = useState(""),
     [graded, grade] = useState(false);
   const fields = inputs(source).filter((f) => !f.matrix && f.data[0].length);
@@ -87,7 +87,10 @@ export function Practice({ lock }: { lock: (b: boolean) => void }) {
               ? n - i
               : field.data[0][i % field.data[0].length],
         );
-        const result = await execute(patchInput(source, field, [values]));
+        const result = await execute(
+          patchInput(source, field, [values]),
+          stdin[sample],
+        );
         if ("Err" in result)
           throw Error("n = " + n + " で停止　" + result.Err.message);
         const { comparisons, space } = measurements(result.Ok).at(-1)!;

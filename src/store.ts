@@ -13,6 +13,7 @@ type Session = {
   route?: { points: number[]; partial: boolean };
   restore: (data: {
     source: string;
+    stdin?: string;
     step: number;
     focus: boolean;
     events: History["events"];
@@ -37,6 +38,7 @@ type Session = {
   setAuto: (auto: boolean) => void;
   source: string;
   drafts: string[];
+  inputs: string[];
   history: History;
   step: number;
   playing: boolean;
@@ -51,8 +53,8 @@ type Session = {
   move: (dir: number) => void;
   animate: boolean;
   font: number;
-  edit: (source: string) => void;
-  load: (index: number) => void;
+  edit: (source: string, stdin?: string) => void;
+  load: (index: number, example?: { source: string; stdin: string }) => void;
   run: (preview?: boolean) => Promise<void>;
   stop: () => void;
   toggle: () => void;
@@ -148,6 +150,7 @@ export const useSession = create<Session>((set, get) => ({
     });
   },
   source: samples[0].source,
+  inputs: samples.map(() => ""),
   drafts: samples.map((s) => s.source),
   speed: 1,
   focus: true,
@@ -163,15 +166,17 @@ export const useSession = create<Session>((set, get) => ({
   },
   animate: localStorage.motion !== "off",
   font: Number(localStorage.font) || 15,
-  edit(source) {
-    if (source === get().source) return;
+  edit(source, stdin = get().inputs[get().sample]) {
+    if (source === get().source && stdin === get().inputs[get().sample]) return;
+    const inputs = get().inputs.slice();
+    inputs[get().sample] = stdin;
     if (get().busy) cancel();
     generation++;
     const drafts = get().drafts.slice();
     drafts[get().sample] = source;
     if (source.split("\n").length !== get().source.split("\n").length)
       get().clearBreaks();
-    set({ ...clean, source, drafts });
+    set({ ...clean, source, drafts, inputs });
     // Debounce edits, leaving manual execution, sample changes and stop in control.
     if (get().auto) {
       const id = generation;
@@ -186,11 +191,13 @@ export const useSession = create<Session>((set, get) => ({
       }, 750);
     }
   },
-  restore({ source, step, focus, events }) {
+  restore({ source, stdin = "", step, focus, events }) {
     const history = new History(events),
       views = infer(source, events);
     const drafts = get().drafts.slice();
     drafts[scratch] = source;
+    const inputs = get().inputs.slice();
+    inputs[scratch] = stdin;
     generation++;
     set({
       ...clean,
@@ -200,6 +207,7 @@ export const useSession = create<Session>((set, get) => ({
       focus,
       source,
       drafts,
+      inputs,
       sample: scratch,
       breaks: get().breaks.map((b, i) => (i === scratch ? [] : b)),
       rules: get().rules.map((r, i) => (i === scratch ? "" : r)),
@@ -212,17 +220,18 @@ export const useSession = create<Session>((set, get) => ({
       ),
     });
   },
-  load(sample) {
+  load(sample, example) {
     if (get().busy) cancel();
     generation++;
     set({ ...clean, sample, source: get().drafts[sample] });
+    if (example) get().edit(example.source, example.stdin);
     void get().run(true);
   },
   async run(previewOnly = false) {
     const id = ++generation;
     set({ ...clean, busy: true });
     try {
-      const result = await execute(get().source);
+      const result = await execute(get().source, get().inputs[get().sample]);
       if (id !== generation) return;
       if ("Err" in result) {
         const { history: events = [], ...error } = result.Err;

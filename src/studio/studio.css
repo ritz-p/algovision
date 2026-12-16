@@ -231,7 +231,7 @@ main.standalone {
   gap: 6px;
 }
 .studio .studio-tabs button:not(.run) {
-  padding: 7px 8px;
+  padding: 6px 5px;
 }
 .studio input:not([type="range"], [type="checkbox"]) {
   background: #101827;
@@ -359,4 +359,48 @@ main.standalone {
 }
 .theory td:nth-child(4) {
   width: 34%;
+}
+.studio .builder,
+.practice {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  gap: 18px;
+  margin: 14px 0;
+  border: 0;
+  padding: 0;
+}
+.builder .route-map {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 345px;
+  background: #101726;
+  border: 1px solid #33425c;
+  border-radius: 10px;
+}
+.builder textarea,
+.practice pre {
+  font: 13px/1.6 var(--mono);
+  overflow: auto;
+  color: #b7e9e3;
+}
+.practice pre {
+  background: #0b1323;
+  padding: 12px;
+  border-radius: 6px;
+}
+.practice section {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0 16px;
+}
+.studio .builder button[aria-pressed="true"] {
+  background: #17403c;
+  color: var(--mint);
+}
+@media (max-width: 840px) {
+  .studio .builder,
+  .practice {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

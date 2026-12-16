@@ -23,6 +23,18 @@ export function Grid({ v, info, event, mode }: ViewProps) {
       ? event
       : undefined;
   const choice = write ? transition(history.events, write, cols) : undefined;
+  const evidence = new Map<number, number>();
+  if (choice)
+    for (const [i, candidate] of choice.pair.entries())
+      for (const index of candidate.indices) {
+        if (!evidence.has(index) || i === choice.decision)
+          evidence.set(index, i);
+      }
+  const rejected = (i: number) =>
+    choice &&
+    choice.decision >= 0 &&
+    evidence.has(i) &&
+    evidence.get(i) !== choice.decision;
   const xy = (i: number) => ({
     x: 28 + w * (i % cols) + w / 2 - 2,
     y: 22 + h * Math.floor(i / cols) + h / 2 - 2,
@@ -33,7 +45,7 @@ export function Grid({ v, info, event, mode }: ViewProps) {
     mode !== "grid"
       ? []
       : write
-        ? [...reads]
+        ? [...(choice ? evidence.keys() : reads)]
             .filter((i) => i !== write.index)
             .map((i) => [i, write.index])
         : info.path.slice(1).map((to, i) => [info.path[i], to]);
@@ -78,7 +90,8 @@ export function Grid({ v, info, event, mode }: ViewProps) {
             const wall = maze && n !== 0;
             const current = maze && i === info.current;
             const d = info.distance[i];
-            const referenced = !maze && reads.has(i);
+            const referenced =
+              !maze && (choice ? evidence.has(i) : reads.has(i));
             const highlight = active.includes(i) && event;
             const updated = highlight && event.kind === "ArrayWrite";
             const tone = maze
@@ -97,9 +110,11 @@ export function Grid({ v, info, event, mode }: ViewProps) {
                 ? "var(--mint)"
                 : highlight
                   ? colors[event.kind]
-                  : referenced
-                    ? "var(--mint)"
-                    : "var(--blue)";
+                  : rejected(i)
+                    ? "#f3b462"
+                    : referenced
+                      ? "var(--mint)"
+                      : "var(--blue)";
             const value = maze
               ? wall
                 ? ""
@@ -194,6 +209,16 @@ export function Grid({ v, info, event, mode }: ViewProps) {
             >
               <path d="M0 0L5 2.5L0 5Z" fill="var(--mint)" />
             </marker>
+            <marker
+              id="dp-reject"
+              markerWidth="5"
+              markerHeight="5"
+              refX="4"
+              refY="2.5"
+              orient="auto"
+            >
+              <path d="M0 0L5 2.5L0 5Z" fill="#f3b462" />
+            </marker>
           </defs>
           {links.map(([i, j], k) => {
             if (
@@ -217,10 +242,10 @@ export function Grid({ v, info, event, mode }: ViewProps) {
                 y1={a.y + dy * 10}
                 x2={b.x - dx * 11}
                 y2={b.y - dy * 11}
-                stroke="var(--mint)"
+                stroke={rejected(i) ? "#f3b462" : "var(--mint)"}
                 opacity={write ? 0.85 : 0.75}
                 strokeWidth={2}
-                markerEnd="url(#dp-tip)"
+                markerEnd={rejected(i) ? "url(#dp-reject)" : "url(#dp-tip)"}
                 pathLength={1}
                 strokeDasharray="1 1"
               >
@@ -273,14 +298,23 @@ export function Grid({ v, info, event, mode }: ViewProps) {
               <button
                 key={i}
                 onClick={() => seek(t.step)}
-                className={choice.decision === i ? "chosen" : ""}
+                className={
+                  choice.decision === i
+                    ? "chosen"
+                    : choice.decision >= 0
+                      ? "rejected"
+                      : ""
+                }
               >
                 {choice.decision < 0
                   ? "比較"
                   : choice.decision === i
                     ? "採用"
                     : "不採用"}
-                　{t.formula}
+                　{t.formula}{" "}
+                {choice.decision >= 0 && choice.decision !== i
+                  ? "（差 " + Math.abs(t.value - choice.chosen.value) + "）"
+                  : ""}
               </button>
             ))}
           </div>

@@ -1,6 +1,6 @@
 import { editCell } from "../studio/Direct";
 import { useId } from "react";
-import { drawSegment, useMotion } from "./motion";
+import { arc, drawSegment, useMotion } from "./motion";
 import { useSession } from "../store";
 import { incidentCells, matrixFrom } from "./adjacency";
 import { treeEdge } from "./structures";
@@ -30,16 +30,22 @@ export function Network({
       ? s.history.events[s.undoStep - 1]
       : undefined,
   );
+  const action = undo ?? event;
+  const swap =
+    mode === "tree" && action?.kind === "ArraySwap" && action.name === v.name
+      ? action
+      : undefined;
   const moving =
+    !!swap ||
     !!undo ||
     event?.kind === "ArrayWrite" ||
     event?.kind === "VariableDeclared" ||
     event?.kind === "VariableChanged";
   const { from, t } = useMotion(
-    info.path.length,
+    { length: info.path.length, costs: info.distance },
     event?.step ?? 0,
     animate && speed && playing && moving
-      ? (focus ? 365 : event?.kind === "ArrayWrite" ? 330 : 70) / speed
+      ? (focus ? 365 : swap || event?.kind === "ArrayWrite" ? 330 : 70) / speed
       : 0,
   );
   const tree = mode === "tree";
@@ -118,8 +124,8 @@ export function Network({
       : i,
   );
   const changed =
-    event?.kind === "ArrayWrite" && event.name === info.distanceName
-      ? event.index
+    action?.kind === "ArrayWrite" && action.name === info.distanceName
+      ? action.index
       : undefined;
   const cost = info.distance.length > 0;
   const labels =
@@ -251,7 +257,7 @@ export function Network({
           const added =
             path &&
             from !== null &&
-            info.path.length > from &&
+            info.path.length > from.length &&
             ((last === b && prior === a) || (last === a && prior === b));
           const offset = directed && matrix[b * n + a] ? (flow ? 9 : 6) : 0;
           const bend =
@@ -394,7 +400,20 @@ export function Network({
             </g>
           );
         })}
-        {points.map(({ x, y }, i) => {
+        {points.map((target, i) => {
+          const partner =
+            swap &&
+            (swap.left === i
+              ? swap.right
+              : swap.right === i
+                ? swap.left
+                : undefined);
+          const { x, y } =
+            partner !== undefined && points[partner] && t < 1
+              ? arc(points[partner], target, t)
+              : target;
+          const before =
+            changed === i && from !== null ? from.costs[i] : undefined;
           const current =
             (info.current === i && !info.spanning.length) ||
             info.other === i ||
@@ -499,6 +518,17 @@ export function Network({
               >
                 {value}
               </text>
+              {before !== undefined && before !== info.distance[i] && t < 1 && (
+                <text
+                  y={-26 - 9 * t}
+                  className="cost-label"
+                  fill="var(--yellow)"
+                  opacity={1 - t * t}
+                  fontSize="13"
+                >
+                  {before < 0 ? "∞" : before} → {info.distance[i]}
+                </text>
+              )}
               {labels && (
                 <text className="cost-label" fill={tone} y={33} fontSize="12">
                   {info.component.length

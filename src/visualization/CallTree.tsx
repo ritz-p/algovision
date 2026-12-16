@@ -65,6 +65,19 @@ export function CallTree({ calls }: { calls: State["calls"] }) {
       el.scrollTop = Math.max(0, cy - el.clientHeight / 2);
     scroll(el.scrollLeft);
   }, [cx, cy, dx]);
+  const selected = current;
+  const end = selected?.exit;
+  const locals = selected
+    ? (end && end.step <= step
+        ? history.at(end.step - 1).vars
+        : history.at(step).vars
+      ).filter(
+        (v) =>
+          !selected.entry.args.some(
+            ([k]) => k === v.name && v.scope === selected.entry.id,
+          ),
+      )
+    : [];
   const shown = tree.nodes.slice(0, count);
   const visible = (n: CallNode) =>
     x(n) > left - dx && x(n) < left + size.width + dx;
@@ -199,6 +212,34 @@ export function CallTree({ calls }: { calls: State["calls"] }) {
           </div>
         )}
       </div>
+      {selected && (
+        <div className="frame-strip">
+          <button onClick={() => seek(selected.entry.step)}>
+            #{selected.entry.id} {selected.entry.function}(
+            {selected.entry.args.map(([k, v]) => k + "=" + short(v)).join(", ")}
+            )
+          </button>
+          {locals.map((v) => (
+            <button
+              key={v.scope + ":" + v.name}
+              onClick={() => seek(v.changed)}
+              title="直近の更新へ"
+            >
+              {v.name} = {short(v.value)}
+            </button>
+          ))}
+          {end && (
+            <button disabled={end.step > step} onClick={() => seek(end.step)}>
+              戻り値　
+              {end.step > step
+                ? "未確定"
+                : end.result === null
+                  ? "()"
+                  : short(end.result)}
+            </button>
+          )}
+        </div>
+      )}
       <div className="legend">
         <div className="instruction">
           <strong>{event ? labels[event.kind] : "待機中"}</strong>

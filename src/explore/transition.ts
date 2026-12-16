@@ -15,6 +15,7 @@ export function transition(
   function term(e: Event) {
     if (e.kind === "ArrayRead" && e.name === name)
       return {
+        indices: [e.index],
         formula: cell(e.index) + " = " + e.value,
         value: e.value,
         step: e.step,
@@ -45,7 +46,12 @@ export function transition(
       parts[0].value + 1 === e.value
     )
       formula = labels[0] + " + 1";
-    return { formula: formula + " = " + e.value, value: e.value, step: e.step };
+    return {
+      indices: parts.filter((r) => r.name === name).map((r) => r.index),
+      formula: formula + " = " + e.value,
+      value: e.value,
+      step: e.step,
+    };
   }
   const producer = sources(write).find(
     (e) => e.kind === "VariableDeclared" || e.kind === "VariableChanged",

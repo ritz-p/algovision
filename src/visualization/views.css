@@ -566,3 +566,68 @@ footer .focus-toggle[aria-pressed="true"] {
   background: #15403e;
   color: var(--mint);
 }
+.viewport,
+.view-clip,
+.view-surface {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+.view-clip {
+  overflow: hidden;
+  position: relative;
+}
+.viewport:fullscreen,
+.viewport.cover {
+  background: #111622;
+  width: 100vw;
+  height: 100vh;
+}
+main .visual:has(.viewport.cover) {
+  inset: 0;
+  z-index: 100;
+}
+.view-tools,
+.frame-strip {
+  display: flex;
+  gap: 6px;
+  padding: 4px 10px;
+  align-items: center;
+  overflow: auto;
+  flex: none;
+  background: #141d2c;
+}
+.view-tools {
+  justify-content: center;
+}
+.view-tools button,
+.frame-strip button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  background: #202d44;
+  padding: 5px 9px;
+  border-radius: 5px;
+  color: #bfd2ed;
+  font-size: 12px;
+  flex: none;
+}
+.view-tools button:hover,
+.view-tools [aria-pressed="true"],
+.frame-strip button:hover {
+  color: var(--mint);
+  background: #193e42;
+}
+.frame-strip button:first-child {
+  color: var(--mint);
+}
+.frame-strip button:last-child {
+  color: var(--yellow);
+}
+.dp-choice button.rejected {
+  border-color: #f2ac60;
+  color: #ffd28c;
+}

@@ -1,3 +1,4 @@
+import { Viewport } from "./Viewport";
 import { Pseudo } from "./Pseudo";
 import { editCell } from "../studio/Direct";
 import { Board, useTiles } from "../studio/Board";
@@ -499,7 +500,9 @@ export function ArrayView({
   const { views, source, history, selection } = useSession();
   const scalar =
     !history.tree.hasArrays && !history.tree.nodes.length && vars.length > 0;
-  const frame = views.frames.get(calls.at(-1)?.entry.function ?? "main");
+  const frame =
+    views.instances.get(calls.at(-1)?.entry.id ?? 0) ??
+    views.frames.get(calls.at(-1)?.entry.function ?? "main");
   const spec = frame?.primary;
   const [manualTree, showTree] = useState<boolean | undefined>();
   const tree = history.tree;
@@ -717,7 +720,12 @@ export function ArrayView({
           {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
         </button>
       </div>
-      <Pseudo event={event} binding={bound ?? spec} />
+      <Pseudo
+        event={event}
+        binding={bound ?? spec}
+        sample={sample}
+        source={source}
+      />
       {formula && (
         <div className="equation" title={event?.flow?.expression}>
           {formula}
@@ -746,96 +754,102 @@ export function ArrayView({
             : (bound?.reason ?? "専用表示の根拠が不足しています")}
         </div>
       )}
-      {tiled && !hideBoard ? (
-        <Board vars={vars} event={event} Draw={Drawing} />
-      ) : showCalls ? (
-        <CallTree calls={calls} />
-      ) : (
-        <>
-          {v && algo && bound?.fields.atlas ? (
-            <Atlas {...{ v, vars, mode, event, info, fields: bound.fields }} />
-          ) : v && algo && bound ? (
-            <Advanced
-              key={algo}
-              v={v}
-              vars={vars}
-              fields={bound.fields}
-              mode={mode}
-              event={event}
-              info={info}
-            />
-          ) : v ? (
-            <Drawing
-              key={v.name + v.scope + mode}
-              v={v}
-              mode={mode}
-              event={event}
-              info={info}
-            />
-          ) : scalar && event ? (
-            <Diagram
-              compact
-              root={current(history, event.step, history.at(event.step))}
-            />
-          ) : (
-            <div className="empty">
-              <ScanLine size={24} />
-              変数の作成を待っています
-            </div>
-          )}
-          {v &&
-            (mode === "graph" || mode === "maze") &&
-            info.distance.length > 0 && <CostStrip info={info} event={event} />}
-          {v &&
-            (!algo || multi === "all") &&
-            multi !== "off" &&
-            arrays.length > 1 && (
-              <Companions
-                arrays={arrays}
-                main={v}
-                vars={vars}
-                event={event}
-                binding={bound}
-                all={multi === "all"}
-                select={(name) => {
-                  select(name);
-                  setMode("");
-                }}
+      <Viewport expanded={expanded} key={sample}>
+        {tiled && !hideBoard ? (
+          <Board vars={vars} event={event} Draw={Drawing} />
+        ) : showCalls ? (
+          <CallTree calls={calls} />
+        ) : (
+          <>
+            {v && algo && bound?.fields.atlas ? (
+              <Atlas
+                {...{ v, vars, mode, event, info, fields: bound.fields }}
               />
+            ) : v && algo && bound ? (
+              <Advanced
+                key={algo}
+                v={v}
+                vars={vars}
+                fields={bound.fields}
+                mode={mode}
+                event={event}
+                info={info}
+              />
+            ) : v ? (
+              <Drawing
+                key={v.name + v.scope + mode}
+                v={v}
+                mode={mode}
+                event={event}
+                info={info}
+              />
+            ) : scalar && event ? (
+              <Diagram
+                compact
+                root={current(history, event.step, history.at(event.step))}
+              />
+            ) : (
+              <div className="empty">
+                <ScanLine size={24} />
+                変数の作成を待っています
+              </div>
             )}
-          <div className="legend">
-            <div className="instruction" style={{ color }}>
-              {event ? (
-                <>
-                  <strong>{labels[event.kind]}</strong>
-                  <code title={text}>{text}</code>
-                </>
+            {v &&
+              (mode === "graph" || mode === "maze") &&
+              info.distance.length > 0 && (
+                <CostStrip info={info} event={event} />
+              )}
+            {v &&
+              (!algo || multi === "all") &&
+              multi !== "off" &&
+              arrays.length > 1 && (
+                <Companions
+                  arrays={arrays}
+                  main={v}
+                  vars={vars}
+                  event={event}
+                  binding={bound}
+                  all={multi === "all"}
+                  select={(name) => {
+                    select(name);
+                    setMode("");
+                  }}
+                />
+              )}
+            <div className="legend">
+              <div className="instruction" style={{ color }}>
+                {event ? (
+                  <>
+                    <strong>{labels[event.kind]}</strong>
+                    <code title={text}>{text}</code>
+                  </>
+                ) : (
+                  "実行待ち"
+                )}
+              </div>
+              <span className="spacer" />
+              {scalar ? (
+                <span className="muted">選択して入力元へ</span>
+              ) : context ? (
+                <code className="context" title={context}>
+                  {context}
+                </code>
               ) : (
-                "実行待ち"
+                <span className="key">
+                  <i />
+                  通常
+                  <i className="yellow" />
+                  比較
+                  <i className="red" />
+                  交換
+                  <i className="purple" />
+                  更新
+                </span>
               )}
             </div>
-            <span className="spacer" />
-            {scalar ? (
-              <span className="muted">選択して入力元へ</span>
-            ) : context ? (
-              <code className="context" title={context}>
-                {context}
-              </code>
-            ) : (
-              <span className="key">
-                <i />
-                通常
-                <i className="yellow" />
-                比較
-                <i className="red" />
-                交換
-                <i className="purple" />
-                更新
-              </span>
-            )}
-          </div>
-        </>
-      )}
+          </>
+        )}
+      </Viewport>
     </section>
   );
 }

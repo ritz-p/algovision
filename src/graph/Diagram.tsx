@@ -11,12 +11,14 @@ import type { Frame, Graph } from "./search";
 
 export function Diagram({
   graph,
+  binary = false,
   frame,
   ms,
   editor,
   id,
 }: {
   graph: Graph;
+  binary?: boolean;
   frame: Frame;
   ms: number;
   editor: Editor;
@@ -108,7 +110,7 @@ export function Diagram({
             <title>
               {a}
               {directed ? " → " : " ↔ "}
-              {b}　重み {weight}
+              {b}　入力重み {weight}
             </title>
             <path d={d} fill="none" stroke="transparent" strokeWidth="13" />
             {(active || final) && t < 1 && (
@@ -150,7 +152,7 @@ export function Diagram({
                 stroke={tone}
               />
               <text fill="#e3e9f5" fontSize="12">
-                {weight}
+                {binary ? Number(weight > 1) : weight}
               </text>
             </g>
           </g>

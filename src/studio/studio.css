@@ -404,3 +404,51 @@ main.standalone {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+dialog.studio.catalog {
+  width: min(820px, 94vw);
+  margin: auto;
+}
+.catalog-results {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 16px;
+  height: min(55vh, 510px);
+  overflow: auto;
+  align-content: start;
+}
+.studio .catalog-results button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  height: auto;
+  white-space: normal;
+  gap: 4px;
+  padding: 12px 14px;
+}
+.catalog-results small {
+  color: var(--mint);
+}
+.watch-line {
+  display: flex;
+  align-items: center;
+  padding: 4px 10px;
+  gap: 8px;
+  background: #102531;
+  color: var(--mint);
+  font-size: 12px;
+}
+.watch-line code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.watch-line button {
+  flex: none;
+}
+header .sample {
+  max-width: 215px;
+  overflow: hidden;
+  white-space: nowrap;
+}

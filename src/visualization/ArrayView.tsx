@@ -1,3 +1,5 @@
+import { Lineage } from "./Lineage";
+import { scratch } from "../samples";
 import { Viewport } from "./Viewport";
 import { Pseudo } from "./Pseudo";
 import { editCell } from "../studio/Direct";
@@ -726,6 +728,19 @@ export function ArrayView({
         sample={sample}
         source={source}
       />
+      {(!tiled || hideBoard) && (
+        <Lineage
+          key={sample + "-" + v?.name + "-" + v?.scope}
+          v={v}
+          auto={
+            sample === scratch &&
+            !algo &&
+            !bound?.fields.method &&
+            !tiled &&
+            !showCalls
+          }
+        />
+      )}
       {formula && (
         <div className="equation" title={event?.flow?.expression}>
           {formula}

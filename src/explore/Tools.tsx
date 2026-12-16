@@ -1,3 +1,4 @@
+import { watch, changedPrefix } from "./watch";
 import { causalPath } from "../playback/path";
 import { producer } from "../inspector/flow";
 import { useMemo, useState, useEffect, useRef } from "react";
@@ -16,12 +17,14 @@ export function ConditionButton() {
     useSession();
   const [open, show] = useState(false),
     [text, edit] = useState("");
+  const [watching, mode] = useState(false);
   const rule = rules[sample],
     disabled = disabledRules[sample];
   let message = "";
   if (text.trim())
     try {
-      condition(text.trim());
+      if (watching) watch(text.trim());
+      else condition(text.trim());
     } catch (e) {
       message = String(e).replace("Error: ", "");
     }
@@ -34,7 +37,12 @@ export function ConditionButton() {
         aria-label="停止条件"
         onClick={() => {
           show(true);
-          edit(rule);
+          mode(rule.startsWith(changedPrefix));
+          edit(
+            rule.startsWith(changedPrefix)
+              ? rule.slice(changedPrefix.length)
+              : rule,
+          );
           useSession.setState({ playing: false });
         }}
       >
@@ -52,13 +60,22 @@ export function ConditionButton() {
             onSubmit={(e) => {
               e.preventDefault();
               if (!message) {
-                setRule(text.trim());
+                setRule(
+                  (text.trim() && watching ? changedPrefix : "") + text.trim(),
+                );
                 show(false);
               }
             }}
           >
             <div>
-              <b>条件付きブレークポイント</b>
+              <select
+                aria-label="停止の種類"
+                value={+watching}
+                onChange={(e) => mode(e.target.value === "1")}
+              >
+                <option value="0">条件付きブレークポイント</option>
+                <option value="1">式をウォッチ・変化で停止</option>
+              </select>
               <span className="spacer" />
               <button
                 type="button"
@@ -69,7 +86,9 @@ export function ConditionButton() {
               </button>
             </div>
             <p>
-              条件が成立した瞬間に停止します。未宣言・範囲外は不成立として扱います。
+              {watching
+                ? "式を常時表示し、値が変わったときに停止します。例　a[i + 1] - a[i]"
+                : "条件が成立した瞬間に停止します。未宣言・範囲外は不成立として扱います。"}
             </p>
             <input
               autoFocus
@@ -84,8 +103,9 @@ export function ConditionButton() {
             {message && <p className="error">{message}</p>}
             {rule && (
               <div className="cond-hits">
+                {hits.length > 200 && "先頭 200 件を表示"}
                 {hits.length
-                  ? hits.map((n) => (
+                  ? hits.slice(0, 200).map((n) => (
                       <button
                         key={n}
                         type="button"

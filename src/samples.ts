@@ -1,3 +1,24 @@
+import demo_diameter from "../examples/diameter.rs?raw";
+import demo_centroid from "../examples/centroid.rs?raw";
+import demo_offline from "../examples/offline.rs?raw";
+import demo_fibheap from "../examples/fibheap.rs?raw";
+import demo_pairheap from "../examples/pairheap.rs?raw";
+import demo_intervaltree from "../examples/intervaltree.rs?raw";
+import demo_profile from "../examples/profile.rs?raw";
+import demo_recover from "../examples/recover.rs?raw";
+import demo_chancegame from "../examples/chancegame.rs?raw";
+import demo_zsearch from "../examples/zsearch.rs?raw";
+import demo_myers from "../examples/myers.rs?raw";
+import demo_wildcard from "../examples/wildcard.rs?raw";
+import demo_karatsuba from "../examples/karatsuba.rs?raw";
+import demo_rankmat from "../examples/rankmat.rs?raw";
+import demo_congruence from "../examples/congruence.rs?raw";
+import demo_idastar from "../examples/idastar.rs?raw";
+import demo_beam from "../examples/beam.rs?raw";
+import demo_mcts from "../examples/mcts.rs?raw";
+import demo_hungarian from "../examples/hungarian.rs?raw";
+import demo_arborescence from "../examples/arborescence.rs?raw";
+import demo_stable from "../examples/stable.rs?raw";
 import tarjan from "../examples/tarjan.rs?raw";
 import dominators from "../examples/dominators.rs?raw";
 import blossom from "../examples/blossom.rs?raw";
@@ -316,6 +337,31 @@ export const samples = [
   { name: "回転キャリパー法", file: "calipers.rs", source: calipers },
   { name: "半平面交差", file: "halfplanes.rs", source: halfplanes },
   { name: "多角形の内外判定", file: "inside.rs", source: inside },
+  { name: "木の直径", file: "diameter.rs", source: demo_diameter },
+  { name: "重心分解", file: "centroid.rs", source: demo_centroid },
+  { name: "オフライン動的連結性", file: "offline.rs", source: demo_offline },
+  { name: "Fibonacci Heap", file: "fibheap.rs", source: demo_fibheap },
+  { name: "Pairing Heap", file: "pairheap.rs", source: demo_pairheap },
+  { name: "Interval Tree", file: "intervaltree.rs", source: demo_intervaltree },
+  { name: "プロファイル DP", file: "profile.rs", source: demo_profile },
+  { name: "部分集合 DP（経路復元）", file: "recover.rs", source: demo_recover },
+  { name: "確率的ゲーム DP", file: "chancegame.rs", source: demo_chancegame },
+  { name: "Z 関数による検索", file: "zsearch.rs", source: demo_zsearch },
+  { name: "Myers 差分", file: "myers.rs", source: demo_myers },
+  { name: "ワイルドカード照合", file: "wildcard.rs", source: demo_wildcard },
+  { name: "Karatsuba 法", file: "karatsuba.rs", source: demo_karatsuba },
+  { name: "行列の階数", file: "rankmat.rs", source: demo_rankmat },
+  { name: "連立合同式の消去", file: "congruence.rs", source: demo_congruence },
+  { name: "IDA*", file: "idastar.rs", source: demo_idastar },
+  { name: "Beam Search", file: "beam.rs", source: demo_beam },
+  { name: "Monte Carlo Tree Search", file: "mcts.rs", source: demo_mcts },
+  { name: "Hungarian 法", file: "hungarian.rs", source: demo_hungarian },
+  {
+    name: "最小有向全域木",
+    file: "arborescence.rs",
+    source: demo_arborescence,
+  },
+  { name: "安定結婚問題", file: "stable.rs", source: demo_stable },
   { name: "自由入力", file: "main.rs", source: "fn main() {\n    \n}\n" },
 ];
 export const scratch = samples.length - 1;

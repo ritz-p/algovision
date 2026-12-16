@@ -1,6 +1,7 @@
 //! Bounded evaluator. Only main is an entry point; no code generation.
 mod calls;
 mod containers;
+mod recursive;
 mod syntax_ext;
 use containers::Shape;
 mod collection;
@@ -78,6 +79,7 @@ struct Frame {
 struct Machine<'a> {
     pending: Inputs,
     guard: Option<usize>,
+    links: HashMap<String, Vec<usize>>,
     records: HashMap<String, Vec<String>>,
     functions: HashMap<String, &'a syn::ItemFn>,
     calls: Vec<usize>,
@@ -275,6 +277,7 @@ fn run(src: &str, partial: &mut Vec<Event>) -> Result<Vec<Event>> {
     let mut vm = Machine {
         pending: Inputs::default(),
         guard: None,
+        links: recursive::definitions(&file),
         records,
         functions,
         calls: vec![],

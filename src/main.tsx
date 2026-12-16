@@ -1,3 +1,5 @@
+import { Catalog } from "./studio/Catalog";
+import { WatchLine } from "./explore/WatchLine";
 import { Direct } from "./studio/Direct";
 import { Studio } from "./studio/Studio";
 import { ConditionButton } from "./explore/Tools";
@@ -69,6 +71,7 @@ function Header({ compare }: { compare: (graph: boolean) => void }) {
         </span>
         algovision
       </div>
+      <Catalog />
       <label className="choose sample">
         <BookOpen size={16} />
         {samples[sample].name}
@@ -363,6 +366,7 @@ function App() {
                 <Search size={16} />
               </button>
             </div>
+            <WatchLine vars={state.vars} />
             <CodeEditor line={event?.line} onCursor={position} />
           </section>
           <Divider

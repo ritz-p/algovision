@@ -161,10 +161,21 @@ impl Machine<'_> {
                 .get(&n)
                 .ok_or_else(|| err(s, "未定義の構造体です"))?
                 .clone();
-            if st.rest.is_some() || st.fields.len() != fields.len() {
+            if st.rest.is_none() && st.fields.len() != fields.len() {
                 return Err(err(s, "全フィールドを一度ずつ指定してください"));
             }
-            let mut values = vec![0; fields.len()];
+            let mut values = if let Some(base) = &st.rest {
+                let name = ident(base)?;
+                let v = self.variable(&name, s)?;
+                if v.shape != Shape::Record(n.clone()) {
+                    return Err(err(s, "更新元には同じ構造体が必要です"));
+                }
+                let data = self.array(&name, s)?.clone();
+                self.note(&name, None);
+                data
+            } else {
+                vec![0; fields.len()]
+            };
             let mut used = vec![false; fields.len()];
             for f in &st.fields {
                 let syn::Member::Named(id) = &f.member else {

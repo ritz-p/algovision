@@ -5,7 +5,23 @@ impl Machine<'_> {
     pub fn cell(&mut self, i: &syn::ExprIndex) -> Result<(String, usize)> {
         let s = i.span();
         if let Expr::Index(row) = &*i.expr {
+            if let Expr::Index(plane) = &*row.expr {
+                let name = ident(&plane.expr)?;
+                let d = self.index(&plane.index)?;
+                let r = self.index(&row.index)?;
+                let c = self.index(&i.index)?;
+                let v = self.variable(&name, s)?;
+                if let (Shape::Cube(h, w), Value::Matrix { data, cols }) = (&v.shape, &v.value) {
+                    if d < data.len() / cols && r < *h && c < *w {
+                        return Ok((name, d * cols + r * w + c));
+                    }
+                }
+                return Err(err(s, "三次元配列の添字または次元を確認してください"));
+            }
             let name = ident(&row.expr)?;
+            if matches!(self.variable(&name, s)?.shape, Shape::Cube(..)) {
+                return Err(err(s, "三つの添字を指定してください"));
+            }
             if matches!(self.variable(&name, s)?.shape, Shape::Tree(_)) {
                 return Err(err(s, "再帰構造体はフィールドを指定してください"));
             }
@@ -164,6 +180,17 @@ impl Machine<'_> {
     pub fn length(&mut self, e: &Expr) -> Result<Value> {
         let s = e.span();
         let n = if let Expr::Index(row) = e {
+            if let Expr::Index(plane) = &*row.expr {
+                let d = self.index(&plane.index)?;
+                let r = self.index(&row.index)?;
+                let v = self.variable(&ident(&plane.expr)?, s)?;
+                if let (Shape::Cube(h, w), Value::Matrix { data, cols }) = (&v.shape, &v.value) {
+                    if d < data.len() / cols && r < *h {
+                        return Ok(Value::Int(*w as i64));
+                    }
+                }
+                return Err(err(s, "三次元配列の行が見つかりません"));
+            }
             let r = self.index(&row.index)?;
             self.note(&ident(&row.expr)?, None);
             let var = self.variable(&ident(&row.expr)?, s)?;
@@ -177,7 +204,13 @@ impl Machine<'_> {
                 return Ok(Value::Int(len as i64));
             }
             match &var.value {
-                Value::Matrix { data, cols } if r < data.len() / cols => *cols,
+                Value::Matrix { data, cols } if r < data.len() / cols => {
+                    if let Shape::Cube(h, _) = var.shape {
+                        h
+                    } else {
+                        *cols
+                    }
+                }
                 _ => return Err(err(s, "二次元配列の行が見つかりません")),
             }
         } else {

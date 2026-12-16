@@ -115,7 +115,7 @@ impl Machine<'_> {
         Ok(())
     }
     // Keep the original index for ArrayRead, including reverse iteration.
-    pub(super) fn iterator(&self, e: &Expr) -> Result<(String, Vec<usize>, bool)> {
+    pub(super) fn iterator(&mut self, e: &Expr) -> Result<(String, Vec<usize>, bool)> {
         let mut current = e;
         let mut indexed = false;
         let mut adapters = Vec::new();
@@ -157,18 +157,50 @@ impl Machine<'_> {
         if let Expr::Reference(r) = current {
             current = &r.expr;
         }
+        let mut bounds = None;
+        if let Expr::Index(i) = current {
+            if let Expr::Range(range) = &*i.index {
+                current = &i.expr;
+                let lo = range
+                    .start
+                    .as_deref()
+                    .map(|x| self.index(x))
+                    .transpose()?
+                    .unwrap_or(0);
+                let hi = range
+                    .end
+                    .as_deref()
+                    .map(|x| self.index(x))
+                    .transpose()?
+                    .map(|x| {
+                        x.saturating_add(usize::from(matches!(
+                            range.limits,
+                            syn::RangeLimits::Closed(_)
+                        )))
+                    });
+                bounds = Some((lo, hi));
+            }
+        }
         let n = ident(current)?;
         if !matches!(
             self.variable(&n, e.span())?.shape,
-            Shape::Plain | Shape::Deque | Shape::Pairs | Shape::Reference
+            Shape::Plain | Shape::Deque | Shape::Pairs | Shape::Reference | Shape::Tuples
         ) {
             return Err(err(e.span(), "配列またはキューが必要です"));
         }
         let len = match &self.variable(&n, e.span())?.value {
+            Value::Matrix { data, cols } if self.variable(&n, e.span())?.shape == Shape::Tuples => {
+                data.len() / cols
+            }
             Value::Matrix { cols: 2, data } => data.len() / 2,
             _ => self.array(&n, e.span())?.len(),
         };
-        let mut indices: Vec<_> = (0..len).collect();
+        let (lo, end) = bounds.unwrap_or((0, None));
+        let hi = end.unwrap_or(len);
+        if lo > hi || hi > len {
+            return Err(err(e.span(), "スライスの範囲外です"));
+        }
+        let mut indices: Vec<_> = (lo..hi).collect();
         for (kind, k) in adapters.into_iter().rev() {
             match kind.as_str() {
                 "rev" => indices.reverse(),
@@ -195,6 +227,30 @@ impl Machine<'_> {
             },
         )?;
         Ok(value)
+    }
+    pub(super) fn tuple_row(&mut self, name: &str, row: usize, s: Span) -> Result<Vec<i64>> {
+        let Value::Matrix { data, cols } = &self.variable(name, s)?.value else {
+            return Err(err(s, "タプル配列が必要です"));
+        };
+        if row >= data.len() / cols {
+            return Err(err(s, "タプル配列の範囲外です"));
+        }
+        let start = row * cols;
+        let items = data[start..start + cols].to_vec();
+        let mut cells = vec![];
+        for (i, &value) in items.iter().enumerate() {
+            self.emit(
+                s,
+                Action::ArrayRead {
+                    name: name.into(),
+                    index: start + i,
+                    value,
+                },
+            )?;
+            cells.push(std::mem::take(&mut self.pending.inputs));
+        }
+        self.pending.cells = cells;
+        Ok(items)
     }
     pub(super) fn iterate(&mut self, f: &syn::ExprForLoop) -> Result<()> {
         if let Some(p) = self.pairs(&f.expr)? {
@@ -228,7 +284,28 @@ impl Machine<'_> {
         for (j, i) in indices.into_iter().enumerate() {
             self.pending = Inputs::default();
             self.emit(s, Action::LoopIteration)?;
-            if matches!(
+            if self.variable(&name, s)?.shape == Shape::Tuples {
+                if indexed {
+                    return Err(err(s, "タプル配列の enumerate は未対応です"));
+                }
+                let pattern = if let Pat::Reference(p) = &*f.pat {
+                    &*p.pat
+                } else {
+                    &*f.pat
+                };
+                let Pat::Tuple(t) = pattern else {
+                    return Err(err(s, "タプルの各要素を指定してください"));
+                };
+                let values = self.tuple_row(&name, i, s)?;
+                self.sequence += 1;
+                self.frames.push(Frame {
+                    id: self.sequence,
+                    ..Default::default()
+                });
+                self.unpack(t, &values)?;
+                self.block(&f.body, false)?;
+                self.leave_binding(f.body.span())?;
+            } else if matches!(
                 self.variable(&name, s)?.value,
                 Value::Matrix { cols: 2, .. }
             ) {

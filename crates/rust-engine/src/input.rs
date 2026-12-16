@@ -194,8 +194,16 @@ impl Machine<'_> {
                 error.message = format!("{}　{}", f.name, error.message);
                 error
             })?;
+            let name = f.name.to_string();
+            // Repeated input! calls may shadow an earlier field in the same block.
+            if let Some(frame) = self.frames.last_mut() {
+                if !frame.loans.contains_key(&name) {
+                    frame.vars.remove(&name);
+                    frame.moved.remove(&name);
+                }
+            }
             self.declare(
-                f.name.to_string(),
+                name,
                 Variable {
                     value,
                     shape,
@@ -216,6 +224,35 @@ impl Machine<'_> {
         let s = t.span();
         if level > 2 {
             return Err(err(s, "標準入力は二次元までです"));
+        }
+        if level == 0 {
+            if let Type::Array(first) = t {
+                if let Type::Array(second) = &*first.elem {
+                    if let Type::Array(third) = &*second.elem {
+                        let depth = self.index(&first.len)?;
+                        let rows = self.index(&second.len)?;
+                        let cols = self.index(&third.len)?;
+                        let width = rows
+                            .checked_mul(cols)
+                            .filter(|&x| x > 0 && x <= self.array_limit())
+                            .ok_or_else(|| err(s, "三次元配列の行数・列数を確認してください"))?;
+                        if depth > self.array_limit() / width
+                            || !matches!(&*third.elem, Type::Path(_))
+                        {
+                            return Err(err(s, "三次元整数配列の要素数または型を確認してください"));
+                        }
+                        let mut data = Vec::with_capacity(depth * width);
+                        for _ in 0..depth * width {
+                            let (Value::Int(v), _) = self.input_field(&third.elem, 1, budget)?
+                            else {
+                                return Err(err(s, "三次元配列の要素は整数にしてください"));
+                            };
+                            data.push(v);
+                        }
+                        return Ok((Value::Matrix { data, cols: width }, Shape::Cube(rows, cols)));
+                    }
+                }
+            }
         }
         let value = match t {
             Type::Path(p) => {
@@ -305,6 +342,13 @@ impl Machine<'_> {
                         || kind != RowKind::Numbers
                         || matches!(ty, Type::Array(_) | Type::Slice(_)));
                 if grouped {
+                    if let Type::Tuple(tuple) = ty {
+                        let cols = tuple.elems.len();
+                        if cols == 0 || cols > 64 {
+                            return Err(err(s, "タプルの要素数は1〜64です"));
+                        }
+                        return Ok((Value::Matrix { data, cols }, Shape::Tuples));
+                    }
                     let cols = offsets.get(1).copied().unwrap_or(0);
                     if kind == RowKind::Text
                         || matches!(ty, Type::Slice(_))

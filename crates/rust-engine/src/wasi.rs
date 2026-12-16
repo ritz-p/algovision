@@ -34,14 +34,16 @@ fn check_tokens(stream: TokenStream) -> Result<()> {
                     | "macro"
                     | "asm"
                     | "global_asm"
-                    | "proconio"
                     | "concat_idents"
             ),
             TokenTree::Punct(p) => p.as_char() == '#',
             TokenTree::Literal(_) => false,
         };
         if unsupported {
-            return Err(err(token.span(),"rustc 比較は標準ライブラリのみの単一ファイルに対応します。外部読込・属性・unsafe・proconio などは使えません"));
+            return Err(err(
+                token.span(),
+                "rustc 照合では外部読込・属性・unsafe などは使えません",
+            ));
         }
     }
     Ok(())

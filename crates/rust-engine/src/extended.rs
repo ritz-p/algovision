@@ -67,6 +67,9 @@ impl Machine<'_> {
         }
     }
     pub(super) fn push_binding(&mut self, p: &Pat, value: Value) -> Result<()> {
+        self.push_item(p, value, false)
+    }
+    fn push_item(&mut self, p: &Pat, value: Value, borrowed: bool) -> Result<()> {
         let (name, mutable) = value_arg(p)?;
         self.sequence += 1;
         self.frames.push(Frame {
@@ -79,7 +82,11 @@ impl Machine<'_> {
                 value,
                 mutable,
                 fixed: false,
-                shape: Shape::Plain,
+                shape: if borrowed && matches!(p, Pat::Ident(_)) {
+                    Shape::Reference
+                } else {
+                    Shape::Plain
+                },
             },
             p.span(),
         )
@@ -230,11 +237,43 @@ impl Machine<'_> {
         shape: Option<&mut Shape>,
     ) -> Result<Value> {
         let s = m.span();
-        if !m.args.is_empty() {
+        let mut acc = None;
+        let combine = if m.method == "fold" || m.method == "reduce" {
+            let fold = m.method == "fold";
+            if m.args.len() != 1 + usize::from(fold) {
+                return Err(err(s, "畳み込みの引数を確認してください"));
+            }
+            let Some(Expr::Closure(c)) = m.args.last() else {
+                return Err(err(s, "畳み込みにはクロージャが必要です"));
+            };
+            if c.inputs.len() != 2 || c.asyncness.is_some() {
+                return Err(err(s, "畳み込みには引数2個が必要です"));
+            }
+            if fold {
+                acc = Some(self.integer(&m.args[0])?);
+            }
+            Some(c)
+        } else {
+            None
+        };
+        if combine.is_none() && !m.args.is_empty() {
             return Err(err(s, "終端操作の引数が不正です"));
         }
         let mut stages = vec![];
         let mut source = &*m.receiver;
+        let mut flat = None;
+        if let Expr::MethodCall(stage) = source {
+            if stage.method == "flat_map" && stage.args.len() == 1 {
+                let Expr::Closure(c) = &stage.args[0] else {
+                    return Err(err(s, "flat_map にはクロージャが必要です"));
+                };
+                if c.inputs.len() != 1 || c.asyncness.is_some() {
+                    return Err(err(s, "flat_map には引数1個が必要です"));
+                }
+                flat = Some(c);
+                source = &stage.receiver;
+            }
+        }
         while let Expr::MethodCall(stage) = source {
             if (stage.method == "skip" || stage.method == "take") && stage.args.len() == 1 {
                 let mut inner = &*stage.receiver;
@@ -277,6 +316,40 @@ impl Machine<'_> {
             stages.push((stage.method.to_string(), Some(c), false, 0));
             source = &stage.receiver;
         }
+        let mut matrix = None;
+        if let (Some(c), Expr::MethodCall(it)) = (flat, source) {
+            if stages.is_empty()
+                && matches!(*it.receiver, Expr::Path(_))
+                && (it.method == "iter" || it.method == "into_iter")
+                && it.args.is_empty()
+            {
+                let name = ident(&it.receiver)?;
+                if let Value::Matrix { data, .. } = &self.variable(&name, s)?.value {
+                    let mut inner = &*c.body;
+                    while let Expr::MethodCall(call) = inner {
+                        if !call.args.is_empty()
+                            || !matches!(
+                                call.method.to_string().as_str(),
+                                "iter" | "copied" | "cloned" | "into_iter"
+                            )
+                        {
+                            return Err(err(s, "行を平坦化する式が必要です"));
+                        }
+                        inner = &call.receiver;
+                    }
+                    if ident(inner)? != value_arg(&c.inputs[0])?.0 {
+                        return Err(err(s, "flat_map の行を指定してください"));
+                    }
+                    matrix = Some((name, (0..data.len()).collect::<Vec<_>>()));
+                    flat = None;
+                }
+            }
+        }
+        let flatten_rows = matrix.is_some();
+        let borrowed = !flatten_rows
+            && flat.is_none()
+            && stages.is_empty()
+            && matches!(source,Expr::MethodCall(it) if it.method=="iter");
         let pairs = self.pairs(source)?;
         let (name, indices) = if let Some(p) = &pairs {
             if stages.is_empty() {
@@ -298,10 +371,21 @@ impl Machine<'_> {
                 ));
             }
             (String::new(), (0..p.len()).collect())
+        } else if let Some(rows) = matrix {
+            rows
         } else {
             let (name, indices, _) = self.iterator(source)?;
             (name, indices)
         };
+        if pairs.is_none()
+            && !flatten_rows
+            && matches!(self.variable(&name, s)?.value, Value::Matrix { .. })
+        {
+            return Err(err(
+                s,
+                "行列には flat_map、タプル配列には for の分解パターンを使用してください",
+            ));
+        }
         let mut data = Vec::new();
         let mut cells = vec![];
         let mut total = 0i64;
@@ -321,6 +405,17 @@ impl Machine<'_> {
                 .transpose()?;
             let mut x = if pair.is_some() {
                 0
+            } else if let Value::Matrix { data, .. } = &self.variable(&name, s)?.value {
+                let value = data[i];
+                self.emit(
+                    s,
+                    Action::ArrayRead {
+                        name: name.clone(),
+                        index: i,
+                        value,
+                    },
+                )?;
+                value
             } else {
                 self.iter_read(&name, i, s)?
             };
@@ -382,14 +477,65 @@ impl Machine<'_> {
                     x = eval::int(value, s)?
                 }
             }
-            let deps = std::mem::take(&mut self.pending);
+            let expanded = if let Some(c) = flat.filter(|_| keep) {
+                self.push_binding(&c.inputs[0], Value::Int(x))?;
+                let items = match &*c.body {
+                    Expr::Range(r) => {
+                        let (Some(lo), Some(hi)) = (&r.start, &r.end) else {
+                            return Err(err(s, "始点と終点を指定してください"));
+                        };
+                        let begin = self.integer(lo)?;
+                        let end = self.integer(hi)?
+                            + i64::from(matches!(r.limits, syn::RangeLimits::Closed(_)));
+                        if end - begin > self.array_limit() as i64 {
+                            return Err(err(s, "flat_map の要素数が上限を超えました"));
+                        }
+                        (begin..end).collect()
+                    }
+                    _ => {
+                        let Value::Array(items) = self.eval(&c.body)? else {
+                            return Err(err(s, "flat_map には整数配列か範囲を返してください"));
+                        };
+                        items
+                    }
+                };
+                self.leave_binding(c.body.span())?;
+                Some(items)
+            } else {
+                None
+            };
+            let mut deps = std::mem::take(&mut self.pending);
+            if expanded.is_some() {
+                deps.cells.clear();
+            }
             self.pending = outer;
             self.merge_inputs(&deps);
             outer = std::mem::take(&mut self.pending);
             if stop {
                 break;
             }
-            if keep {
+            if !keep {
+                continue;
+            }
+            for &x in expanded.as_deref().unwrap_or(std::slice::from_ref(&x)) {
+                if data.len() >= self.array_limit() {
+                    return Err(err(s, "反復結果の要素数が上限を超えました"));
+                }
+                if let Some(c) = combine {
+                    acc = Some(if let Some(previous) = acc {
+                        self.pending = outer;
+                        self.push_binding(&c.inputs[0], Value::Int(previous))?;
+                        self.pending = deps.clone();
+                        self.push_item(&c.inputs[1], Value::Int(x), borrowed)?;
+                        let result = self.integer(&c.body)?;
+                        self.leave_binding(c.body.span())?;
+                        self.leave_binding(c.body.span())?;
+                        outer = std::mem::take(&mut self.pending);
+                        result
+                    } else {
+                        x
+                    });
+                }
                 if m.method == "sum" {
                     total += x;
                     if total.unsigned_abs() > MAX_INT as u64 {
@@ -397,11 +543,17 @@ impl Machine<'_> {
                     }
                 }
                 data.push(x);
-                cells.push(deps.inputs);
+                if m.method == "collect" {
+                    cells.push(deps.inputs.clone());
+                }
             }
         }
         self.pending = outer;
-        if m.method == "collect" {
+        if m.method == "fold" {
+            Ok(Value::Int(acc.unwrap()))
+        } else if m.method == "reduce" {
+            Ok(Value::Optional(acc))
+        } else if m.method == "collect" {
             self.pending.cells = cells;
             Ok(Value::Array(data))
         } else if m.method == "count" {
@@ -427,7 +579,9 @@ impl Machine<'_> {
                 .iter()
                 .position(|k| id == k)
                 .ok_or_else(|| err(s, "不明なフィールドです"))?,
-            (Shape::Plain | Shape::Pairs, syn::Member::Unnamed(k)) => k.index as usize,
+            (Shape::Plain | Shape::Pairs | Shape::Tuples, syn::Member::Unnamed(k)) => {
+                k.index as usize
+            }
             _ => return Err(err(s, "不正なフィールドです")),
         };
         if c >= *cols || r >= data.len() / cols {

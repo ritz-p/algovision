@@ -179,7 +179,15 @@ impl Machine<'_> {
                 .budget
                 .checked_sub(cost)
                 .ok_or_else(|| err(s, "累積データ量の上限に達しました"))?;
-            return recorder.record(s, &a);
+            recorder.record(s, &a)?;
+            if recorder.stopped() {
+                // Stop at the event boundary, before enclosing scopes unwind.
+                let end =
+                    self.frames.len() - usize::from(matches!(a, Action::FunctionReturned { .. }));
+                recorder.capture(&self.frames[..end]);
+                return Err(err(s, "指定ステップに到達しました"));
+            }
+            return Ok(());
         }
         let step = self.events.len() + 1;
         let mut flow = self.provenance(&a, step);
@@ -396,12 +404,16 @@ fn run(
         )?;
         Ok(())
     })();
+    if vm.profile.as_ref().is_some_and(profile::Recorder::stopped) {
+        *profile = vm.profile.take();
+        return Ok(vec![]);
+    }
     if let Err(error) = result {
         *partial = vm.events;
         return Err(error);
     }
     if let Some(mut p) = vm.profile.take() {
-        p.capture(vm.frames.remove(0));
+        p.capture(&vm.frames);
         *profile = Some(p);
     } else {
         inference::annotate(&vm.functions, &mut vm.events);

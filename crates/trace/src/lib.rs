@@ -79,6 +79,9 @@ pub struct Argument {
 }
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Inputs {
+    /// Direct min/max reads (left, right, selected step).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub choice: Option<[usize; 3]>,
     pub inputs: Vec<Origin>,
     /// Inputs used to select a cell or key, or both positions for a swap.
     #[serde(skip_serializing_if = "Vec::is_empty")]

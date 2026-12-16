@@ -206,6 +206,27 @@ impl Machine<'_> {
                 self.call(&call)?
                     .ok_or_else(|| err(s, "戻り値がありません"))
             }
+            Expr::MethodCall(m)
+                if (m.method == "min" || m.method == "max") && m.args.len() == 1 =>
+            {
+                let left = self.integer(&m.receiver)?;
+                let first = self.events.len();
+                let right = self.integer(&m.args[0])?;
+                let last = self.events.len();
+                let take_left = if m.method == "min" {
+                    left <= right
+                } else {
+                    left > right
+                };
+                if first > 0
+                    && first < last
+                    && matches!(&*m.receiver, Expr::Index(_))
+                    && matches!(m.args[0], Expr::Index(_))
+                {
+                    self.pending.choice = Some([first, last, if take_left { first } else { last }]);
+                }
+                Ok(Value::Int(if take_left { left } else { right }))
+            }
             Expr::MethodCall(m) if m.method == "trim" && m.args.is_empty() => {
                 Ok(Value::Text(self.text_value(&m.receiver)?.trim().to_owned()))
             }
@@ -257,8 +278,10 @@ impl Machine<'_> {
             }
             Expr::MethodCall(m)
                 if m.method == "collect"
+                    || m.method == "fold"
+                    || m.method == "reduce"
                     || ((m.method == "sum" || m.method == "count")
-                        && matches!(&*m.receiver,Expr::MethodCall(c) if matches!(c.method.to_string().as_str(),"map"|"filter"|"filter_map"|"take_while"|"skip_while"|"skip"|"take"))) =>
+                        && matches!(&*m.receiver,Expr::MethodCall(c) if matches!(c.method.to_string().as_str(),"map"|"filter"|"filter_map"|"take_while"|"skip_while"|"skip"|"take"|"flat_map"))) =>
             {
                 self.pipeline(m, shape)
             }
@@ -298,7 +321,7 @@ impl Machine<'_> {
                     m.method.to_string().as_str(),
                     "is_some" | "is_none" | "is_ok" | "is_err" | "unwrap_or" | "unwrap"
                 ) && !(m.method == "unwrap"
-                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"map"|"map_err"|"and_then"|"find"))) =>
+                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"map"|"map_err"|"and_then"|"find"|"reduce"))) =>
             {
                 self.variant_method(m)
             }

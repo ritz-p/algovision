@@ -10,6 +10,8 @@ pub(super) enum Shape {
     LineResult,
     Chars,
     Pairs,
+    Tuples,
+    Cube(usize, usize),
     Segments(RowKind, Vec<usize>),
     Reference,
     Map,
@@ -139,6 +141,16 @@ pub fn definitions(file: &syn::File) -> Result<HashMap<String, Vec<String>>> {
 }
 impl Machine<'_> {
     pub fn initializer(&mut self, e: &Expr) -> Result<(Value, Shape)> {
+        if let Expr::Index(row) = e {
+            if let Ok(name) = ident(&row.expr) {
+                if self.variable(&name, e.span())?.shape == Shape::Tuples {
+                    let r = self.index(&row.index)?;
+                    let items = self.tuple_row(&name, r, e.span())?;
+                    let n = items.len();
+                    return Ok((Value::Array(items), Shape::Tuple(n)));
+                }
+            }
+        }
         if let Some(value) = self.io_binding(e)? {
             return Ok(value);
         }

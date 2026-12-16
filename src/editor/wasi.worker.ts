@@ -1,4 +1,4 @@
-// A command module can access only stdin and bounded stdout/stderr.
+// A command module can access stdin, bounded stdout/stderr and random bytes.
 // No inherited environment, file descriptors, clock, network or filesystem.
 export {};
 self.onmessage = async ({
@@ -25,6 +25,25 @@ self.onmessage = async ({
     environ_sizes_get: sizes,
     args_get: () => 0,
     environ_get: () => 0,
+    random_get(ptr, len) {
+      // WASI pointers and lengths are unsigned, passed to JS as signed i32.
+      const start = ptr >>> 0,
+        size = len >>> 0,
+        buffer = memory.buffer;
+      if (start + size > buffer.byteLength) return 21; // ERRNO_FAULT
+      // Web Crypto accepts at most 64 KiB per call.
+      const chunk = 65536;
+      for (let offset = 0; offset < size; offset += chunk) {
+        crypto.getRandomValues(
+          new Uint8Array(
+            buffer,
+            start + offset,
+            Math.min(chunk, size - offset),
+          ),
+        );
+      }
+      return 0;
+    },
     proc_exit(code) {
       if (code) throw Error("終了コード " + code);
       throw exit;

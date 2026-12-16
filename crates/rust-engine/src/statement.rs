@@ -398,10 +398,9 @@ impl Machine<'_> {
         if matches!(self.variable(&name, s)?.value, Value::Text(_)) {
             return self.append_text(name, m);
         }
-        if !matches!(
-            self.variable(&name, s)?.shape,
-            Shape::Plain | Shape::Reference
-        ) {
+        let shape = &self.variable(&name, s)?.shape;
+        let char_swap = *shape == Shape::Chars && m.method == "swap";
+        if !matches!(shape, Shape::Plain | Shape::Reference) && !char_swap {
             self.container_method(m, false)?;
             return Ok(());
         }

@@ -13,6 +13,65 @@ fn output(src: &str, stdin: &str) -> String {
         .join(",")
 }
 #[test]
+fn whitespace_methods_on_records_are_not_input_iterators() {
+    let src = r#"
+        struct Counter { value: i32 }
+        impl Counter {
+            fn split_whitespace(&self) -> i32 { self.value }
+            fn split_ascii_whitespace(&self) -> i32 { self.value + 1 }
+        }
+        fn main() {
+            let c = Counter { value: 7 };
+            let n = c.split_whitespace();
+            let m: i32 = c.split_ascii_whitespace();
+            println!("{} {}", n, m);
+        }"#;
+    assert_eq!(output(src, ""), "7 8");
+}
+
+#[test]
+fn swap_preserves_characters_and_checks_bounds() {
+    let src = r#"use proconio::{input, marker::Chars};
+        fn main() {
+            input! { mut s: Chars }
+            s.swap(0, 1);
+            println!("{} {}", s[0], s[1] == '猫');
+        }"#;
+    assert_eq!(output(src, "猫a"), "a true");
+    assert!(execute_with_input(src, "猫").is_err());
+    assert!(execute_with_input(&src.replace("mut s", "s"), "猫a").is_err());
+}
+
+#[test]
+fn range_collection_tracks_each_word_beyond_the_shared_origin_limit() {
+    let src = r#"fn main() {
+        let buf = std::io::read_to_string(std::io::stdin()).unwrap();
+        let mut it = buf.split_whitespace();
+        let n = it.next().unwrap().parse::<usize>().unwrap();
+        let a: Vec<i64> = (0..n).map(|_| it.next().unwrap().parse::<i64>().unwrap()).collect();
+    }"#;
+    let events = execute_with_input(src, &format!("32 {}", "7 ".repeat(32)))
+        .unwrap_or_else(|e| panic!("{:?}", e.error));
+    let reads: Vec<_> = events
+        .iter()
+        .filter(|e| matches!(&e.action, Action::VariableChanged { name, .. } if name == "it"))
+        .map(|e| e.step)
+        .collect();
+    let array = events
+        .iter()
+        .find(|e| matches!(&e.action, Action::ArrayCreated { name, .. } if name == "a"))
+        .unwrap();
+    let data = &array.flow.as_ref().unwrap().data;
+    assert_eq!(reads.len(), 33);
+    assert_eq!(data.cells.len(), 32);
+    assert!(!data.partial);
+    for (cell, &step) in data.cells.iter().zip(&reads[1..]) {
+        assert_eq!(cell.len(), 1);
+        assert_eq!(cell[0].step, step);
+    }
+}
+
+#[test]
 fn trim_dispatches_to_the_receiver_method() {
     let src = r#"
         struct Counter { value: i32 }

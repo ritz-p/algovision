@@ -107,7 +107,7 @@ impl Machine<'_> {
         } else {
             Some(m)
         };
-        if let Some(stage) = stage.filter(|m| split(m)) {
+        if let Some(stage) = stage.filter(|m| split(m) && self.record_call(m).is_none()) {
             let data = self.text_value(&stage.receiver)?;
             return Ok(Some((
                 Value::Int(0),
@@ -223,10 +223,37 @@ impl Machine<'_> {
                 if end - start > MAX_ARRAY as i64 {
                     return Err(err(s, "配列は 1024 要素までです"));
                 }
+                let mut outer = std::mem::take(&mut self.pending);
                 let mut a = vec![];
+                let mut cells = vec![];
                 for _ in start..end {
-                    a.push(self.integer(&c.body)?)
+                    a.push(self.integer(&c.body)?);
+                    let deps = std::mem::take(&mut self.pending);
+                    outer.partial |= deps.partial;
+                    cells.push(deps.inputs);
                 }
+                self.pending = outer;
+                // Each next_word links to its predecessor. The latest read covers the
+                // whole iterator chain, while each cell keeps its own exact origins.
+                for &origin in cells.iter().flatten() {
+                    let event = &self.events[origin.step - 1];
+                    let source = match &event.action {
+                        Action::VariableChanged { name, .. }
+                            if self
+                                .variable(name, s)
+                                .is_ok_and(|v| matches!(v.shape, Shape::Words(..))) =>
+                        {
+                            Some(name.clone())
+                        }
+                        _ => None,
+                    };
+                    if let Some(name) = source {
+                        self.note(&name, None);
+                    } else {
+                        self.add_origin(origin);
+                    }
+                }
+                self.pending.cells = cells;
                 return Ok(Some(Value::Array(a)));
             }
         }

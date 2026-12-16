@@ -17,6 +17,12 @@ export type Snapshot = {
   data: number[];
 };
 export type Report = {
+  checkpoints?: {
+    steps: number;
+    arrays: Snapshot[];
+    scalars: [string, string][];
+    omitted: number;
+  }[];
   lines: Record<string, { hits: number; steps: number }>;
   functions: Record<string, { hits: number; steps: number }>;
   scalars: [string, string][];

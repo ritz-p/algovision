@@ -60,6 +60,7 @@ export async function shrink(
   alive: () => boolean,
   progress: (n: number) => void,
   run?: Parameters<typeof runCases>[4],
+  allowed: (input: string) => boolean = () => true,
 ) {
   if (!options.reference) throw Error("参照解が必要です");
   let best = item.stdin,
@@ -71,7 +72,12 @@ export async function shrink(
     let changed = false;
     for (const input of candidates(best)) {
       if (!alive() || attempts >= 64 || ++generated > 256) break;
-      if (seen.has(input) || byteLength(input) > byteLength(best)) continue;
+      if (
+        seen.has(input) ||
+        byteLength(input) > byteLength(best) ||
+        !allowed(input)
+      )
+        continue;
       seen.add(input);
       progress(++attempts);
       let candidate: Result | undefined;

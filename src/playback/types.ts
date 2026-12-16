@@ -68,6 +68,7 @@ type Action =
 export type Event = Action & {
   input_span?: [number, number];
   row_offsets?: number[];
+  layout?: "minPairs" | "weighted";
   flow?: Flow;
   step: number;
   scope: number;

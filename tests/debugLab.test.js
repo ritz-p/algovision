@@ -1,6 +1,6 @@
 import { it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
-import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { changes, searchChanges, heatCounts } from "../src/editor/changes";
@@ -29,13 +29,25 @@ fn main() {
     println!("{} {} {} {}", cube[0][1][0], u, v, w);
 }`;
   const input = "1 1 2 3 4 1 1 2 8";
-  const prefix = readFileSync("src-tauri/src/input_compat.rs", "utf8");
   const dir = mkdtempSync(join(tmpdir(), "algovision-compat-"));
   try {
     const exe = join(dir, process.platform === "win32" ? "read.exe" : "read");
-    execFileSync("rustc", ["--edition=2021", "-", "-o", exe], {
-      input: prefix + "\n" + source,
-    });
+    const library = join(dir, "libproconio.rlib");
+    execFileSync("rustc", [
+      "--edition=2018",
+      "--crate-type=rlib",
+      "--crate-name=proconio",
+      "src-tauri/vendor/proconio/src/lib.rs",
+      "-o",
+      library,
+    ]);
+    execFileSync(
+      "rustc",
+      ["--edition=2021", "--extern", "proconio=" + library, "-", "-o", exe],
+      {
+        input: source,
+      },
+    );
     const actual = execFileSync(exe, { input, encoding: "utf8" }).trim();
     expect(actual).toBe("3 0 1 8");
     expect(trace(source, input).find((e) => e.kind === "Output").text).toBe(

@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { estimate } from "../comparison/estimate";
+import { estimate, fitsFor } from "../comparison/estimate";
 import {
   formats,
+  graphFormat,
   generated,
   type Format,
   type Measurement,
@@ -34,10 +35,11 @@ export function CaseTools({
     [base, from] = useState(1),
     [count, many] = useState(3),
     [rounds, repeat] = useState(30);
-  const graph = kind !== "array" && kind !== "boundary";
+  const graph = graphFormat(kind);
+  const minimum = kind === "cycle" ? 3 : graph ? 2 : 1;
   const valid =
     Number.isInteger(n) &&
-    n >= (graph ? 2 : 1) &&
+    n >= minimum &&
     n <= (graph ? 64 : 256) &&
     Number.isSafeInteger(seed) &&
     seed >= 0 &&
@@ -65,7 +67,7 @@ export function CaseTools({
           <input
             type="number"
             value={n}
-            min={graph ? 2 : 1}
+            min={minimum}
             max={graph ? 64 : 256}
             onChange={(e) => size(e.target.valueAsNumber || 0)}
           />
@@ -79,9 +81,9 @@ export function CaseTools({
             onChange={(e) => random(e.target.valueAsNumber || 0)}
           />
         </label>
-        {graph && (
+        {(graph || kind === "permutation") && (
           <label>
-            頂点番号
+            {graph ? "頂点番号" : "先頭値"}
             <select value={base} onChange={(e) => from(+e.target.value)}>
               <option value="1">1 始まり</option>
               <option value="0">0 始まり</option>
@@ -107,7 +109,7 @@ export function CaseTools({
           生成して追加
         </button>
         <button
-          disabled={!valid || n <= (graph ? 2 : 1)}
+          disabled={!valid || n <= minimum}
           onClick={() => measure(kind, n, seed, base)}
         >
           操作数を計測
@@ -141,7 +143,13 @@ export function CaseTools({
         WA を自動縮小します。空きが 2 件必要です。
       </small>
       <small>
-        {graph ? "N M と辺リスト（2〜64 頂点）" : "N と整数列（1〜256 要素）"}{" "}
+        {graph
+          ? "N M と連結な単純グラフ（" + minimum + "〜64 頂点）"
+          : kind === "permutation"
+            ? "先頭値から N 個の連続整数を並べ替え"
+            : kind === "unique"
+              ? "0〜9999 から重複なしで N 個"
+              : "N と整数列（1〜256 要素）"}{" "}
         ・ 追加可能 {remaining} 件。計測は指定 N まで段階的に実行します。
       </small>
       {points.length > 0 && (
@@ -158,6 +166,23 @@ export function CaseTools({
           <small>
             成功した異なる N が 5 点以上、最大 N が 6
             以上で推定。失敗した点を除くため、入力の偏りにご注意ください。
+          </small>
+          {fitsFor(
+            ok.map((p) => p.size),
+            ok.map((p) => p.operations),
+          )
+            .slice(0, 3)
+            .map((f) => (
+              <div key={f.label}>
+                <span>O({f.label})</span>
+                <div>
+                  <i style={{ width: 100 * f.score + "%" }} />
+                </div>
+                <b>R² {f.score.toFixed(4)}</b>
+              </div>
+            ))}
+          <small>
+            操作数への当てはまりが良い順に最大3候補。入力分布で変わるため、同じ条件でシードも変えて確認してください。
           </small>
           {points.map((p) => (
             <div key={p.size}>

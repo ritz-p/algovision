@@ -234,6 +234,9 @@ export function TablePreview({
           ) : (
             <small>採用元を一つに特定できません</small>
           )}
+          {change.explanation && (
+            <small className="dp-reason">{change.explanation}</small>
+          )}
         </div>
       )}
       <div className="map-scroll">

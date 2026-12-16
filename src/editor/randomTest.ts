@@ -1,4 +1,4 @@
-import { generated, type Format } from "./experiments";
+import { generated, validGenerated, type Format } from "./experiments";
 import {
   runCases,
   type Result,
@@ -49,6 +49,7 @@ export async function randomTest(
         alive,
         (k) => progress("WA　シード " + current + "　縮小中 " + k + " / 64"),
         run,
+        (input) => validGenerated(format, input, base),
       );
       if (!alive()) return;
       if (reduced) trials.push(reduced);

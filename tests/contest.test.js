@@ -1,0 +1,153 @@
+import { it, expect } from "vitest";
+it.each(["BIT", "セグメント木"])(
+  "自作 %s の更新と範囲取得を統合して追う",
+  (name) => {
+    const { source } = workExamples.find(
+      (e) => e.title === "構造体で" + (name === "BIT" ? " " : "") + name,
+    );
+    const events = trace(source);
+    expect(events.find((e) => e.kind === "Output").text).toBe("10");
+    const t = structures(events, source)[0];
+    expect(t.kind).toBe(name);
+    expect(t.points.some((p) => p.write)).toBe(true);
+    expect(inspect(t, events.length).groups.size).toBe(0);
+  },
+);
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { divergence } from "../src/editor/divergence";
+import { workExamples } from "../src/editor/workExamples";
+import { searchPath } from "../src/editor/searchPath";
+import { graphSteps, dpTables } from "../src/editor/traceMaps";
+import { inputGraph } from "../src/editor/inputGraph";
+import { makeInput, validGenerated } from "../src/editor/experiments";
+import { fitsFor } from "../src/comparison/estimate";
+import { structures, inspect, coverage } from "../src/editor/structures";
+import { runCases, newCase } from "../src/editor/inputLab";
+function trace(source, stdin = "") {
+  const r = JSON.parse(
+    execFileSync(
+      "cargo",
+      ["run", "-q", "-p", "rust-engine", "--example", "trace", "--", "--input"],
+      { input: JSON.stringify([source, stdin]), maxBuffer: 8 * 1024 * 1024 },
+    ),
+  );
+  expect(r.Err?.message).toBeUndefined();
+  return r.Ok;
+}
+it("WA で最初に異なるセルと両方の行へ対応付ける", async () => {
+  const code = (n) =>
+    "fn main(){let mut a=[1,2];\na[1]=a[0]+" + n + ';println!("{}",a[1]);}';
+  const actual = trace(code(2)),
+    ref = trace(code(3));
+  expect(divergence(actual, actual)).toBeUndefined();
+  let result;
+  await runCases(
+    code(2),
+    [newCase(1, "")],
+    () => true,
+    (_, r) => {
+      result = r;
+    },
+    async (src) => ({ Ok: src === code(2) ? actual : ref }),
+    { reference: code(3) },
+  );
+  expect(result).toMatchObject({
+    status: "WA",
+    difference: {
+      target: "a[1]",
+      actual: { line: 2, value: "3" },
+      reference: { line: 2, value: "4" },
+    },
+  });
+});
+it("重み付きの辺でコストを頂点と誤認せず、ヒープと経路を巻き戻す", () => {
+  const { source, stdin } = workExamples.find((x) =>
+    x.title.includes("ヒープ"),
+  );
+  const events = trace(source, stdin),
+    g = inputGraph(stdin);
+  const end = searchPath(events, g, events.length, 0, false, 4);
+  expect(end.path).toEqual([0, 2, 1, 3, 4]);
+  expect(end.distance.get(4)).toBe(7);
+  expect(end.closed.size).toBe(5);
+  expect(end.heap).toHaveLength(0);
+  const first = events.find((e) => e.layout === "minPairs");
+  expect(searchPath(events, g, first.step, 0, false, 0).heap).toEqual([
+    { cost: 0, vertex: 0 },
+  ]);
+  const moves = graphSteps(events, g, false, 0);
+  expect(
+    moves.filter(
+      (m) =>
+        events[m.step - 1].name === "g" && events[m.step - 1].index % 2 === 1,
+    ),
+  ).toEqual([]);
+  expect(structures(events, source).some((t) => t.kind === "最小ヒープ")).toBe(
+    true,
+  );
+});
+it("DP の比較・同値・加算の区別", () => {
+  const table = dpTables(
+    trace(
+      "fn main(){let mut dp=[[1,2],[2,0]];dp[1][1]=dp[0][1].min(dp[1][0]);dp[1][0]=dp[0][0].max(dp[1][1]);dp[0][0]=dp[1][0]+dp[0][1];}",
+    ),
+  )[0];
+  expect(table.changes[0].explanation).toContain("同値");
+  expect(table.changes[1].explanation).toContain("不採用");
+  expect(table.changes[2].explanation).toContain("複数");
+});
+it("自作 Union-Find で統合と経路圧縮を区別", () => {
+  const { source } = workExamples.find((x) => x.title.includes("Union-Find"));
+  const events = trace(source);
+  const uf = structures(events, source)[0];
+  expect(uf.kind).toBe("Union-Find");
+  const actions = uf.points
+    .filter((p) => p.write)
+    .map((p) => inspect(uf, p.step).message);
+  expect(actions.filter((x) => x.includes("統合"))).toHaveLength(3);
+  expect(actions.some((x) => x.includes("経路圧縮"))).toBe(true);
+  expect(inspect(uf, events.length).groups.get(0)).toEqual([0, 1, 2, 3]);
+});
+it.each([
+  ["segment", "セグメント木"],
+  ["fenwick", "BIT"],
+])("区間を自動推定 %s", (file, kind) => {
+  const src = readFileSync("examples/" + file + ".rs", "utf8"),
+    t = structures(trace(src), src).find((s) => s.kind === kind);
+  expect(t.name).toBe("tree");
+  expect(t.points.some((p) => p.write)).toBe(true);
+  expect(t.points.some((p) => !p.write)).toBe(true);
+  expect(coverage(kind, t.initial.length, kind === "BIT" ? 8 : 0)).toEqual([
+    0, 8,
+  ]);
+});
+it("生成制約と同じシードの再現性", () => {
+  for (const kind of [
+    "permutation",
+    "unique",
+    "weightedTree",
+    "cycle",
+    "graph",
+    "tree",
+    "weighted",
+  ]) {
+    for (const base of [0, 1]) {
+      const s = makeInput(kind, 12, 13, base);
+      expect(makeInput(kind, 12, 13, base)).toBe(s);
+      expect(validGenerated(kind, s, base)).toBe(true);
+    }
+  }
+  expect(validGenerated("unique", "2\n1 1", 1)).toBe(false);
+  expect(validGenerated("graph", "4 3\n1 2\n2 3\n3 1", 1)).toBe(false);
+});
+it("計測候補の当てはまりを順位付け", () => {
+  const ns = [2, 4, 8, 16, 32, 64];
+  for (const [label, f] of [
+    ["n", (x) => x],
+    ["n log n", (x) => x * Math.log2(x)],
+    ["n²", (x) => x * x],
+  ]) {
+    expect(fitsFor(ns, ns.map(f))[0].label).toBe(label);
+  }
+});

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import license from "../../src-tauri/vendor/proconio/LICENSE-MIT?raw";
 import { cancel } from "../engine";
 import { byteLength, compareOutput, newCase } from "../editor/inputLab";
 import {
@@ -223,7 +224,36 @@ function Details({
           終了時に戻す
         </button>
         <b>表示中　#{state.steps.toLocaleString()}</b>
-        <small>指定位置まで再実行します。上の判定は全体の結果です。</small>
+        {!!report.checkpoints?.length && (
+          <select
+            disabled={running}
+            aria-label="チェックポイント"
+            value={
+              report.checkpoints.some((c) => c.steps === snapshot?.steps)
+                ? snapshot?.steps
+                : ""
+            }
+            onChange={(e) => {
+              const step = Number(e.target.value);
+              if (step) {
+                setAt(step);
+                restore(step);
+              }
+            }}
+          >
+            <option value="">
+              チェックポイント（{report.checkpoints.length} 件）
+            </option>
+            {report.checkpoints.map((c) => (
+              <option key={c.steps} value={c.steps}>
+                #{c.steps.toLocaleString()} へ
+              </option>
+            ))}
+          </select>
+        )}
+        <small>
+          保存済みの位置は即時復元し、それ以外は再実行します。判定は全体の結果です。
+        </small>
       </div>
       <div className="scale-values">
         {state.scalars.map(([name, value]) => (
@@ -337,7 +367,9 @@ export function Scale({
       }
     };
   }, []);
+  const recent = useRef<Report[]>([]);
   function reset() {
+    recent.current = [];
     setSnapshot(undefined);
     show(undefined);
     ref(undefined);
@@ -352,7 +384,16 @@ export function Scale({
   }
   async function run(compare = false, at = 0) {
     if (!at) reset();
-    else warn("");
+    else {
+      warn("");
+      const saved =
+        report?.checkpoints?.find((c) => c.steps === at) ??
+        recent.current.find((c) => c.steps === at);
+      if (saved && report) {
+        setSnapshot({ ...report, ...saved, stopped: true });
+        return;
+      }
+    }
     const controller = new AbortController();
     task.current = controller;
     const signal = controller.signal;
@@ -362,6 +403,7 @@ export function Scale({
       if (signal.aborted) return;
       if (at) {
         setSnapshot(r);
+        recent.current = [r, ...recent.current].slice(0, 3);
         return;
       }
       show(r);
@@ -609,7 +651,11 @@ export function Scale({
         <small>
           照合時のみ端末の rustc
           を起動します。信頼できるコードのみで利用してください。proconio の
-          input! は同梱の互換マクロで読み取ります。
+          input! は同梱した公式クレート 0.5.0 で照合します。
+          <details>
+            <summary>proconio ライセンス</summary>
+            <pre style={{ whiteSpace: "pre-wrap" }}>{license}</pre>
+          </details>
           <br />
           事前に rustup target add wasm32-wasip1 が必要です。Wasm 実行は 2
           秒、64 MiB まで。

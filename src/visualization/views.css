@@ -535,3 +535,34 @@ footer .focus-toggle[aria-pressed="true"] {
   min-height: 0;
   overflow: auto;
 }
+.pseudocode {
+  font-size: 12px;
+  line-height: 1.7;
+  color: #b9c8df;
+  padding: 3px 14px;
+  background: #121c2b;
+  border-bottom: 1px solid var(--line);
+}
+.pseudocode summary {
+  cursor: pointer;
+}
+.pseudocode ol {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 0;
+  gap: 3px;
+  margin: 4px 0;
+}
+.pseudocode li {
+  padding-left: 8px;
+  border-left: 2px solid #33425c;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pseudocode li[aria-current] {
+  border-color: var(--mint);
+  background: #15403e;
+  color: var(--mint);
+}

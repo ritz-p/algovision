@@ -40,6 +40,9 @@ type Session = {
   history: History;
   step: number;
   playing: boolean;
+  reverse: boolean;
+  undoStep?: number;
+  rewind: () => void;
   busy: boolean;
   error?: Diagnostic;
   speed: number;
@@ -67,6 +70,8 @@ const clean = {
   history: empty,
   step: 0,
   playing: false,
+  reverse: false,
+  undoStep: undefined,
   busy: false,
   error: undefined,
   stoppedAt: undefined,
@@ -270,6 +275,18 @@ export const useSession = create<Session>((set, get) => ({
     if (get().busy) cancel();
     set({ busy: false, playing: false, step: 0, stoppedAt: undefined });
   },
+  rewind() {
+    const s = get();
+    if (s.busy || !s.history.events.length) return;
+    const pause = s.reverse && s.playing;
+    set({
+      reverse: !pause,
+      playing: !pause,
+      undoStep: undefined,
+      stoppedAt: undefined,
+      step: s.step || s.route?.points.at(-1) || s.history.events.length,
+    });
+  },
   toggle() {
     const { playing, history, step, busy } = get();
     if (busy) return;
@@ -280,6 +297,8 @@ export const useSession = create<Session>((set, get) => ({
     set({
       stoppedAt: undefined,
       playing: !playing,
+      reverse: false,
+      undoStep: undefined,
       step:
         step >= (get().route?.points.at(-1) ?? history.events.length)
           ? 0
@@ -303,6 +322,42 @@ export const useSession = create<Session>((set, get) => ({
     const { playing, history, step, speed } = get();
     if (!playing) return;
     const path = get().route?.points;
+    if (get().reverse) {
+      const { focus, points, disabledRules, hits, breaks, sample } = get();
+      let next = !speed
+        ? 0
+        : path?.length
+          ? jump(path, step, -1)
+          : focus
+            ? jump(points, step, -1)
+            : Math.max(0, step - 1);
+      let stoppedAt: number | undefined;
+      if (!path?.length) {
+        const hit = disabledRules[sample]
+          ? undefined
+          : hits.findLast((n) => n < step && n >= next);
+        for (let i = step - 1; i >= Math.max(1, next); i--) {
+          const e = history.events[i - 1];
+          if (
+            i === hit ||
+            (e.kind === "LineExecuted" && breaks[sample].includes(e.line))
+          ) {
+            next = i;
+            stoppedAt = e.line;
+            break;
+          }
+        }
+      }
+      const running = next > 0 && stoppedAt === undefined;
+      set({
+        step: next,
+        playing: running,
+        reverse: running,
+        undoStep: running ? step : undefined,
+        stoppedAt,
+      });
+      return;
+    }
     if (path?.length) {
       const end = path.at(-1)!;
       const next = speed === 0 ? end : jump(path, step, 1);

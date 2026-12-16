@@ -17,6 +17,18 @@ const diagrams: Record<string, [string, Mode]> = {
   rho: ["slow", "cells"],
   ntt: ["a", "cells"],
   linkcut: ["parent", "tree"],
+  independent: ["edges", "graph"],
+  mst_edges: ["edges", "grid"],
+  mincut: ["cap", "graph"],
+  beats: ["peak", "cells"],
+  lichao: ["tree", "tree"],
+  xortrie: ["child", "grid"],
+  bwt: ["text", "cells"],
+  fmindex: ["text", "cells"],
+  sais: ["text", "cells"],
+  jordan: ["a", "grid"],
+  dlog: ["baby", "cells"],
+  primitive: ["orders", "cells"],
   edmonds: ["res", "grid"],
   push_relabel: ["res", "grid"],
   yen: ["edge", "graph"],
@@ -92,6 +104,7 @@ function structure(source: string) {
     /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"/g,
     " ",
   );
+  const locals = new Map<string, string[]>();
   const helpers = new Map<string, string>();
   let main: string | undefined;
   const functions = /\bfn\s+(\w+)\s*\(([^()]*)\)\s*(?:->\s*[^{};]+)?\{/g;
@@ -107,7 +120,11 @@ function structure(source: string) {
     if (depth) return;
     functions.lastIndex = end;
     if (fn[1] === "main") main = clean.slice(start, end);
-    else helpers.set(fn[1], signature(clean.slice(fn.index, end), fn[2]).key);
+    else {
+      const helper = signature(clean.slice(fn.index, end), fn[2]);
+      helpers.set(fn[1], helper.key);
+      locals.set(fn[1], helper.names);
+    }
   }
   if (!main) return;
   const body = main
@@ -117,7 +134,7 @@ function structure(source: string) {
     )
     .replace(/(\blet\s+(?:mut\s+)?[\w]+\s*=\s*)\[[\d\s,\[\]-]+\]\s*;/g, "$1[];")
     .replace(/(\blet\s+(?:mut\s+)?\w+\s*=\s*)-?\d+\s*;/g, "$1#;");
-  return { ...signature(body), helpers };
+  return { ...signature(body), helpers, locals };
 }
 const patterns = new Map(
   Object.entries(diagrams).map(([id, [role, mode]]) => {
@@ -126,7 +143,14 @@ const patterns = new Map(
     )!;
     return [
       template.key,
-      { id, role, mode, names: template.names, helpers: template.helpers },
+      {
+        id,
+        role,
+        mode,
+        names: template.names,
+        helpers: template.helpers,
+        locals: template.locals,
+      },
     ];
   }),
 );
@@ -140,6 +164,11 @@ export function diagram(source: string, events: Event[]): Binding | undefined {
   const fields: Record<string, string> = Object.fromEntries(
     hit.names.map((r, i) => [r, shape.names[i]]),
   );
+  if (hit.id === "sais")
+    for (const [fn, names] of hit.locals)
+      names.forEach(
+        (k, i) => (fields[fn + "." + k] = shape.locals.get(fn)![i]),
+      );
   const name = fields[hit.role];
   if (!events.some((e) => e.kind === "ArrayCreated" && e.name === name)) return;
   return {

@@ -32,11 +32,33 @@ impl Machine<'_> {
                     let fixed = match &*init.expr {
                         Expr::Array(_) | Expr::Repeat(_) => true,
                         Expr::Path(p) if p.path.is_ident("None") => false,
+                        Expr::MethodCall(m) if m.method == "clone" => {
+                            self.variable(&ident(&m.receiver)?, s)?.fixed
+                        }
                         Expr::Path(_) => self.variable(&ident(&init.expr)?, s)?.fixed,
                         _ => false,
                     };
                     self.pending = flow::expression(&init.expr);
                     let (value, shape) = self.initializer(&init.expr)?;
+                    if matches!(&*init.expr, Expr::Path(_))
+                        && !fixed
+                        && shape == Shape::Plain
+                        && matches!(
+                            value,
+                            Value::Text(_) | Value::Array(_) | Value::Matrix { .. }
+                        )
+                    {
+                        let src = ident(&init.expr)?;
+                        if self.variable(&src, s)?.shape == Shape::Plain {
+                            let owner = self.frames[self.base..]
+                                .iter_mut()
+                                .rev()
+                                .find(|f| f.vars.contains_key(&src))
+                                .unwrap();
+                            owner.moved.insert(src.clone());
+                            self.pending.moved = Some((src, owner.id));
+                        }
+                    }
                     self.declare(
                         name,
                         Variable {

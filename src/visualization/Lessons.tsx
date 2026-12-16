@@ -3,6 +3,18 @@ import { useSession } from "../store";
 import { highlights } from "./model";
 import type { Props } from "./Advanced";
 export const lessonIds = new Set([
+  "independent",
+  "mst_edges",
+  "mincut",
+  "beats",
+  "lichao",
+  "xortrie",
+  "bwt",
+  "fmindex",
+  "sais",
+  "jordan",
+  "dlog",
+  "primitive",
   "condense",
   "twosat",
   "lcp",
@@ -104,14 +116,12 @@ export function Lessons({
         style={{ cursor: "pointer" }}
         onClick={() =>
           z &&
-          useSession
-            .getState()
-            .inspectHistory({
-              name: z.name,
-              scope: z.scope,
-              index: i,
-              showReads: true,
-            })
+          useSession.getState().inspectHistory({
+            name: z.name,
+            scope: z.scope,
+            index: i,
+            showReads: true,
+          })
         }
       >
         <rect
@@ -164,7 +174,385 @@ export function Lessons({
       ),
     );
   }
-  if (id === "condense" || id === "twosat") {
+  if (id === "independent" || id === "mincut") {
+    const cut = id === "mincut",
+      k = cut ? "cap" : "edges",
+      a = read(k),
+      n = v.cols ?? 1,
+      mask = num("mask", num("answer", 0));
+    width = Math.max(width, n * 84);
+    height = Math.max(294, n * 46 + 60);
+    const chosen = (i: number) =>
+      cut ? read("side")[i] === 1 : !!((mask >> i) & 1);
+    const pts = range(n).map((i) => ({
+      x: width / 2 + (width / 2 - 100) * Math.sin((2 * Math.PI * i) / n),
+      y: height / 2 + 4 - (height / 2 - 56) * Math.cos((2 * Math.PI * i) / n),
+    }));
+    text(
+      width / 2,
+      16,
+      cut
+        ? "緑 = 始点側　橙 = 外向きのカット辺"
+        : "緑 = 選択中　赤 = 同時に選べない辺",
+      mint,
+    );
+    a.forEach((w, j) => {
+      const u = Math.floor(j / n),
+        b = j % n;
+      if (!w || !pts[u] || (!cut && u >= b)) return;
+      const p = pts[u],
+        q = pts[b],
+        color =
+          chosen(u) && (cut ? !chosen(b) : chosen(b))
+            ? cut
+              ? gold
+              : colors[4]
+            : "#526987";
+      line(p, q, color, cut);
+      if (cut)
+        cell(
+          k,
+          j,
+          (p.x + q.x) / 2,
+          (p.y + q.y) / 2,
+          w,
+          30,
+          color === gold ? gold : dim,
+        );
+    });
+    pts.forEach((p, i) =>
+      cell(k, i * n, p.x, p.y, i, 40, chosen(i) ? mint : blue),
+    );
+    text(
+      width / 2,
+      height - 17,
+      cut
+        ? "最大流 " + show("flow") + "　カット容量 " + show("cut")
+        : "最大 " +
+            show("best") +
+            "　頂点 { " +
+            range(n)
+              .filter((i) => (num("answer", 0) >> i) & 1)
+              .join(", ") +
+            " }",
+      gold,
+      16,
+    );
+  } else if (id === "mst_edges") {
+    text(
+      320,
+      23,
+      "最小費用 " + show("best") + "　最小全域木 " + show("trees") + " 本",
+      mint,
+      16,
+    );
+    const edges = read("edges"),
+      trees = num("trees", 0);
+    height = 85 + (edges.length / 3) * 40;
+    ["選択中", "両端", "重み", "採用回数", "暫定分類"].forEach((t, i) =>
+      text(75 + i * 121, 55, t),
+    );
+    range(edges.length / 3).forEach((i) => {
+      const y = 93 + i * 40,
+        hits = read("uses")[i],
+        c = !trees || hits === 0 ? dim : hits === trees ? mint : blue;
+      text(75, y, (num("mask", 0) >> i) & 1 ? "●" : "·", gold);
+      text(196, y, edges[3 * i] + " ─ " + edges[3 * i + 1], c);
+      cell("edges", 3 * i + 2, 317, y, edges[3 * i + 2]);
+      if (hits !== undefined) cell("uses", i, 438, y, hits, 52, c);
+      text(
+        559,
+        y,
+        !trees ? "–" : hits === 0 ? "不採用" : hits === trees ? "必須" : "候補",
+        c,
+      );
+    });
+  } else if (id === "beats") {
+    const n = read("peak").length / 2;
+    width = Math.max(640, n * 89);
+    height = Math.log2(n) * 68 + 124;
+    text(
+      width / 2,
+      20,
+      "最大 / 第2最大 ・ ×最大個数　　下段 = 区間和　　子への伝播は遅延",
+      mint,
+    );
+    const point = (i: number) => {
+      const depth = Math.floor(Math.log2(i)),
+        span = 2 ** depth;
+      return { x: (width * (i - span + 0.5)) / span, y: 62 + 68 * depth };
+    };
+    for (let i = 2; i < 2 * n; i++) line(point(i >> 1), point(i), "#41536e");
+    for (let i = 1; i < 2 * n; i++) {
+      const { x, y } = point(i),
+        second = read("next")[i];
+      cell(
+        "peak",
+        i,
+        x,
+        y,
+        read("peak")[i] +
+          " / " +
+          (second >= 0 ? second : "–") +
+          " ×" +
+          (read("count")[i] ?? 0),
+        84,
+        Math.abs(num("node", 0)) === i ? gold : blue,
+      );
+      if (read("sum").length)
+        cell("sum", i, x, y + 26, "Σ " + read("sum")[i], 59, mint);
+    }
+  } else if (id === "lichao") {
+    const lines = read("lines"),
+      n = Math.max(1, num("n", 1)),
+      m = Math.min(32, lines.length / 2);
+    const y = (i: number, x: number) => lines[2 * i] * x + lines[2 * i + 1];
+    const ends = range(m).flatMap((i) => [y(i, 0), y(i, n - 1)]),
+      lo = Math.min(...ends, 0),
+      hi = Math.max(...ends, 1);
+    const point = (x: number, h: number) => ({
+      x: 151 + (x * 452) / Math.max(1, n - 1),
+      y: 182 - (117 * (h - lo)) / (hi - lo),
+    });
+    const stored = read("tree");
+    text(320, 22, "木にある直線は色付き　緑の点 = 確認済みの最小値", mint);
+    range(m).forEach((i) => {
+      const c = stored.includes(i) ? colors[i % colors.length] : "#42536e";
+      text(
+        67,
+        52 + 20 * i,
+        "#" +
+          i +
+          "  " +
+          lines[2 * i] +
+          "x " +
+          (lines[2 * i + 1] < 0 ? "" : "+") +
+          lines[2 * i + 1],
+        c,
+      );
+      line(point(0, y(i, 0)), point(n - 1, y(i, n - 1)), c);
+    });
+    read("best").forEach((h, x) => {
+      const p = point(x, h);
+      if (x) line(point(x - 1, read("best")[x - 1]), p, mint);
+      children.push(
+        <circle
+          key={children.length}
+          {...{ cx: p.x, cy: p.y, r: 5, fill: mint }}
+        />,
+      );
+    });
+    const start = Math.max(202, 60 + m * 20);
+    row("best", "最小値", start + 15, num("x"));
+    row(
+      "tree",
+      "直線 ID",
+      start + 59,
+      num("p") - 1,
+      1,
+      Math.max(
+        1,
+        stored.findLastIndex((v) => v >= 0),
+      ),
+    );
+  } else if (id === "xortrie") {
+    const edges = read("child"),
+      path = read("path"),
+      bits = Math.min(10, Math.max(1, num("bits", 3)));
+    width = Math.max(width, 2 ** bits * 53);
+    height = 105 + bits * 61;
+    text(
+      width / 2,
+      18,
+      "左 0 ・ 右 1　　 問い合わせ " +
+        show("target") +
+        "　最大 XOR " +
+        show("answer"),
+      mint,
+      16,
+    );
+    const visit = (i: number, d: number, x: number) => {
+      const p = { x, y: 62 + d * 61 };
+      if (d < bits)
+        for (const b of [0, 1]) {
+          const c = edges[2 * i + b];
+          if (c > i) {
+            const u = x + ((2 * b - 1) * width) / 2 ** (d + 2);
+            line(p, { x: u, y: p.y + 61 }, path.includes(c) ? gold : "#4c6282");
+            visit(c, d + 1, u);
+          }
+        }
+      cell("child", i * 2, p.x, p.y, i, 40, path.includes(i) ? gold : blue);
+    };
+    visit(0, 0, width / 2);
+  } else if (id === "sais") {
+    const inside = !!f.t,
+      pass = !!f.order;
+    text(
+      320,
+      20,
+      pass
+        ? "誘導ソート　L 型は左から、S 型は右から"
+        : "L = 0 ・ S = 1　　L → S の境界が LMS",
+      mint,
+      16,
+    );
+    row(inside ? "t" : "text", "文字列", 60);
+    const rows = pass
+      ? [
+          ["kind", "型"],
+          ["order", "LMS 順"],
+          ["begin", "先頭"],
+          ["end", "末尾"],
+          ["sa", "SA"],
+        ]
+      : inside
+        ? [
+            ["kind", "型"],
+            ["lms", "LMS"],
+            ["first", "初回 SA"],
+            ["names", "縮約列"],
+            ["sorted", "LMS 順"],
+          ]
+        : [["sa", "最終 SA"]];
+    rows.forEach(([k, t], i) => row(k, t, 104 + i * 44, num("i")));
+    if (!inside)
+      read("sa")
+        .slice(0, 32)
+        .forEach((j, i) => {
+          text(80, 150 + i * 23, "#" + j, blue);
+          text(
+            345,
+            150 + i * 23,
+            read("text")
+              .slice(j, j + 24)
+              .join(" "),
+            mint,
+          );
+          height = Math.max(height, 174 + i * 23);
+        });
+  } else if (id === "bwt" || id === "fmindex") {
+    const t = read("text"),
+      sa = read("sa"),
+      fm = id === "fmindex";
+    if (fm) {
+      const n = t.length + 1,
+        k = num("k"),
+        c = read("pattern")[k];
+      text(
+        320,
+        20,
+        "一致範囲 SA[" +
+          show("l") +
+          ".." +
+          show("r") +
+          "]　　文字 " +
+          (c ?? "–"),
+        mint,
+        16,
+      );
+      row("pattern", "検索語", 59, k);
+      row("last", "BWT", 101);
+      row("start", "C", 143, c);
+      range(4).forEach((i) =>
+        row("occ", "Occ " + i, 185 + i * 40, c === i ? num("l") : -1, i * n, n),
+      );
+      row("sa", "SA", 350);
+      read("sa").forEach((_, i) => {
+        if (i >= num("l") && i < num("r"))
+          text(
+            119 + Math.max(49, Math.min(64, 510 / t.length)) * (i + 0.5),
+            374,
+            "▲",
+            gold,
+            10,
+          );
+      });
+      height = 395;
+    } else {
+      width = Math.max(width, t.length * 48 + 180);
+      text(
+        width / 2,
+        20,
+        "SA 順に並べた巡回シフト　　右端を上から読むと BWT",
+        mint,
+        16,
+      );
+      sa.slice(0, 40).forEach((j, i) => {
+        const y = 61 + i * 37;
+        text(61, y, "#" + j);
+        t.slice(0, 64).forEach((_, k) => {
+          const at = (j + k) % t.length;
+          cell(
+            "text",
+            at,
+            115 + k * 48,
+            y,
+            t[at],
+            41,
+            k === t.length - 1 ? gold : blue,
+          );
+        });
+      });
+      row("last", "BWT", 72 + Math.min(sa.length, 40) * 37);
+    }
+  } else if (id === "jordan") {
+    const n = v.cols ?? 1;
+    text(
+      320,
+      22,
+      "mod " +
+        show("p") +
+        "　　階数 " +
+        show("rank") +
+        "　　ピボット列 " +
+        show("col"),
+      mint,
+      16,
+    );
+    range(read("a").length / n).forEach((i) =>
+      row("a", "行 " + i, 67 + 43 * i, num("col"), i * n, n),
+    );
+    row("solution", "一意解", 85 + 43 * (n - 1));
+  } else if (id === "dlog") {
+    const hit = read("giant").at(-1);
+    text(
+      320,
+      26,
+      show("g") +
+        "ˣ ≡ " +
+        show("target") +
+        "  (mod " +
+        show("p") +
+        ")　　 m = " +
+        show("m"),
+      mint,
+      16,
+    );
+    row("baby", "gʲ", 83, read("baby").indexOf(hit ?? -1));
+    row("giant", "目標 × g⁻ᵐⁱ", 135, read("giant").length - 1);
+    text(320, 208, "x = i × m + j  →  " + show("answer"), gold, 18);
+  } else if (id === "primitive") {
+    text(
+      320,
+      21,
+      "法 " + show("p") + "　　位数が " + (num("p", 1) - 1) + " のとき原始根",
+      mint,
+      16,
+    );
+    const n = read("orders").length;
+    range(Math.ceil(n / 8)).forEach((i) => {
+      range(Math.min(8, n - 8 * i)).forEach((j) =>
+        text(
+          119 + Math.min(64, 510 / Math.min(8, n - 8 * i)) * (j + 0.5),
+          56 + 75 * i,
+          j + 8 * i + 1,
+        ),
+      );
+      row("orders", "位数", 84 + i * 75, num("g") - 1 - 8 * i, 8 * i, 8);
+    });
+    row("roots", "原始根", 90 + 75 * Math.ceil(n / 8));
+  } else if (id === "condense" || id === "twosat") {
     const sat = id === "twosat",
       n = v.cols ?? 1,
       groups = read("component"),

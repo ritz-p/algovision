@@ -1,3 +1,5 @@
+import { Pseudo } from "./Pseudo";
+import { editCell } from "../studio/Direct";
 import { Board, useTiles } from "../studio/Board";
 import { plotWindow, useFullPlot } from "./window";
 import { equation } from "../explore/equation";
@@ -84,6 +86,7 @@ const Bar = memo(function Bar({
   return (
     <g
       data-watch={index}
+      onDoubleClick={() => editCell(name, scope, index)}
       onClick={() =>
         useSession
           .getState()
@@ -95,7 +98,7 @@ const Bar = memo(function Bar({
       }}
     >
       <title>
-        {name}[{index}] = {value}
+        {name}[{index}] = {value}　ダブルクリックで入力編集
       </title>
       <rect
         x={-bw / 2}
@@ -122,13 +125,16 @@ const Bar = memo(function Bar({
     </g>
   );
 });
-function Plot({ v, event, info, mode }: ViewProps) {
+function Plot({ v, event: currentEvent, info, mode }: ViewProps) {
+  const { reverse, undoStep, history, speed, animate, playing } = useSession();
+  const backwards = reverse && playing;
+  const event =
+    backwards && undoStep ? history.events[undoStep - 1] : currentEvent;
   const cells = mode === "cells";
   const host = useRef<HTMLDivElement>(null);
   const [size, set] = useState({ w: 480, h: 180 });
   const [scroll, moveWindow] = useState(0),
     full = useFullPlot((s) => s.full);
-  const { speed, animate, playing } = useSession();
   useEffect(() => {
     if (!host.current) return;
     const obs = new ResizeObserver(([entry]) =>
@@ -164,9 +170,9 @@ function Plot({ v, event, info, mode }: ViewProps) {
     event.name === v.name
       ? Math.min(duration(event, speed) * 0.78, speed ? 390 / speed : 0)
       : 0;
-  const { t } = useMotion(null, event?.step ?? 0, time);
+  const { t } = useMotion(null, currentEvent?.step ?? 0, time);
   const transfer =
-    time && event?.kind === "ArrayWrite"
+    !backwards && time && event?.kind === "ArrayWrite"
       ? event.flow?.inputs
           .map((o) => useSession.getState().history.events[o.step - 1])
           .find(
@@ -245,9 +251,12 @@ function Plot({ v, event, info, mode }: ViewProps) {
                 : outside
                   ? "#65728a"
                   : "var(--blue)";
-            const prior = Array.isArray(v.previous)
-              ? v.previous[index]
-              : undefined;
+            const prior =
+              backwards && event?.kind === "ArrayWrite"
+                ? (event.value ?? undefined)
+                : Array.isArray(v.previous)
+                  ? v.previous[index]
+                  : undefined;
             const changing =
               time &&
               event?.kind === "ArrayWrite" &&
@@ -270,10 +279,17 @@ function Plot({ v, event, info, mode }: ViewProps) {
                     event.right,
                     gap,
                     t,
-                    cells ? Math.min(36, height / 5) : 15,
+                    (backwards ? -1 : 1) *
+                      (cells ? Math.min(36, height / 5) : 15),
                   )
                 : time && event?.kind === "ArrayRemove" && index >= event.index
-                  ? { offset: gap * (1 - t), rise: 0 }
+                  ? {
+                      offset:
+                        (backwards ? (index === event.index ? 0 : -1) : 1) *
+                        gap *
+                        (1 - t),
+                      rise: 0,
+                    }
                   : time &&
                       event?.kind === "ArrayWrite" &&
                       event.index === index
@@ -701,6 +717,7 @@ export function ArrayView({
           {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
         </button>
       </div>
+      <Pseudo event={event} binding={bound ?? spec} />
       {formula && (
         <div className="equation" title={event?.flow?.expression}>
           {formula}

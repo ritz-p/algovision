@@ -1,3 +1,4 @@
+import { editCell } from "../studio/Direct";
 import { useId } from "react";
 import { drawSegment, useMotion } from "./motion";
 import { useSession } from "../store";
@@ -24,7 +25,13 @@ export function Network({
   const arrow = useId();
   const { animate, speed, playing, focus, inspectHistory, selection } =
     useSession();
+  const undo = useSession((s) =>
+    s.reverse && s.playing && s.undoStep
+      ? s.history.events[s.undoStep - 1]
+      : undefined,
+  );
   const moving =
+    !!undo ||
     event?.kind === "ArrayWrite" ||
     event?.kind === "VariableDeclared" ||
     event?.kind === "VariableChanged";
@@ -32,7 +39,7 @@ export function Network({
     info.path.length,
     event?.step ?? 0,
     animate && speed && playing && moving
-      ? (focus ? 365 : event.kind === "ArrayWrite" ? 330 : 70) / speed
+      ? (focus ? 365 : event?.kind === "ArrayWrite" ? 330 : 70) / speed
       : 0,
   );
   const tree = mode === "tree";
@@ -52,6 +59,7 @@ export function Network({
   const n = tree ? v.value.length : Math.sqrt(matrix?.length ?? 0);
   const [moved, set] = useState<Record<number, Point>>({});
   const [drag, start] = useState<number>();
+  const previousTap = useRef({ i: -1, time: 0 });
   const down = useRef<[number, number] | undefined>(undefined);
   const roles = info.fields;
   const vertex = tree
@@ -170,8 +178,17 @@ export function Network({
               e.clientX - down.current[0],
               e.clientY - down.current[1],
             ) < 5
-          )
-            inspectVertex(drag);
+          ) {
+            const prev = previousTap.current;
+            const now = performance.now();
+            if (tree && prev.i === drag && now - prev.time < 450) {
+              editCell(v.name, v.scope, drag);
+              previousTap.current = { i: -1, time: 0 };
+            } else {
+              previousTap.current = { i: drag, time: now };
+              inspectVertex(drag);
+            }
+          }
           down.current = undefined;
           start(undefined);
         }}
@@ -281,6 +298,15 @@ export function Network({
             <g
               key={a + "-" + b}
               className="track-edge"
+              onDoubleClick={() => {
+                if (!comparison && !remaining && !info.neighbors)
+                  editCell(
+                    v.name,
+                    v.scope,
+                    tree ? b : address(a, b),
+                    directed || tree ? undefined : address(b, a),
+                  );
+              }}
               aria-label={"辺 " + a + " → " + b}
               onClick={() => {
                 if (comparison) return;

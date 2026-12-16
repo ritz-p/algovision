@@ -28,7 +28,7 @@ export function Transport() {
     focus,
     move,
   } = useSession();
-  const { route, views } = useSession();
+  const { route, views, reverse, rewind, undoStep } = useSession();
   const path =
     views.primary?.fields.atlas === "skiplist"
       ? undefined
@@ -37,13 +37,16 @@ export function Transport() {
   const total = route?.points.at(-1) ?? history.events.length;
   useEffect(() => {
     if (!playing) return;
-    const delay = duration(history.events[step - 1], speed);
+    const delay = duration(
+      history.events[(reverse ? (undoStep ?? step) : step) - 1],
+      speed,
+    );
     const timer = setTimeout(
       tick,
       focus && speed ? Math.max(delay, 440 / speed) : delay,
     );
     return () => clearTimeout(timer);
-  }, [playing, step, speed, history, tick, focus]);
+  }, [playing, step, speed, history, tick, focus, reverse, undoStep]);
   return (
     <footer>
       <div className="buttons">
@@ -63,6 +66,18 @@ export function Transport() {
           onClick={() => move(-1)}
         >
           <ChevronLeft />
+        </button>
+        <button
+          title={reverse && playing ? "逆再生を一時停止" : "逆再生"}
+          aria-pressed={reverse && playing}
+          disabled={busy || !total}
+          onClick={rewind}
+        >
+          {reverse && playing ? (
+            <Pause />
+          ) : (
+            <Play style={{ transform: "rotate(180deg)" }} />
+          )}
         </button>
         <button
           className="play"

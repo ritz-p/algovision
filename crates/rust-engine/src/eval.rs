@@ -182,6 +182,17 @@ impl Machine<'_> {
                 self.call(&call)?
                     .ok_or_else(|| err(s, "戻り値がありません"))
             }
+            Expr::MethodCall(m) if m.args.is_empty() && m.method == "clone" => {
+                let name = ident(&m.receiver)?;
+                if self.variable(&name, s)?.shape != Shape::Plain {
+                    return Err(err(s, "通常の変数のみ複製できます"));
+                }
+                let v = self.eval(&m.receiver)?;
+                if matches!(v, Value::Array(_) | Value::Matrix { .. }) {
+                    self.capture_row(&name);
+                }
+                Ok(v)
+            }
             Expr::MethodCall(m) if m.args.is_empty() && m.method == "to_string" => {
                 match self.eval(&m.receiver)? {
                     v @ Value::Text(_) => Ok(v),

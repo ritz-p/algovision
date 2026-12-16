@@ -7,6 +7,7 @@ export type Flow = {
   indices?: Origin[];
   cells?: Origin[][];
   expression?: string;
+  moved?: [string, number];
   direct_binding?: boolean;
   operator?: string;
   operands?: [number, number];
@@ -81,6 +82,7 @@ export type Variable = {
   scope: number;
   value: Value;
   previous?: Value;
+  movedTo?: string;
   type: string;
   cols?: number;
   keys?: number[];

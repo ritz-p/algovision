@@ -578,6 +578,18 @@ impl Machine<'_> {
         self.pending = outer;
         if m.method == "fold" {
             Ok(Value::Int(acc.unwrap()))
+        } else if m.method == "min" {
+            Ok(Value::Optional(data.into_iter().min()))
+        } else if m.method == "max" {
+            Ok(Value::Optional(data.into_iter().max()))
+        } else if m.method == "product" {
+            data.into_iter()
+                .try_fold(1i64, |a, b| {
+                    a.checked_mul(b)
+                        .filter(|n| n.unsigned_abs() <= MAX_INT as u64)
+                        .ok_or_else(|| err(s, "積の範囲超過です"))
+                })
+                .map(Value::Int)
         } else if m.method == "reduce" {
             Ok(Value::Optional(acc))
         } else if m.method == "collect" {

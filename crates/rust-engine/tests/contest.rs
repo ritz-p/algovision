@@ -1,0 +1,144 @@
+use algovision_trace::Action;
+#[test]
+fn records() {
+    verify(
+        r#"struct UnionFind { parent: Vec<usize>, size: Vec<usize> }
+impl UnionFind {
+    fn find(&mut self, mut x: usize) -> usize {
+        while self.parent[x] != x {
+            self.parent[x] = self.parent[self.parent[x]];
+            x = self.parent[x];
+        }
+        x
+    }
+    fn unite(&mut self, a: usize, b: usize) {
+        let x = self.find(a);
+        let y = self.find(b);
+        if x != y {
+            self.parent[y] = x;
+            self.size[x] += self.size[y];
+        }
+    }
+}
+fn main() {
+    let mut uf = UnionFind { parent: vec![0, 1, 2, 3], size: vec![1; 4] };
+    uf.unite(0, 1);
+    uf.unite(2, 3);
+    uf.unite(0, 2);
+    let root = uf.find(3);
+    println!("{} {:?}", root, uf.parent);
+}"#,
+        "",
+        "0 [0, 0, 0, 0]",
+    );
+}
+#[test]
+fn checkpoint_agrees_with_exact_replay() {
+    let source = "fn main(){let mut a=[0;4];for i in 0..3000{a[i%4]+=i;}}";
+    let cfg = Config {
+        light: true,
+        interval: 200,
+        variable: "missing".into(),
+        ..Default::default()
+    };
+    let r = run_profile(source, "", cfg.clone()).unwrap();
+    assert!(!r.checkpoints.is_empty() && r.checkpoints.len() <= 64);
+    assert!(r.changes.is_empty());
+    for c in r.checkpoints.iter().step_by(12) {
+        let exact = run_profile(
+            source,
+            "",
+            Config {
+                at: c.steps,
+                ..cfg.clone()
+            },
+        )
+        .unwrap();
+        assert_eq!(c.arrays[0].data, exact.arrays[0].data);
+        assert_eq!(c.scalars, exact.scalars);
+    }
+}
+#[test]
+fn patterns_and_aggregates() {
+    verify(
+        r#"fn main(){
+ input!{edges:[(usize,usize);2]}
+ let v=match edges[1]{(0,x)=>x,(x,y)=>x+y};
+ let a=[1,3,2];
+ let p=a.iter().copied().product::<i32>();
+ let lo=a.iter().copied().min().unwrap();
+ let hi=a.iter().copied().max().unwrap_or_default();
+ let r=Some(8).ok_or(0).ok().unwrap();
+ let e=Err(7).err().unwrap();
+ println!("{} {} {} {} {} {}",v,p,lo,hi,r,e);
+}"#,
+        "1 3 0 9",
+        "9 6 1 3 8 7",
+    );
+}
+use rust_engine::{execute_with_input, run_profile, Config};
+fn verify(src: &str, input: &str, out: &str) {
+    let events = execute_with_input(src, input).unwrap_or_else(|e| panic!("{:?}", e.error));
+    let output = events
+        .iter()
+        .filter_map(|e| {
+            if let Action::Output { text } = &e.action {
+                Some(text.as_str())
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(output, out);
+    assert_eq!(
+        run_profile(src, input, Config::default()).unwrap().output,
+        format!("{out}\n")
+    );
+}
+#[test]
+fn weighted_paths() {
+    verify(
+        r#"use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+use proconio::{input, marker::Usize1};
+fn main() {
+    input! { n: usize, m: usize, edges: [(Usize1,Usize1,usize);m] }
+    let mut g = vec![vec![]; n];
+    for &(a,b,w) in &edges {
+        g[a].push((b,w));
+        g[b].push((a,w));
+    }
+    let mut dist = vec![1000000000; n];
+    let mut pq = BinaryHeap::new();
+    dist[0] = 0;
+    pq.push(Reverse((0,0)));
+    while let Some(Reverse((d,u))) = pq.pop() {
+        if dist[u] < d { continue; }
+        for &(to,cost) in &g[u] {
+            if dist[to] > d + cost {
+                dist[to] = d + cost;
+                pq.push(Reverse((dist[to], to)));
+            }
+        }
+    }
+    println!("{:?}", dist);
+}"#,
+        "5 6\n1 2 6\n1 3 2\n2 3 1\n2 4 3\n3 5 8\n4 5 1\n",
+        "[0, 3, 2, 6, 7]",
+    );
+}
+#[test]
+fn heap_ties() {
+    verify(
+        r#"use std::cmp::Reverse; use std::collections::BinaryHeap;
+ fn main(){
+ let mut pq=BinaryHeap::new();
+ pq.push(Reverse((2,4)));pq.push(Reverse((1,9)));pq.push(Reverse((2,3)));
+ while let Some(Reverse((x,y)))=pq.pop(){println!("{} {} {}",x,y,pq.len());}
+ println!("{}",pq.is_empty());
+ }"#,
+        "",
+        "1 9 2\n2 3 1\n2 4 0\ntrue",
+    );
+}

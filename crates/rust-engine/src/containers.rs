@@ -17,6 +17,7 @@ pub(super) enum Shape {
     Map,
     Deque,
     Heap,
+    MinPairs,
     Set,
     Tuple(usize),
     Record(String),
@@ -36,6 +37,7 @@ impl Shape {
                     .collect::<Vec<_>>()
                     .join(","),
             ),
+            Self::MinPairs => ("cells", "距離と頂点の最小ヒープ", "ReversePair", "".into()),
             Self::Heap => (
                 "heap",
                 "BinaryHeap の最大値を根に保持",
@@ -82,6 +84,8 @@ pub fn definitions(file: &syn::File) -> Result<HashMap<String, Vec<String>>> {
     let mut defs = HashMap::new();
     for item in &file.items {
         match item {
+            syn::Item::Use(u) if matches!(&u.tree, syn::UseTree::Path(a) if a.ident=="std" && matches!(&*a.tree,syn::UseTree::Path(b) if b.ident=="cmp" && matches!(&*b.tree,syn::UseTree::Name(c) if c.ident=="Reverse"))) =>
+                {}
             syn::Item::Use(u) if input::allowed(&u.tree) => (),
             syn::Item::Use(u) => {
                 let mut path = &u.tree;
@@ -141,6 +145,14 @@ pub fn definitions(file: &syn::File) -> Result<HashMap<String, Vec<String>>> {
 }
 impl Machine<'_> {
     pub fn initializer(&mut self, e: &Expr) -> Result<(Value, Shape)> {
+        if let Expr::MethodCall(m) = e {
+            if m.method == "unwrap"
+                && m.args.is_empty()
+                && matches!(&*m.receiver,Expr::MethodCall(c) if c.method=="pop" && c.args.is_empty() && ident(&c.receiver).is_ok_and(|n|self.variable(&n,e.span()).is_ok_and(|v|v.shape==Shape::MinPairs)))
+            {
+                return Ok((self.eval(e)?, Shape::Tuple(2)));
+            }
+        }
         if let Expr::Index(row) = e {
             if let Ok(name) = ident(&row.expr) {
                 if self.variable(&name, e.span())?.shape == Shape::Tuples {
@@ -342,6 +354,13 @@ impl Machine<'_> {
                 _ => self.array(&name, s)?.is_empty(),
             };
             return Ok(Some(Value::Bool(empty)));
+        }
+        if shape == Shape::MinPairs
+            || (shape == Shape::Heap
+                && op == "push"
+                && matches!(args.first(),Some(Expr::Call(c)) if matches!(&*c.func,Expr::Path(p) if p.path.segments.last().is_some_and(|n|n.ident=="Reverse"))))
+        {
+            return self.min_pairs(m, &name, unwrap);
         }
         if matches!(shape, Shape::Heap | Shape::Set) {
             return self.extra_method(m, &name, shape, unwrap);

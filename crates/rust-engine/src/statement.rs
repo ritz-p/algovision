@@ -15,6 +15,19 @@ impl Machine<'_> {
                         .as_ref()
                         .filter(|i| i.diverge.is_none())
                         .ok_or_else(|| err(s, "未対応: let には初期値を指定してください"))?;
+                    if let Pat::TupleStruct(t) = &l.pat {
+                        if t.path.is_ident("Reverse") && t.elems.len() == 1 {
+                            if let Pat::Tuple(pattern) = &t.elems[0] {
+                                let (Value::Array(pair), Shape::Tuple(2)) =
+                                    self.initializer(&init.expr)?
+                                else {
+                                    return Err(err(s, "Reverse((d,u)) が必要です"));
+                                };
+                                self.unpack(pattern, &pair)?;
+                                continue;
+                            }
+                        }
+                    }
                     if let Pat::Tuple(pattern) = &l.pat {
                         self.pending = flow::expression(&init.expr);
                         let (Value::Array(values), Shape::Tuple(_)) =
@@ -208,6 +221,10 @@ impl Machine<'_> {
                 }
                 let name = ident(&call.receiver)?;
                 let shape = &self.writable(&name, s)?.shape;
+                let pair = matches!(pat,Pat::TupleStruct(t) if t.path.segments.last().is_some_and(|n|n.ident=="Reverse"));
+                if pair && call.method == "pop" && matches!(shape, Shape::Heap | Shape::MinPairs) {
+                    return self.priority_loop(w, pat, call, &name);
+                }
                 if !(call.method == "pop" && *shape == Shape::Heap
                     || call.method != "pop" && *shape == Shape::Deque)
                 {

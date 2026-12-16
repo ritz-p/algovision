@@ -4,6 +4,7 @@ use std::ops::Range;
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum RowKind {
     Numbers,
+    Weighted,
     Chars,
     Text,
 }
@@ -11,6 +12,7 @@ impl RowKind {
     pub fn label(self) -> &'static str {
         match self {
             Self::Numbers => "Vec<Vec<int>>",
+            Self::Weighted => "Vec<Vec<(int,int)>>",
             Self::Chars => "Vec<Vec<char>>",
             Self::Text => "Vec<String>",
         }
@@ -32,28 +34,44 @@ impl Machine<'_> {
         let s = row.span();
         let name = ident(&row.expr)?;
         let (r, address) = self.address_inputs(|vm| vm.index(&row.index))?;
-        let v = self.integer(expr)?;
+        let values = if matches!(expr, Expr::Tuple(_)) {
+            let (to, w) = self.edge_pair(expr)?;
+            vec![to, w]
+        } else {
+            vec![self.integer(expr)?]
+        };
+        let width = values.len();
         let var = self.writable(&name, s)?;
-        let (Shape::Segments(RowKind::Numbers, offsets), Value::Array(data)) =
-            (&mut var.shape, &mut var.value)
+        let (Shape::Segments(kind, offsets), Value::Array(data)) = (&mut var.shape, &mut var.value)
         else {
             return Err(err(s, "整数の可変長配列が必要です"));
         };
-        if data.len() >= MAX_ARRAY {
+        if width == 2 && data.is_empty() && *kind == RowKind::Numbers {
+            *kind = RowKind::Weighted;
+        }
+        if !matches!(
+            (*kind, width),
+            (RowKind::Weighted, 2) | (RowKind::Numbers, 1)
+        ) {
+            return Err(err(s, "行の要素型が一致しません"));
+        }
+        if data.len() + width > MAX_ARRAY {
             return Err(err(s, "配列は合計 1,024 要素までです"));
         }
         let index = bounds(offsets, r, s)?.end;
-        data.insert(index, v);
+        data.splice(index..index, values);
         for n in &mut offsets[r + 1..] {
-            *n += 1;
+            *n += width;
         }
         let value = Value::Array(data.clone());
         // Insert one dependency and shift the previous origins along with the data.
         self.capture_row(&name);
         if index <= self.pending.cells.len() {
-            self.pending
-                .cells
-                .insert(index, self.pending.inputs.clone());
+            for _ in 0..width {
+                self.pending
+                    .cells
+                    .insert(index, self.pending.inputs.clone());
+            }
         }
         self.emit_with_address(s, Action::VariableChanged { name, value }, Some(address))
     }
@@ -76,20 +94,30 @@ impl Machine<'_> {
         row: usize,
     ) -> Result<()> {
         let s = f.span();
-        let Shape::Segments(RowKind::Numbers, offsets) = &self.variable(name, s)?.shape else {
+        let Shape::Segments(kind @ (RowKind::Numbers | RowKind::Weighted), offsets) =
+            &self.variable(name, s)?.shape
+        else {
             return Err(err(s, "整数の行が必要です"));
         };
         let range = bounds(offsets, row, s)?;
+        let width = if *kind == RowKind::Weighted { 2 } else { 1 };
         let len = self.array(name, s)?.len();
         self.emit(s, Action::LoopStarted { depth: 1 })?;
-        for index in range {
+        for index in range.step_by(width) {
             if self.array(name, s)?.len() != len {
                 return Err(err(s, "反復中に隣接リストの長さが変わりました"));
             }
             self.pending = Inputs::default();
             self.emit(s, Action::LoopIteration)?;
             let v = self.iter_read(name, index, s)?;
-            self.scoped(&f.body, Some((&f.pat, v, None)), false)?;
+            if width == 2 {
+                let first = std::mem::take(&mut self.pending.inputs);
+                let w = self.iter_read(name, index + 1, s)?;
+                self.pending.cells = vec![first, std::mem::take(&mut self.pending.inputs)];
+                self.scoped(&f.body, Some((&f.pat, w, Some(v))), false)?;
+            } else {
+                self.scoped(&f.body, Some((&f.pat, v, None)), false)?;
+            }
             if self.end_iteration() {
                 break;
             }
@@ -153,6 +181,14 @@ impl Machine<'_> {
                 let row = &data[w[0]..w[1]];
                 match kind {
                     RowKind::Numbers => format!("{row:?}"),
+                    RowKind::Weighted => format!(
+                        "{:?}",
+                        row.as_chunks::<2>()
+                            .0
+                            .iter()
+                            .map(|p| (p[0], p[1]))
+                            .collect::<Vec<_>>()
+                    ),
                     RowKind::Text => format!("{:?}", text(row)),
                     RowKind::Chars => format!("{:?}", text(row).chars().collect::<Vec<_>>()),
                 }

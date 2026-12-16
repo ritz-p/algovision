@@ -8,6 +8,7 @@ use segments::RowKind;
 mod recursive;
 mod stdio;
 mod syntax_ext;
+mod vector_record;
 use containers::Shape;
 mod collection;
 mod eval;
@@ -15,6 +16,7 @@ mod extended;
 mod extra;
 mod flow;
 mod inference;
+mod priority;
 use algovision_trace::{Flow, Inputs, Origin};
 mod branches;
 mod wasi;
@@ -180,10 +182,10 @@ impl Machine<'_> {
                 .checked_sub(cost)
                 .ok_or_else(|| err(s, "累積データ量の上限に達しました"))?;
             recorder.record(s, &a)?;
+            let end = self.frames.len() - usize::from(matches!(a, Action::FunctionReturned { .. }));
+            recorder.checkpoint(&self.frames[..end]);
             if recorder.stopped() {
                 // Stop at the event boundary, before enclosing scopes unwind.
-                let end =
-                    self.frames.len() - usize::from(matches!(a, Action::FunctionReturned { .. }));
                 recorder.capture(&self.frames[..end]);
                 return Err(err(s, "指定ステップに到達しました"));
             }
@@ -215,6 +217,15 @@ impl Machine<'_> {
             .checked_sub(cost)
             .ok_or_else(|| err(s, "メモリ使用量の上限に達しました"))?;
         self.events.push(Event {
+            layout: if let Action::VariableChanged { name, .. } = &a {
+                match self.variable(name, s)?.shape {
+                    Shape::MinPairs => Some("minPairs".into()),
+                    Shape::Segments(RowKind::Weighted, _) => Some("weighted".into()),
+                    _ => None,
+                }
+            } else {
+                None
+            },
             row_offsets,
             input_span: self.stdin.take_span(),
             step,
@@ -361,6 +372,7 @@ fn run(
         check_depth(stream, 0)?;
     }
     let mut file = syn::parse_file(src).map_err(syntax)?;
+    vector_record::lower(&mut file)?;
     let records = containers::definitions(&file)?;
     syntax_ext::lower(&mut file, &records)?;
     let functions = calls::definitions(&file)?;

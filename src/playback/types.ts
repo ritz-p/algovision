@@ -65,6 +65,7 @@ type Action =
     }
   | { kind: "Output"; text: string };
 export type Event = Action & {
+  input_span?: [number, number];
   flow?: Flow;
   step: number;
   scope: number;
@@ -85,6 +86,7 @@ export type Variable = {
   movedTo?: string;
   type: string;
   cols?: number;
+  rowOffsets?: number[];
   keys?: number[];
   changed: number;
   cells?: Origin[];
@@ -104,3 +106,15 @@ export type State = {
 };
 export const format = (value: Value) =>
   Array.isArray(value) ? "[" + value.join(", ") + "]" : String(value);
+export function variableText(v: Variable) {
+  const data = v.value;
+  if (!v.rowOffsets || !Array.isArray(data)) return format(data);
+  const offsets = v.rowOffsets;
+  const rows = offsets.slice(1).map((end, i) => {
+    const row = data.slice(offsets[i], end);
+    return v.type === "Vec<Vec<int>>"
+      ? format(row)
+      : JSON.stringify(String.fromCodePoint(...row));
+  });
+  return "[" + rows.join(", ") + "]";
+}

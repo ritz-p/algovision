@@ -34,9 +34,10 @@
 .stdin .overflow {
   color: var(--red);
 }
-.stdin textarea {
+.stdin-field textarea,
+.stdin-field pre {
   display: block;
-  resize: vertical;
+  resize: none;
   width: calc(100% - 24px);
   margin: 0 12px;
   background: var(--bg);
@@ -44,20 +45,99 @@
   border: 1px solid var(--line);
   border-radius: 4px;
   padding: 6px 8px;
-  height: clamp(54px, 9vh, 110px);
+  height: 100%;
   min-height: 42px;
   max-height: 20vh;
   font: 14px/1.4 var(--mono);
   user-select: text;
   white-space: pre;
 }
-.stdin textarea:focus {
+.stdin-field textarea:focus {
   outline: 1px solid var(--mint);
 }
-.stdin textarea[aria-invalid="true"] {
+.stdin-field textarea[aria-invalid="true"] {
   border-color: var(--red);
 }
 .stdin-note {
   padding: 4px 12px 6px;
   font-size: 11px;
+}
+.stdin-field {
+  height: clamp(58px, 10vh, 120px);
+  position: relative;
+  resize: vertical;
+  overflow: hidden;
+  min-height: 48px;
+  max-height: 21vh;
+}
+.stdin-field pre {
+  position: absolute;
+  pointer-events: none;
+  overflow: auto;
+  scrollbar-width: none;
+  color: transparent;
+  white-space: pre;
+}
+.stdin-field mark {
+  color: transparent;
+  background: #5be2be55;
+  border-bottom: 2px solid var(--mint);
+  border-radius: 2px;
+}
+.stdin-field textarea {
+  position: relative;
+  background: transparent;
+  overflow: auto;
+}
+.stdin-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.stdin-note button,
+.stdin-bar .case-button {
+  color: var(--mint);
+  height: auto;
+  font-size: 12px;
+  padding: 3px 6px;
+}
+.stdin-bar .case-button {
+  border: 1px solid #28524e;
+}
+.graph-input-body {
+  display: grid;
+  grid-template-columns: 1fr 170px;
+  background: var(--bg);
+}
+.graph-input-body > div {
+  overflow: auto;
+  max-height: 65vh;
+}
+.graph-input-body svg {
+  display: block;
+  margin: auto;
+}
+.graph-input-body button {
+  width: 100%;
+  padding: 10px;
+}
+.graph-input-body button[aria-pressed="true"] {
+  background: #453924;
+  color: var(--yellow);
+}
+.read-nav {
+  display: flex;
+  align-items: center;
+}
+.read-nav button:disabled {
+  opacity: 0.35;
+}
+.stdin-field pre {
+  padding-bottom: 6px;
+}
+.stdin-field mark:empty {
+  display: inline-block;
+  width: 3px;
+  height: 1em;
 }

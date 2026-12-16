@@ -15,7 +15,12 @@ import {
   CircleDot,
   ChevronRight,
 } from "lucide-react";
-import { format, type State, type Variable } from "../playback/types";
+import {
+  variableText,
+  format,
+  type State,
+  type Variable,
+} from "../playback/types";
 import { detail, labels } from "../playback/describe";
 import { useSession } from "../store";
 
@@ -109,13 +114,13 @@ export function Variables({
                       {v.type}
                     </button>
                   </td>
-                  <td title={format(v.value)}>
+                  <td title={variableText(v)}>
                     <button
                       className="trace-value"
                       title={v.name + " の入力元を追跡"}
                       onClick={() => trace(v)}
                     >
-                      {format(v.value)}
+                      {variableText(v)}
                     </button>
                     {expand === key && Array.isArray(v.value) && (
                       <div className="expanded">

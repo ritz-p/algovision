@@ -713,3 +713,34 @@ main .visual:has(.viewport.cover) {
   font-size: 12px;
   padding: 3px 7px;
 }
+.input-rows {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+  font: 15px var(--mono);
+}
+.input-rows > div {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  margin: 7px 0;
+}
+.input-rows small,
+.input-rows i {
+  min-width: 50px;
+  color: var(--muted);
+}
+.input-rows span {
+  min-width: 32px;
+  padding: 7px;
+  text-align: center;
+  border: 1px solid #4768aa;
+  background: #233452;
+  border-radius: 5px;
+}
+.input-rows span.reading {
+  background: #215348;
+  border-color: var(--mint);
+  color: var(--mint);
+}

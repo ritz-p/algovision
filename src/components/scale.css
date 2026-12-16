@@ -1,0 +1,101 @@
+.scale-main {
+  padding: 16px 20px 22px;
+  color: var(--ink);
+}
+.scale fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.scale-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+.scale-row:first-child {
+  margin-top: 0;
+}
+.scale-row button[aria-pressed="true"] {
+  background: #154036;
+  color: var(--mint);
+  border-color: var(--mint);
+}
+.scale-row input:not([type="range"]) {
+  width: 100px;
+  padding: 6px;
+}
+.scale-row input[type="range"] {
+  width: 30%;
+  accent-color: var(--mint);
+}
+.scale-row code {
+  overflow-wrap: anywhere;
+}
+.scale-io,
+.scale-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin: 12px 0;
+}
+.scale .scale-io textarea {
+  display: block;
+  width: 100%;
+  height: 82px;
+  resize: vertical;
+  margin-top: 6px;
+}
+.scale-metrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 16px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+}
+.scale-metrics b {
+  display: block;
+  font-size: 18px;
+  color: var(--mint);
+  font-variant-numeric: tabular-nums;
+  margin-top: 4px;
+}
+.scale-scroll {
+  overflow: auto;
+}
+.scale-grid {
+  font-variant-numeric: tabular-nums;
+  width: 100%;
+  text-align: center;
+}
+.scale-grid td,
+.scale-grid th {
+  min-width: 46px;
+  padding: 7px;
+  border-radius: 4px;
+  background: var(--bg);
+}
+.scale-grid th {
+  color: var(--muted);
+  font-weight: 400;
+}
+.scale-grid[data-kind="DP 表"] td[data-on="true"] {
+  color: var(--yellow);
+  background: #433a22;
+}
+.scale-grid[data-kind="隣接行列"] td[data-on="true"] {
+  background: #105948;
+  color: var(--mint);
+}
+.scale-grid[data-kind="グリッド"] td[data-wall="true"] {
+  background: #485c71;
+}
+.scale pre.case-error {
+  height: auto;
+  max-height: 140px;
+  white-space: pre-wrap;
+  overflow: auto;
+}

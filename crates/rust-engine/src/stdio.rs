@@ -371,8 +371,11 @@ impl Machine<'_> {
                         .as_deref()
                         .ok_or_else(|| err(s, "範囲の終了が必要です"))?,
                 )? + i64::from(matches!(r.limits, syn::RangeLimits::Closed(_)));
-                if end - start > MAX_ARRAY as i64 {
-                    return Err(err(s, "配列は 1024 要素までです"));
+                if end - start > self.array_limit() as i64 {
+                    return Err(err(
+                        s,
+                        format!("配列は {} 要素までです", self.array_limit()),
+                    ));
                 }
                 let mut outer = std::mem::take(&mut self.pending);
                 let mut a = vec![];
@@ -388,7 +391,9 @@ impl Machine<'_> {
                 // Each next_word links to its predecessor. The latest read covers the
                 // whole iterator chain, while each cell keeps its own exact origins.
                 for &origin in cells.iter().flatten() {
-                    let event = &self.events[origin.step - 1];
+                    let Some(event) = self.events.get(origin.step.wrapping_sub(1)) else {
+                        continue;
+                    };
                     let source = match &event.action {
                         Action::VariableChanged { name, .. }
                             if self
@@ -471,8 +476,11 @@ impl Machine<'_> {
         let mut a = vec![];
         while a.len() < count {
             let Some(word) = data.word() else { break };
-            if a.len() == MAX_ARRAY {
-                return Err(err(s, "配列は 1024 要素までです"));
+            if a.len() == self.array_limit() {
+                return Err(err(
+                    s,
+                    format!("配列は {} 要素までです", self.array_limit()),
+                ));
             }
             a.push(eval::int(scalar(word, ty, s)?, s)?);
         }
@@ -516,13 +524,18 @@ impl Machine<'_> {
             }
             let name = ident(&r.expr)?;
             let chunk = self.stdin.read(inner.method == "read_line");
+            let limit = if self.profile.is_some() {
+                LARGE_INPUT
+            } else {
+                MAX_SOURCE
+            };
             self.note(&name, None);
             let v = self.writable(&name, s)?;
             let Value::Text(text) = &mut v.value else {
                 return Err(err(s, "String が必要です"));
             };
-            if text.len() + chunk.len() > MAX_SOURCE {
-                return Err(err(s, "文字列は 32 KiB 以内です"));
+            if text.len() + chunk.len() > limit {
+                return Err(err(s, format!("文字列は {} KiB 以内です", limit / 1024)));
             }
             text.push_str(&chunk);
             let value = v.value.clone();

@@ -189,7 +189,7 @@ impl Machine<'_> {
             self.pending = Inputs::default();
             let s = f.name.span();
             let ty = &f.ty;
-            let mut budget = MAX_ARRAY;
+            let mut budget = self.array_limit();
             let (value, shape) = self.input_field(ty, 0, &mut budget).map_err(|mut error| {
                 error.message = format!("{}　{}", f.name, error.message);
                 error
@@ -219,9 +219,12 @@ impl Machine<'_> {
         }
         let value = match t {
             Type::Path(p) => {
-                *budget = budget
-                    .checked_sub(1)
-                    .ok_or_else(|| err(s, "標準入力は配列ごとに 1024 要素までです"))?;
+                *budget = budget.checked_sub(1).ok_or_else(|| {
+                    err(
+                        s,
+                        format!("標準入力は配列ごとに {} 要素までです", self.array_limit()),
+                    )
+                })?;
                 let token = self
                     .stdin
                     .word()
@@ -257,8 +260,11 @@ impl Machine<'_> {
                 } else {
                     unreachable!()
                 };
-                if count > MAX_ARRAY {
-                    return Err(err(s, "配列の長さは 1024 以内にしてください"));
+                if count > self.array_limit() {
+                    return Err(err(
+                        s,
+                        format!("配列の長さは {} 以内にしてください", self.array_limit()),
+                    ));
                 }
                 let kind = match ty {
                     Type::Path(p) if path(&p.path) == "String" => RowKind::Text,
@@ -286,8 +292,11 @@ impl Machine<'_> {
                         }
                         _ => return Err(err(s, "整数・文字列または二次元の配列が必要です")),
                     }
-                    if data.len() > MAX_ARRAY {
-                        return Err(err(s, "配列は合計 1024 要素以内です"));
+                    if data.len() > self.array_limit() {
+                        return Err(err(
+                            s,
+                            format!("配列は合計 {} 要素以内です", self.array_limit()),
+                        ));
                     }
                     offsets.push(data.len());
                 }

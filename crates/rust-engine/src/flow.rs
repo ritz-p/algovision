@@ -126,9 +126,15 @@ impl Machine<'_> {
         self.pending.partial |= inputs.partial;
     }
     pub fn add_origin(&mut self, origin: Origin) {
+        if self.profile.is_some() {
+            return;
+        }
         add_input(&mut self.pending.inputs, &mut self.pending.partial, origin);
     }
     pub fn note(&mut self, name: &str, index: Option<usize>) {
+        if self.profile.is_some() {
+            return;
+        }
         if let Some(w) = self.writers(name) {
             let origin = index
                 .and_then(|i| w.cells.get(i).copied())

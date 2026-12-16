@@ -1,0 +1,208 @@
+//! Bounded change log. No full Event or provenance graph is retained.
+use super::*;
+use serde::{Deserialize, Serialize};
+use syn::visit::Visit;
+
+pub const LARGE_INPUT: usize = 4 * 1024 * 1024;
+#[derive(Deserialize, Serialize, Clone)]
+#[serde(default)]
+pub struct Config {
+    pub light: bool,
+    pub interval: usize,
+    pub variable: String,
+    pub function: String,
+    pub line: usize,
+    pub steps: usize,
+    pub timeout: usize,
+}
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            light: false,
+            interval: 1,
+            variable: String::new(),
+            function: String::new(),
+            line: 0,
+            steps: 2_000_000,
+            timeout: 5000,
+        }
+    }
+}
+#[derive(Debug, Serialize)]
+pub struct Snapshot {
+    pub name: String,
+    pub cols: usize,
+    pub chars: bool,
+    pub data: Vec<i64>,
+}
+// Step, source line, binding name, operation, index, scalar or second swap index.
+type Change = (usize, usize, String, &'static str, Option<usize>, String);
+#[derive(Debug, Default, Serialize)]
+pub struct Report {
+    pub output: String,
+    pub steps: usize,
+    pub ms: f64,
+    pub changes: Vec<Change>,
+    pub matched: usize,
+    pub arrays: Vec<Snapshot>,
+    pub omitted: usize,
+    pub peak: Option<usize>,
+}
+pub(super) struct Recorder {
+    start: Instant,
+    config: Config,
+    report: Report,
+    stack: Vec<String>,
+    range: Option<(usize, usize)>,
+}
+impl<'ast> Visit<'ast> for Recorder {
+    fn visit_expr(&mut self, e: &'ast Expr) {
+        if matches!(e, Expr::ForLoop(_) | Expr::While(_) | Expr::Loop(_))
+            && e.span().start().line == self.config.line
+        {
+            self.range = Some((e.span().start().line, e.span().end().line));
+        } else {
+            syn::visit::visit_expr(self, e);
+        }
+    }
+}
+impl Recorder {
+    pub fn locate(&mut self, file: &syn::File) -> Result<()> {
+        if self.config.light && self.config.line != 0 {
+            self.visit_file(file);
+            if self.range.is_none() {
+                return Err(err(file.span(), "指定行で始まるループがありません"));
+            }
+        }
+        Ok(())
+    }
+    pub fn capture(&mut self, frame: Frame) {
+        if !self.config.light {
+            return;
+        }
+        let mut remaining = 400_000;
+        let mut vars = frame.vars.into_iter().collect::<Vec<_>>();
+        vars.sort_by(|a, b| a.0.cmp(&b.0));
+        for (name, v) in vars {
+            if frame.moved.contains(&name) || matches!(v.shape, Shape::Segments(..)) {
+                continue;
+            }
+            let (data, cols) = match v.value {
+                Value::Matrix { data, cols } => (data, cols),
+                Value::Array(a) => (a, 0),
+                _ => continue,
+            };
+            if data.len() > remaining || self.report.arrays.len() >= 64 {
+                self.report.omitted += 1;
+                continue;
+            }
+            remaining -= data.len();
+            self.report.arrays.push(Snapshot {
+                name,
+                cols,
+                data,
+                chars: v.shape == Shape::Chars,
+            })
+        }
+    }
+    pub fn record(&mut self, s: Span, a: &Action) -> Result<()> {
+        let cfg = &self.config;
+        let r = &mut self.report;
+        if r.steps >= cfg.steps || self.start.elapsed().as_millis() >= cfg.timeout as u128 {
+            return Err(err(
+                s,
+                format!(
+                    "実行上限（{} ステップ / {} ms）に達しました",
+                    cfg.steps, cfg.timeout
+                ),
+            ));
+        }
+        r.steps += 1;
+        if let Action::Output { text } = a {
+            if r.output.len() + text.len() >= 1024 * 1024 {
+                return Err(err(s, "出力の上限は 1 MiB です"));
+            }
+            r.output.push_str(text);
+            r.output.push('\n');
+        }
+        if !cfg.light {
+            return Ok(());
+        }
+        let (name, op, index, value) = match a {
+            Action::FunctionEntered { function, .. } => {
+                self.stack.push(function.clone());
+                return Ok(());
+            }
+            Action::FunctionReturned { .. } => {
+                self.stack.pop();
+                return Ok(());
+            }
+            Action::VariableDeclared { name, value } => (name, "宣言", None, scalar(value)),
+            Action::VariableChanged { name, value } => (name, "変更", None, scalar(value)),
+            Action::ArrayCreated { name, value, .. } => (name, "作成", None, scalar(value)),
+            Action::ArrayWrite { name, index, value } => (
+                name,
+                "書込",
+                Some(*index),
+                value.map_or_else(|| "削除".into(), |x| x.to_string()),
+            ),
+            Action::ArrayRemove { name, index, value } => {
+                (name, "削除", Some(*index), value.to_string())
+            }
+            Action::ArraySwap { name, left, right } => {
+                (name, "交換", Some(*left), format!("↔ [{right}]"))
+            }
+            _ => return Ok(()),
+        };
+        if (!cfg.variable.is_empty() && cfg.variable != *name)
+            || (!cfg.function.is_empty()
+                && cfg.function != self.stack.last().map_or("main", String::as_str))
+        {
+            return Ok(());
+        }
+        let line = s.start().line;
+        if self.range.is_some_and(|(lo, hi)| line < lo || line > hi) {
+            return Ok(());
+        }
+        r.matched += 1;
+        if (r.matched - 1).is_multiple_of(cfg.interval) && r.changes.len() < 10_000 {
+            r.changes
+                .push((r.steps, line, name.clone(), op, index, value));
+        }
+        Ok(())
+    }
+}
+fn scalar(v: &Value) -> String {
+    match v {
+        Value::Text(t) => format!("{} B", t.len()),
+        Value::Array(a) | Value::Matrix { data: a, .. } => format!("{} 要素", a.len()),
+        Value::Int(x) => x.to_string(),
+        Value::Bool(x) => x.to_string(),
+        Value::Character(c) => c.to_string(),
+        Value::Outcome(o) => format!("{o:?}"),
+        Value::Optional(o) => format!("{o:?}"),
+    }
+}
+pub fn run_profile(src: &str, stdin: &str, config: Config) -> Result<Report> {
+    if stdin.len() > LARGE_INPUT
+        || !(1..=5_000_000).contains(&config.steps)
+        || !(1..=10_000).contains(&config.timeout)
+        || !(1..=5_000_000).contains(&config.interval)
+    {
+        return Err(err(
+            Span::call_site(),
+            "入力は 4 MiB、ステップと間隔は 1〜500万、時間は 1〜10,000 ms です",
+        ));
+    }
+    let mut p = Some(Recorder {
+        start: Instant::now(),
+        config,
+        report: Report::default(),
+        stack: vec![],
+        range: None,
+    });
+    execute_inner(src, stdin, &mut vec![], &mut p)?;
+    let mut p = p.unwrap();
+    p.report.ms = p.start.elapsed().as_secs_f64() * 1000.;
+    Ok(p.report)
+}

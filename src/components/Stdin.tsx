@@ -1,4 +1,5 @@
 import { Cases } from "./Cases";
+import { Scale } from "./Scale";
 import { BoardPreview, TablePreview } from "./TraceMaps";
 import { gridInput, dpTables, destination } from "../editor/traceMaps";
 import { workExamples } from "../editor/workExamples";
@@ -18,7 +19,7 @@ import { inputExamples, labExamples } from "../editor/inputExamples";
 import "./stdin.css";
 
 const examples = [...inputExamples, ...labExamples, ...workExamples];
-type Panel = "cases" | "graph" | "board" | "dp";
+type Panel = "cases" | "graph" | "board" | "dp" | "scale";
 export function Stdin() {
   const { source, sample, inputs, drafts, edit, load, history, step, busy } =
     useSession();
@@ -138,6 +139,13 @@ export function Stdin() {
           onClick={() => openPanel("cases")}
         >
           テストケース
+        </button>
+        <button
+          className="case-button"
+          disabled={busy}
+          onClick={() => openPanel("scale")}
+        >
+          大規模実行
         </button>
         {graph && (
           <button
@@ -273,6 +281,9 @@ export function Stdin() {
         </>
       )}
       {panel === "cases" && <Cases close={close} />}
+      {panel === "scale" && (
+        <Scale source={source} stdin={stdin} close={() => close()} />
+      )}
       {panel === "board" && grid && (
         <BoardPreview rows={grid.rows} close={() => close()} />
       )}

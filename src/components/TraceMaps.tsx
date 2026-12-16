@@ -217,7 +217,9 @@ export function TablePreview({
         <b>水色が遷移元</b> ／ <em>黄色が更新先</em>
       </div>
       <div className="map-scroll">
-        {Array.isArray(data) && step >= table.created ? (
+        {Array.isArray(data) &&
+        step >= table.created &&
+        step < (table.replaced ?? Infinity) ? (
           <div
             className="trace-board"
             style={{

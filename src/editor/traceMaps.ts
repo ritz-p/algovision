@@ -121,6 +121,7 @@ export type Table = {
   name: string;
   scope: number;
   created: number;
+  replaced?: number;
   cols: number;
   changes: DPChange[];
 };
@@ -155,7 +156,9 @@ export function dpTables(events: Event[]) {
         frame = new Map();
         shadows.set(e.scope, frame);
       }
-      if (!frame.has(e.name)) frame.set(e.name, active.get(e.name));
+      const previous = active.get(e.name);
+      if (previous?.scope === e.scope) previous.replaced = e.step;
+      if (!frame.has(e.name)) frame.set(e.name, previous);
       active.delete(e.name);
       if (e.kind === "ArrayCreated" && !e.hint?.fields.kind)
         active.set(e.name, {

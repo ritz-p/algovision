@@ -20,6 +20,19 @@ it("内側の同名配列が消えたら外側の一次元 DP に戻る", () => 
     { name: "dp", created: first.step, cols: 0, scope: first.scope },
   ]);
 });
+it("同じスコープの再宣言で前の DP 表の有効期間が終わる", () => {
+  const events = trace({
+    source: "fn main(){let mut dp=vec![1;3];for i in 1..3{dp[i]=dp[i-1]+1;}}",
+    stdin: "",
+  });
+  const first = events.find((e) => e.kind === "ArrayCreated");
+  const step = events.length;
+  events[step - 1] = { ...first, step, value: Array(8).fill(0) };
+  expect(dpTables(events)[0]).toMatchObject({
+    created: first.step,
+    replaced: step,
+  });
+});
 it("関数内と呼び出し元の同名 DP を混同しない", () => {
   const events = trace({
     source:

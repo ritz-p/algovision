@@ -161,11 +161,56 @@ export function apply(s: State, e: Event) {
       break;
   }
 }
+// A batch never escapes between checkpoints. Alternate two private buffers
+// so the last two versions survive, without cloning every intermediate write.
+class ReplayBatch {
+  private owned?: Variable;
+  private spare?: number[];
+  private changed = 0;
+  apply(s: State, e: Event) {
+    if (e.kind !== "ArrayWrite" || e.value === null) {
+      apply(s, e);
+      return;
+    }
+    const index = s.vars.findLastIndex((v) => v.name === e.name),
+      old = s.vars[index];
+    if (
+      !old ||
+      !Array.isArray(old.value) ||
+      !old.cells ||
+      e.index >= old.value.length
+    ) {
+      this.release();
+      apply(s, e);
+      return;
+    }
+    if (this.owned !== old) {
+      apply(s, e);
+      this.owned = s.vars[index];
+      this.spare = undefined;
+    } else {
+      const next = this.spare ?? old.value.slice();
+      next[this.changed] = old.value[this.changed];
+      next[e.index] = e.value;
+      this.spare = old.value;
+      old.previous = old.value;
+      old.value = next;
+      old.changed = e.step;
+      old.cells[e.index] = { step: e.step, index: e.index };
+      s.writes++;
+    }
+    this.changed = e.index;
+  }
+  release() {
+    this.owned = undefined;
+    this.spare = undefined;
+  }
+}
 export class History {
   private checkpoints = new Map<number, State>();
   private readonly interval: number;
   // Short replay blocks for reverse stepping. Pin only eight evenly spaced states.
-  private readonly stride = 32;
+  private readonly stride = 64;
   private replays = 0;
   get replayedEvents() {
     return this.replays;
@@ -179,7 +224,7 @@ export class History {
       this.checkpoints.set(step, snapshot);
     else {
       this.recent.set(step, snapshot);
-      if (this.recent.size > 8)
+      if (this.recent.size > 6)
         this.recent.delete(this.recent.keys().next().value!);
     }
   }
@@ -194,9 +239,10 @@ export class History {
   }
   readonly tree: ReturnType<typeof indexCalls>;
   constructor(readonly events: Event[]) {
-    this.interval = Math.max(32, Math.ceil(events.length / (8 * this.stride)));
+    this.interval = Math.max(16, Math.ceil(events.length / (8 * this.stride)));
     this.tree = indexCalls(events);
     const state = initial();
+    const batch = new ReplayBatch();
     this.checkpoints.set(0, copy(state));
     events.forEach((e, i) => {
       if (e.kind !== "LineExecuted") {
@@ -207,10 +253,12 @@ export class History {
         }
         group.push(e);
       }
-      apply(state, e);
+      batch.apply(state, e);
       if (e.kind === "Output") this.outputSteps.push(i);
-      if ((i + 1) % (this.stride * this.interval) === 0)
+      if ((i + 1) % (this.stride * this.interval) === 0) {
         this.remember(i + 1, state);
+        batch.release();
+      }
     });
   }
   at(step: number) {
@@ -234,9 +282,14 @@ export class History {
       }
     }
     this.replays += pos - start;
+    const batch = pos - start > 1 ? new ReplayBatch() : undefined;
     for (let i = start; i < pos; i++) {
-      apply(state, this.events[i]);
-      if ((i + 1) % this.interval === 0) this.remember(i + 1, state);
+      if (batch) batch.apply(state, this.events[i]);
+      else apply(state, this.events[i]);
+      if ((i + 1) % this.interval === 0) {
+        this.remember(i + 1, state);
+        batch?.release();
+      }
     }
     this.cursor = { pos, state };
     return copy(state);

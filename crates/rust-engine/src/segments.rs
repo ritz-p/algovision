@@ -48,6 +48,13 @@ impl Machine<'_> {
             *n += 1;
         }
         let value = Value::Array(data.clone());
+        // Insert one dependency and shift the previous origins along with the data.
+        self.capture_row(&name);
+        if index <= self.pending.cells.len() {
+            self.pending
+                .cells
+                .insert(index, self.pending.inputs.clone());
+        }
         self.emit_with_address(s, Action::VariableChanged { name, value }, Some(address))
     }
     pub(super) fn row_iterator(&mut self, e: &Expr) -> Result<Option<(String, usize)>> {

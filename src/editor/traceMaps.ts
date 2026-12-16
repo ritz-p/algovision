@@ -23,11 +23,43 @@ export function gridInput(stdin: string) {
   return { rows, h, w };
 }
 type Point = { step: number; index: number };
+// A call isolates the caller's names. Leaving a nested scope restores just
+// those names that were redeclared inside it.
+function trackBindings<T>(
+  replace?: (value: T, step: number, scope: number) => void,
+) {
+  let active = new Map<string, T>();
+  const callers: Map<string, T>[] = [];
+  const shadows = new Map<number, Map<string, T | undefined>>();
+  return (e: Event) => {
+    if (e.kind === "FunctionEntered") {
+      callers.push(active);
+      active = new Map();
+    } else if (e.kind === "FunctionReturned") {
+      active = callers.pop() ?? new Map();
+    } else if (e.kind === "ScopeExited") {
+      for (const [name, previous] of shadows.get(e.scope) ?? []) {
+        if (previous === undefined) active.delete(name);
+        else active.set(name, previous);
+      }
+      shadows.delete(e.scope);
+    } else if (e.kind === "ArrayCreated" || e.kind === "VariableDeclared") {
+      const frame = shadows.get(e.scope) ?? new Map<string, T | undefined>();
+      const previous = active.get(e.name);
+      if (previous !== undefined) replace?.(previous, e.step, e.scope);
+      if (!frame.has(e.name)) frame.set(e.name, previous);
+      shadows.set(e.scope, frame);
+      active.delete(e.name);
+    }
+    return active;
+  };
+}
 export function gridSteps(events: Event[], rows: string[][]) {
   const codes = rows.flat().map((c) => c.codePointAt(0)!);
-  const arrays = new Set<string>(),
+  const track = trackBindings<boolean>(),
     steps: Point[] = [];
   for (const e of events) {
+    const arrays = track(e);
     if (e.kind === "ArrayCreated") {
       const data = Array.isArray(e.value) ? e.value : e.value.data;
       if (
@@ -37,8 +69,7 @@ export function gridSteps(events: Event[], rows: string[][]) {
             e.value.cols === rows[0].length &&
             /^(dist|seen|visited|grid|board|field|maze|cost)$/i.test(e.name)))
       )
-        arrays.add(e.name);
-      else arrays.delete(e.name);
+        arrays.set(e.name, true);
     }
     if (
       (e.kind === "ArrayRead" || e.kind === "ArrayWrite") &&
@@ -56,7 +87,7 @@ export function graphSteps(
   offset: number,
 ) {
   const steps: Move[] = [],
-    lists = new Map<string, number[]>();
+    track = trackBindings<number[]>();
   let current: number | undefined;
   function point(step: number, from: number, to?: number) {
     if (from < 0 || from >= g.n) return;
@@ -72,8 +103,8 @@ export function graphSteps(
     steps.push({ step, from, to, line: edge?.line });
   }
   for (const e of events) {
+    const lists = track(e);
     if (e.kind === "ArrayCreated") {
-      lists.delete(e.name);
       if (e.hint?.fields.kind === "Vec<Vec<int>>")
         lists.set(e.name, e.hint.fields.labels.split(",").map(Number));
     }
@@ -126,40 +157,15 @@ export type Table = {
   changes: DPChange[];
 };
 export function dpTables(events: Event[]) {
-  let active = new Map<string, Table>();
-  const callers: Map<string, Table>[] = [];
-  const shadows = new Map<number, Map<string, Table | undefined>>();
+  const track = trackBindings<Table>((previous, step, scope) => {
+    if (previous.scope === scope) previous.replaced = step;
+  });
   const bindings = new Map<number, Table>();
   const found = new Set<Table>(),
     writers = new Map<number, Table>();
   for (const e of events) {
-    if (e.kind === "FunctionEntered") {
-      callers.push(active);
-      active = new Map();
-      continue;
-    }
-    if (e.kind === "FunctionReturned") {
-      active = callers.pop() ?? new Map();
-      continue;
-    }
-    if (e.kind === "ScopeExited") {
-      for (const [name, previous] of shadows.get(e.scope) ?? []) {
-        if (previous) active.set(name, previous);
-        else active.delete(name);
-      }
-      shadows.delete(e.scope);
-      continue;
-    }
+    const active = track(e);
     if (e.kind === "ArrayCreated" || e.kind === "VariableDeclared") {
-      let frame = shadows.get(e.scope);
-      if (!frame) {
-        frame = new Map();
-        shadows.set(e.scope, frame);
-      }
-      const previous = active.get(e.name);
-      if (previous?.scope === e.scope) previous.replaced = e.step;
-      if (!frame.has(e.name)) frame.set(e.name, previous);
-      active.delete(e.name);
       if (e.kind === "ArrayCreated" && !e.hint?.fields.kind)
         active.set(e.name, {
           name: e.name,

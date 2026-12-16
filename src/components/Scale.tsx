@@ -132,10 +132,38 @@ function ArrayView({ a }: { a: Snapshot }) {
     </>
   );
 }
-function Details({ report }: { report: Report }) {
-  const [pos, seek] = useState(0),
-    [id, pick] = useState(0);
-  const { arrays, changes } = report;
+function Details({
+  report,
+  source,
+  snapshot,
+  restore,
+  running,
+}: {
+  report: Report;
+  source: string;
+  snapshot?: Report;
+  restore: (at: number) => void;
+  running: boolean;
+}) {
+  const [pos, setPos] = useState(0),
+    [at, setAt] = useState(report.changes[0]?.[0] ?? 1),
+    [selected, pick] = useState(""),
+    [byFunction, group] = useState(false);
+  const state = snapshot ?? report;
+  const { arrays } = state;
+  const { changes } = report;
+  const id = Math.max(
+    0,
+    arrays.findIndex((a) => a.name === selected),
+  );
+  const lines = source.split("\n");
+  const load = Object.entries(
+    byFunction ? report.functions : report.lines,
+  ).sort((a, b) => b[1].steps - a[1].steps);
+  function seek(i: number) {
+    setPos(i);
+    setAt(changes[i][0]);
+  }
   const change = changes[pos];
   return (
     <>
@@ -172,14 +200,91 @@ function Details({ report }: { report: Report }) {
           </div>
         </>
       )}
+      <div className="scale-row">
+        <label>
+          復元ステップ{" "}
+          <input
+            type="number"
+            min={1}
+            max={report.steps}
+            value={at}
+            onChange={(e) => setAt(+e.target.value)}
+          />
+        </label>
+        <button
+          disabled={
+            running || !Number.isInteger(at) || at < 1 || at > report.steps
+          }
+          onClick={() => restore(at)}
+        >
+          ここまで復元
+        </button>
+        <button disabled={running || !snapshot} onClick={() => restore(0)}>
+          終了時に戻す
+        </button>
+        <b>表示中　#{state.steps.toLocaleString()}</b>
+        <small>指定位置まで再実行します。上の判定は全体の結果です。</small>
+      </div>
+      <div className="scale-values">
+        {state.scalars.map(([name, value]) => (
+          <code key={name}>
+            {name} = {value}
+          </code>
+        ))}
+      </div>
+      <details className="load-panel">
+        <summary>実行負荷の内訳　行別・関数別</summary>
+        <div className="scale-row">
+          <button aria-pressed={!byFunction} onClick={() => group(false)}>
+            行別
+          </button>
+          <button aria-pressed={byFunction} onClick={() => group(true)}>
+            関数別
+          </button>
+          <small>
+            全実行のステップ数順。回数は文の実行開始または関数の呼び出しです。
+          </small>
+        </div>
+        <div className="load-table">
+          <table>
+            <thead>
+              <tr>
+                <th>{byFunction ? "関数" : "行"}</th>
+                <th>回数</th>
+                <th>ステップ</th>
+                <th>構成比</th>
+                {!byFunction && <th>コード</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {load.map(([name, v]) => (
+                <tr key={name}>
+                  <td>{name}</td>
+                  <td>{v.hits.toLocaleString()}</td>
+                  <td>{v.steps.toLocaleString()}</td>
+                  <td>
+                    <meter value={v.steps} max={report.steps} />{" "}
+                    {((100 * v.steps) / report.steps).toFixed(1)}%
+                  </td>
+                  {!byFunction && (
+                    <td>
+                      <code>{lines[+name - 1]}</code>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
       {arrays.length > 0 && (
         <>
           <div className="scale-row">
-            <strong>実行終了時の配列</strong>
+            <strong>{snapshot ? "復元した配列" : "実行終了時の配列"}</strong>
             <select
               aria-label="表示する配列"
               value={id}
-              onChange={(e) => pick(+e.target.value)}
+              onChange={(e) => pick(arrays[+e.target.value].name)}
             >
               {arrays.map((a, i) => (
                 <option key={i} value={i}>
@@ -191,11 +296,11 @@ function Details({ report }: { report: Report }) {
               添字は 0 始まり。二次元の書込位置は一次元に換算します。
             </small>
           </div>
-          <ArrayView key={id} a={arrays[id]} />
+          <ArrayView key={id + ":" + state.steps} a={arrays[id]} />
         </>
       )}
-      {report.omitted > 0 && (
-        <small>保存上限のため {report.omitted} 個の配列を省略しました。</small>
+      {state.omitted > 0 && (
+        <small>保存上限のため {state.omitted} 個の配列を省略しました。</small>
       )}
     </>
   );
@@ -216,6 +321,7 @@ export function Scale({
     [expected, expect] = useState(""),
     [judge, check] = useState(false);
   const [report, show] = useState<Report>(),
+    [snapshot, setSnapshot] = useState<Report>(),
     [error, warn] = useState(""),
     [reference, ref] = useState<string>(),
     [running, busy] = useState("");
@@ -232,6 +338,7 @@ export function Scale({
     };
   }, []);
   function reset() {
+    setSnapshot(undefined);
     show(undefined);
     ref(undefined);
     warn("");
@@ -243,15 +350,20 @@ export function Scale({
     busy("");
     warn("中断しました");
   }
-  async function run(compare = false) {
-    reset();
+  async function run(compare = false, at = 0) {
+    if (!at) reset();
+    else warn("");
     const controller = new AbortController();
     task.current = controller;
     const signal = controller.signal;
-    busy("評価中…");
+    busy(at ? "復元中…" : "評価中…");
     try {
-      const r = await profile(source, input, config);
+      const r = await profile(source, input, { ...config, at });
       if (signal.aborted) return;
+      if (at) {
+        setSnapshot(r);
+        return;
+      }
       show(r);
       if (compare) {
         busy("rustc で照合中…");
@@ -496,7 +608,8 @@ export function Scale({
         </div>
         <small>
           照合時のみ端末の rustc
-          を起動します。信頼できる標準ライブラリのみのコードで利用してください。
+          を起動します。信頼できるコードのみで利用してください。proconio の
+          input! は同梱の互換マクロで読み取ります。
           <br />
           事前に rustup target add wasm32-wasip1 が必要です。Wasm 実行は 2
           秒、64 MiB まで。
@@ -547,7 +660,17 @@ export function Scale({
                 </label>
               )}
             </div>
-            {config.light && <Details report={report} />}
+            {config.light && (
+              <Details
+                report={report}
+                source={source}
+                running={!!running}
+                snapshot={snapshot}
+                restore={(at) =>
+                  at ? void run(false, at) : setSnapshot(undefined)
+                }
+              />
+            )}
           </>
         )}
       </div>

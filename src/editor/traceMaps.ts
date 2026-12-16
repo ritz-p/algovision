@@ -25,7 +25,7 @@ export function gridInput(stdin: string) {
 type Point = { step: number; index: number };
 // A call isolates the caller's names. Leaving a nested scope restores just
 // those names that were redeclared inside it.
-function trackBindings<T>(
+export function trackBindings<T>(
   replace?: (value: T, step: number, scope: number) => void,
 ) {
   let active = new Map<string, T>();
@@ -145,6 +145,8 @@ export function graphSteps(
   return steps;
 }
 export type DPChange = {
+  chosen?: number;
+  formula?: string;
   step: number;
   index: number;
   sources: { index: number; step: number; value: number }[];
@@ -185,15 +187,38 @@ export function dpTables(events: Event[]) {
     if (!t) continue;
     const other = (r: Extract<Event, { kind: "ArrayRead" }>) =>
       bindings.get(r.step) === t && r.index !== e.index;
-    let deps = reads(events, e, "computed").filter(other);
-    if (
-      !deps.length &&
-      t.cols &&
-      (transition(events, e, t.cols)?.decision ?? -1) >= 0
-    )
+    const choice = e.flow?.choice;
+    const decision = choice ? undefined : transition(events, e, t.cols);
+    let deps = reads(events, e, choice ? "all" : "computed").filter(other);
+    if (!deps.length && t.cols && (decision?.decision ?? -1) >= 0)
       deps = reads(events, e).filter(other);
     if (!deps.length) continue;
+    let chosen: number | undefined;
+    if (
+      choice &&
+      !e.flow?.partial &&
+      deps.length === 2 &&
+      choice.slice(0, 2).every((s) => deps.some((r) => r.step === s))
+    ) {
+      chosen = choice[2];
+      found.add(t);
+    } else if (
+      decision &&
+      decision.decision >= 0 &&
+      decision.chosen.indices.length === 1
+    ) {
+      chosen = deps.find((r) => r.index === decision.chosen.indices[0])?.step;
+    } else if (
+      deps.length === 1 &&
+      !choice &&
+      e.flow?.operator === "+" &&
+      !e.flow.partial
+    ) {
+      chosen = deps[0].step;
+    }
     t.changes.push({
+      chosen,
+      formula: e.flow?.expression,
       step: e.step,
       index: e.index,
       sources: deps.map(({ step, index, value }) => ({ step, index, value })),
@@ -203,6 +228,22 @@ export function dpTables(events: Event[]) {
     writers.set(e.step, t);
   }
   return [...found];
+}
+// Follow the actual writer of the chosen read, even if that cell was overwritten later.
+export function dpRoute(events: Event[], table: Table, change?: DPChange) {
+  const path: number[] = [];
+  if (!change) return path;
+  const byStep = new Map(table.changes.map((c) => [c.step, c]));
+  path.push(change.index);
+  while (change?.chosen) {
+    const read = change.sources.find((s) => s.step === change?.chosen);
+    if (!read) break;
+    path.push(read.index);
+    const writer = events[read.step - 1]?.flow?.inputs[0]?.step;
+    if (!writer || writer >= change.step) break;
+    change = byStep.get(writer);
+  }
+  return path.reverse();
 }
 export function latest<T extends { step: number }>(steps: T[], step: number) {
   let a = 0,

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Diagnostic } from "../playback/types";
 export const defaults = {
+  at: 0,
   light: false,
   steps: 2000000,
   timeout: 5000,
@@ -16,6 +17,10 @@ export type Snapshot = {
   data: number[];
 };
 export type Report = {
+  lines: Record<string, { hits: number; steps: number }>;
+  functions: Record<string, { hits: number; steps: number }>;
+  scalars: [string, string][];
+  stopped: boolean;
   steps: number;
   ms: number;
   peak: number | null;

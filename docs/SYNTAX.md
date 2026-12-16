@@ -53,7 +53,7 @@
 
 [methods.rs](../examples/methods.rs) は整数カウンターの更新と読み出し、列挙型による分岐、文字列の参照渡しを組み合わせます。
 
-- 関数の型パラメータは 1 個を整数として解釈します。例は `fn larger<T: Ord>(x: T, y: T) -> T` です。型引数を明示する呼び出しや where 句は対象外です。Copy、Ord、PartialOrd、Eq、PartialEq を指定できますが、トレイト解決は行いません。
+- 関数の型パラメータは 1 ～ 4 個を整数として解釈します。例は `fn larger<T: Ord>(x: T, y: T) -> T` です。型引数を明示する呼び出しや where 句は対象外です。Copy、Ord、PartialOrd、Eq、PartialEq を指定できますが、トレイト解決は行いません。
 - 整数フィールドの構造体に対し、通常の impl 内で &self または &mut self を受けるメソッドを定義できます。変数に対して呼び出し、メソッド内の self.value などを読み書きします。実行履歴では内部関数名とフィールドの添字に展開されます。関連関数、ジェネリック impl、メソッド連鎖は対象外です。
 - 値や判別値の指定がない列挙子を `Mode::Double` のように修飾して、代入・比較・match に使えます。実行器は宣言順に内部整数を割り当てます。異なる列挙型の混用や網羅性を検査しません。
 - String と char の参照引数にも対応します。可変参照の変更は復帰時に呼び出し元へ反映します。
@@ -79,6 +79,26 @@
 - 整数列の反復で `xs.iter().any(|&x| x > 0)`、`all`、`xs.iter().copied().find(|&x| x > 2)` を使えます。条件は bool を返します。結果が決まった時点で読み取りを止めます。find は整数を包む Option を返します。添字付きの反復は対象外です。
 - 整数を持つ Option / Result の `map` は整数を返すクロージャを、`and_then` は同じ種類の Option / Result を返すクロージャを受け取ります。Result の `map_err` は Err の中身だけを変換します。例は `Some(3).map(|x| x + 1).and_then(|x| Some(x * 2)).unwrap()` です。いずれも引数 1 個のインライン式を使います。
 - `let b = Point { x: 7, ..a };` で同じ型の構造体変数 a から省略した整数フィールドをコピーします。
+
+### 整数型パラメータと再帰的な構造体
+
+通常の関数で `fn first<T: Copy, U: Copy>(a: T, b: U) -> T { a }` のように型引数を 4 個まで指定できます。型引数はすべて整数として扱います。制約は Copy、Ord、PartialOrd、Eq、PartialEq の組み合わせに限ります。where 節や任意の型の単相化は扱いません。
+
+```rust
+struct Node { key: i32, next: Option<Box<Node>> }
+fn main() {
+    let head = Node {
+        key: 3,
+        next: Some(Box::new(Node { key: 8, next: None })),
+    };
+    let x = head.next.as_ref().unwrap().key;
+    println!("{}", x);
+}
+```
+
+整数と `Option<Box<Self>>` または `Option<Box<型名>>` のフィールドからなるリテラルを入れ子にして初期化します。図の各行が節点、子の列は行番号、−1 は None です。子の有無を is_some / is_none で確認できます。子は読み取り専用で、別の変数で作った子の移動、一般的な Box、任意のポインター操作には対応しません。
+
+整数列の map / filter に filter_map、skip_while、take_while を組み合わせて collect、count、sum で終えられます。条件は真偽値、filter_map は整数の Option を返します。skip_while は初めて条件が偽になった後は判定せず、take_while はその時点で終了します。
 
 ## 制限
 

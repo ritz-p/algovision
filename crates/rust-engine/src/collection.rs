@@ -6,6 +6,9 @@ impl Machine<'_> {
         let s = i.span();
         if let Expr::Index(row) = &*i.expr {
             let name = ident(&row.expr)?;
+            if matches!(self.variable(&name, s)?.shape, Shape::Tree(_)) {
+                return Err(err(s, "再帰構造体はフィールドを指定してください"));
+            }
             let r = self.index(&row.index)?;
             let c = self.index(&i.index)?;
             if let Value::Matrix { data, cols } = &self.variable(&name, s)?.value {

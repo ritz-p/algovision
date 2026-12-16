@@ -200,16 +200,21 @@ pub(super) fn lower(file: &mut syn::File, records: &HashMap<String, Vec<String>>
             if !f.sig.generics.params.is_empty() {
                 let sig = &mut f.sig;
                 if sig.ident == "main"
-                    || sig.generics.params.len() != 1
+                    || sig.generics.params.len() > 4
                     || sig.generics.where_clause.is_some()
                 {
-                    return Err(err(sig.span(), "整数型パラメータ 1 個に対応しています"));
+                    return Err(err(sig.span(), "整数型パラメータ 1〜4 個に対応しています"));
                 }
-                let syn::GenericParam::Type(t) = &sig.generics.params[0] else {
-                    return Err(err(sig.span(), "型パラメータが必要です"));
-                };
-                if t.default.is_some()||t.bounds.iter().any(|b|!matches!(b,syn::TypeParamBound::Trait(tr) if ["Copy","Ord","PartialOrd","Eq","PartialEq"].iter().any(|k|tr.path.is_ident(k)))){return Err(err(sig.span(),"未対応の型制約です"))}
-                lower.types.push(t.ident.to_string());
+                for parameter in &sig.generics.params {
+                    let syn::GenericParam::Type(t) = parameter else {
+                        return Err(err(sig.span(), "型パラメータが必要です"));
+                    };
+                    if t.default.is_some()||t.bounds.iter().any(|b|!matches!(b,syn::TypeParamBound::Trait(tr) if ["Copy","Ord","PartialOrd","Eq","PartialEq"].iter().any(|k|tr.path.is_ident(k)))){return Err(err(sig.span(),"未対応の型制約です"))}
+                    if lower.types.contains(&t.ident.to_string()) {
+                        return Err(err(t.span(), "型名が重複しています"));
+                    }
+                    lower.types.push(t.ident.to_string());
+                }
                 sig.generics = Default::default()
             }
             if !lower.types.is_empty() {

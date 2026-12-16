@@ -228,7 +228,7 @@ impl Machine<'_> {
             Expr::MethodCall(m)
                 if m.method == "collect"
                     || ((m.method == "sum" || m.method == "count")
-                        && matches!(&*m.receiver,Expr::MethodCall(c) if c.method=="map"||c.method=="filter")) =>
+                        && matches!(&*m.receiver,Expr::MethodCall(c) if matches!(c.method.to_string().as_str(),"map"|"filter"|"filter_map"|"take_while"|"skip_while"))) =>
             {
                 self.pipeline(m)
             }
@@ -297,6 +297,9 @@ impl Machine<'_> {
             }
             Expr::Repeat(r) => self.repeat(r),
             Expr::Field(f) => {
+                if let Some(v) = self.tree_field(f)? {
+                    return Ok(v);
+                }
                 if let Expr::Index(row) = &*f.base {
                     let ((name, index), address) =
                         self.address_inputs(|vm| vm.row_field(row, &f.member))?;

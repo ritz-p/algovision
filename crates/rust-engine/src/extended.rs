@@ -217,7 +217,10 @@ impl Machine<'_> {
         let mut stages = vec![];
         let mut source = &*m.receiver;
         while let Expr::MethodCall(stage) = source {
-            if stage.method != "filter" && stage.method != "map" {
+            if !matches!(
+                stage.method.to_string().as_str(),
+                "filter" | "map" | "filter_map" | "take_while" | "skip_while"
+            ) {
                 break;
             }
             let Some(Expr::Closure(c)) = stage.args.first() else {
@@ -226,7 +229,7 @@ impl Machine<'_> {
             if stage.args.len() != 1 || c.inputs.len() != 1 || c.asyncness.is_some() {
                 return Err(err(s, "引数 1 個のクロージャに対応しています"));
             }
-            stages.push((stage.method == "filter", c));
+            stages.push((stage.method.to_string(), c, false));
             source = &stage.receiver;
         }
         let (name, indices, indexed) = self.iterator(source)?;
@@ -237,15 +240,29 @@ impl Machine<'_> {
         let mut cells = vec![];
         let mut total = 0i64;
         let mut outer = std::mem::take(&mut self.pending);
+        let mut stop = false;
         for i in indices {
             self.pending = Inputs::default();
             let mut x = self.iter_read(&name, i, s)?;
             let mut keep = true;
-            for &(filter, c) in stages.iter().rev() {
+            for (op, c, skipped) in stages.iter_mut().rev() {
+                if *skipped {
+                    continue;
+                }
                 self.push_binding(&c.inputs[0], Value::Int(x))?;
                 let value = self.eval(&c.body)?;
                 self.leave_binding(c.body.span())?;
-                if filter {
+                if op == "filter_map" {
+                    let Value::Optional(item) = value else {
+                        return Err(err(s, "filter_map には Option が必要です"));
+                    };
+                    if let Some(y) = item {
+                        x = y;
+                    } else {
+                        keep = false;
+                        break;
+                    }
+                } else if op != "map" {
                     let Value::Bool(ok) = value else {
                         return Err(err(s, "filter には bool が必要です"));
                     };
@@ -254,7 +271,16 @@ impl Machine<'_> {
                         step: self.events.len(),
                         ..Default::default()
                     });
+                    if op == "skip_while" {
+                        if ok {
+                            keep = false;
+                            break;
+                        }
+                        *skipped = true;
+                        continue;
+                    }
                     if !ok {
+                        stop = op == "take_while";
                         keep = false;
                         break;
                     }
@@ -266,6 +292,9 @@ impl Machine<'_> {
             self.pending = outer;
             self.merge_inputs(&deps);
             outer = std::mem::take(&mut self.pending);
+            if stop {
+                break;
+            }
             if keep {
                 if m.method == "sum" {
                     total += x;

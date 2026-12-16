@@ -12,6 +12,7 @@ pub(super) enum Shape {
     Tuple(usize),
     Record(String),
     Rows(String),
+    Tree(String),
 }
 impl Shape {
     pub fn hint(&self, defs: &HashMap<String, Vec<String>>) -> Option<ViewHint> {
@@ -31,6 +32,12 @@ impl Shape {
             ),
             Self::Map => ("record", "HashMap のキーと値", "HashMap", "".into()),
             Self::Deque => ("queue", "VecDeque の先頭と末尾", "VecDeque", "".into()),
+            Self::Tree(n) => (
+                "grid",
+                "各行が節点、子の列は行番号または −1",
+                n.as_str(),
+                defs.get(n)?.join(","),
+            ),
             Self::Rows(n) => (
                 "grid",
                 "構造体配列のフィールド",
@@ -95,7 +102,10 @@ pub fn definitions(file: &syn::File) -> Result<HashMap<String, Vec<String>>> {
                         .as_ref()
                         .ok_or_else(|| err(f.span(), "名前付きフィールドが必要です"))?
                         .to_string();
-                    if !super::calls::integer_type(&f.ty) || n.len() > 80 || fields.contains(&n) {
+                    if (!super::calls::integer_type(&f.ty) && !recursive::link(&f.ty, &d.ident))
+                        || n.len() > 80
+                        || fields.contains(&n)
+                    {
                         return Err(err(f.span(), "重複のない整数フィールドを指定してください"));
                     }
                     fields.push(n);
@@ -156,6 +166,9 @@ impl Machine<'_> {
                 .get_ident()
                 .ok_or_else(|| err(s, "構造体名が必要です"))?
                 .to_string();
+            if self.links.contains_key(&n) {
+                return self.tree_literal(n, st);
+            }
             let fields = self
                 .records
                 .get(&n)

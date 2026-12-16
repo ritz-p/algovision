@@ -125,6 +125,36 @@ it("向き・番号を切り替えたグラフで逆向きの辺を除く", () =
     graphSteps(events, inputGraph(text), true, 1).at(-1).line,
   ).toBeUndefined();
 });
+it("ブロック・関数の同名配列を抜けたら盤面の追跡に戻る", () => {
+  const events = trace({
+    source:
+      "fn inner(){let grid=[9,8];let z=grid[1];}fn main(){let grid=[[1,2],[3,4]];{let grid=[8];let z=grid[0];}let x=grid[0][1];inner();let y=grid[1][1];}",
+    stdin: "",
+  });
+  expect(
+    gridSteps(events, [
+      ["A", "B"],
+      ["C", "D"],
+    ]).map((p) => p.index),
+  ).toEqual([1, 3]);
+});
+it("隣接リストの途中と末尾への挿入で以前のセルの入力元を維持", () => {
+  const events = trace({
+    source:
+      "fn main(){let a=2;let b=3;let c=4;let mut g=vec![vec![];2];g[1].push(a);g[0].push(b);g[1].push(c);let x=g[1][0];}",
+    stdin: "",
+  });
+  const [first, second, third] = events.filter(
+    (e) => e.kind === "VariableChanged" && e.name === "g",
+  );
+  const input = (name) =>
+    events.find((e) => e.kind === "VariableDeclared" && e.name === name).step;
+  expect(first.flow.cells[0][0].step).toBe(input("a"));
+  expect(second.flow.cells[0][0].step).toBe(input("b"));
+  expect(second.flow.cells[1][0]).toMatchObject({ step: first.step, index: 0 });
+  expect(third.flow.cells[1][0]).toMatchObject({ step: second.step, index: 1 });
+  expect(third.flow.cells[2][0].step).toBe(input("c"));
+});
 it("盤面を矩形で検証し実際の読み取りと結び付ける", () => {
   const ex = workExamples[3],
     events = trace(ex),

@@ -185,14 +185,16 @@ export function dpTables(events: Event[]) {
     if (e.kind !== "ArrayWrite" || e.value === null) continue;
     const t = active.get(e.name);
     if (!t) continue;
-    const other = (r: Extract<Event, { kind: "ArrayRead" }>) =>
-      bindings.get(r.step) === t && r.index !== e.index;
+    const sameTable = (r: Extract<Event, { kind: "ArrayRead" }>) =>
+      bindings.get(r.step) === t;
     const choice = e.flow?.choice;
     const decision = choice ? undefined : transition(events, e, t.cols);
-    let deps = reads(events, e, choice ? "all" : "computed").filter(other);
+    // The old destination is a contribution in an in-place sum, even though
+    // a self-update alone is not evidence of a transition between cells.
+    let deps = reads(events, e, choice ? "all" : "computed").filter(sameTable);
     if (!deps.length && t.cols && (decision?.decision ?? -1) >= 0)
-      deps = reads(events, e).filter(other);
-    if (!deps.length) continue;
+      deps = reads(events, e).filter(sameTable);
+    if (!deps.some((r) => r.index !== e.index)) continue;
     let chosen: number | undefined;
     if (
       choice &&
@@ -212,6 +214,9 @@ export function dpTables(events: Event[]) {
       deps.length === 1 &&
       !choice &&
       e.flow?.operator === "+" &&
+      // Compound assignments link the old cell directly to its writer
+      // instead of emitting a separate ArrayRead.
+      !e.flow.inputs.some((origin) => origin.index !== undefined) &&
       !e.flow.partial
     ) {
       chosen = deps[0].step;

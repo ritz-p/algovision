@@ -76,6 +76,28 @@ it("合算の DP で単一の経路を捏造しない", () => {
   const table = dpTables(e)[0];
   expect(dpRoute(e, table, table.changes.at(-1))).toHaveLength(1);
 });
+it("更新先の旧値を含む加算では単一の採用経路を表示しない", () => {
+  const events = trace(
+    "fn main(){let mut dp=[1;3];for i in 1..3{dp[i]=dp[i]+dp[i-1];}}",
+  );
+  const table = dpTables(events)[0];
+  const last = table.changes.at(-1);
+  expect(last.chosen).toBeUndefined();
+  expect(last.sources.map((s) => s.index)).toEqual([2, 1]);
+  expect(dpRoute(events, table, last)).toEqual([2]);
+});
+it("加算代入は更新先の旧値も使い、定数を加える遷移だけが一意になる", () => {
+  for (const [update, expected] of [
+    ["dp[i]+=dp[i-1]", [2]],
+    ["dp[i]=dp[i-1]+1", [0, 1, 2]],
+  ]) {
+    const events = trace(
+      `fn main(){let mut dp=[1;3];for i in 1..3{${update};}}`,
+    );
+    const table = dpTables(events)[0];
+    expect(dpRoute(events, table, table.changes.at(-1))).toEqual(expected);
+  }
+});
 it.each(workExamples.slice(0, 3))(
   "$title の探索順を実際の出力・更新と照合",
   ({ source, stdin, title }) => {
@@ -97,6 +119,50 @@ it.each(workExamples.slice(0, 3))(
     }
   },
 );
+it("別の関数や内側の dist を抜けると元の距離と経路に戻る", () => {
+  const g = inputGraph("3 3\n0 1 1\n0 2 2\n1 2 10\n");
+  const events = trace(`fn helper(){
+    let mut dist=[0,7,99]; dist[2]=dist[1]+1;
+  }
+  fn main(){
+    let mut dist=[0,99,99];
+    dist[1]=dist[0]+1; dist[2]=dist[0]+2;
+    helper();
+    {let mut dist=[0,4,99];dist[2]=dist[1]+1;}
+    {dist[2]=dist[1]+10;}
+  }`);
+  const at = (step) => searchPath(events, g, step, 0, false, 2);
+  const writes = events.filter((e) => e.kind === "ArrayWrite" && e.index === 2);
+  const returned = events.find((e) => e.kind === "FunctionReturned");
+  const exited = events.find(
+    (e) => e.kind === "ScopeExited" && e.step > writes[2].step,
+  );
+  for (const step of [returned.step, exited.step]) {
+    expect(at(step).distance.get(2)).toBe(2);
+    expect(at(step).path).toEqual([0, 2]);
+  }
+  for (const [i, expected] of [
+    [1, 8],
+    [2, 5],
+  ]) {
+    expect(at(writes[i].step).distance.get(2)).toBe(expected);
+    expect(at(writes[i].step).path).toEqual([1, 2]);
+  }
+  expect(at(events.length).path).toEqual([0, 1, 2]);
+  expect(at(events.length).distance.get(2)).toBe(11);
+});
+it("借用した距離配列への書き込みは引数名が違っても呼び出し元に反映する", () => {
+  const g = inputGraph("3 3\n0 1 1\n0 2 2\n1 2 10\n");
+  const events = trace(`fn relax(d:&mut [i32]) { d[2]=d[1]+10; }
+  fn main(){
+    let mut dist=[0,99,99];
+    dist[1]=dist[0]+1;
+    relax(&mut dist);
+  }`);
+  const end = searchPath(events, g, events.length, 0, false, 2);
+  expect(end.distance.get(2)).toBe(11);
+  expect(end.path).toEqual([0, 1, 2]);
+});
 it("距離を改善しない min では直前の親を保ち、改善した時点だけ経路を更新する", () => {
   const g = inputGraph("3 3\n0 1 1\n0 2 2\n1 2 10\n");
   const events = trace(`fn main(){

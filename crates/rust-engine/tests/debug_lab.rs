@@ -87,6 +87,22 @@ fn slices_and_iterators() {
     }
 }
 #[test]
+fn clone_preserves_input_tuple_rows() {
+    check(
+        r#"fn main(){
+            input! { edges: [(usize,usize);2], weighted: [(usize,usize,i64);2] }
+            let copy=edges.clone();
+            let triples=weighted.clone();
+            let (u,v,w)=triples[1];
+            let mut sum=0;
+            for &(_,_,cost) in &triples { sum+=cost; }
+            println!("{} {} {} {} {} {}",copy.len(),copy[1].1,u,v,w,sum);
+        }"#,
+        "1 2 2 3 1 2 7 2 3 9",
+        "2 3 2 3 9 16",
+    );
+}
+#[test]
 fn cube_and_tuples() {
     check(
         r#"use proconio::{input,marker::Usize1};fn main(){

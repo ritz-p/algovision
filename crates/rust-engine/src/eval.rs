@@ -242,7 +242,11 @@ impl Machine<'_> {
                 let name = ident(clone_source(&m.receiver))?;
                 if !matches!(
                     self.variable(&name, s)?.shape,
-                    Shape::Plain | Shape::Chars | Shape::Pairs | Shape::Segments(..)
+                    Shape::Plain
+                        | Shape::Chars
+                        | Shape::Pairs
+                        | Shape::Tuples
+                        | Shape::Segments(..)
                 ) {
                     return Err(err(s, "通常の変数のみ複製できます"));
                 }

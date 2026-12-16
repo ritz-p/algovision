@@ -1,6 +1,21 @@
 import type { Event } from "../playback/types";
 import type { InputGraph } from "./inputGraph";
 import { reads } from "../explore/explain";
+import { trackBindings } from "./traceMaps";
+
+const distanceName = /^(dist|distance|cost)$/i;
+function newSearch(last: number) {
+  return {
+    last,
+    parent: new Map<number, number>(),
+    distance: new Map<number, number>(),
+    visited: new Map<number, number>(),
+    pending: new Map<number, number>(),
+    current: undefined as number | undefined,
+    order: [] as number[],
+  };
+}
+type Search = ReturnType<typeof newSearch>;
 
 // Use evidence from the execution. In particular, never run a shortest-path
 // algorithm on the input graph to fill gaps in the user's trace.
@@ -17,11 +32,12 @@ export function searchPath(
     edges.add(from * g.n + to);
     if (!directed) edges.add(to * g.n + from);
   }
-  const parent = new Map<number, number>(),
-    distance = new Map<number, number>(),
-    visited = new Map<number, number>();
-  const pending = new Map<number, number>();
-  let current: number | undefined;
+  const track = trackBindings<Search>();
+  const sources = new Map<number, Search>();
+  let active = new Map<string, Search>();
+  // BFS and DFS can run without a distance array.
+  const traversal = newSearch(0);
+  let state = traversal;
   const valid = (v: number) => Number.isInteger(v) && v >= 0 && v < g.n;
   function link(u: number | undefined, v: number) {
     if (
@@ -32,10 +48,10 @@ export function searchPath(
       !edges.has(u * g.n + v)
     )
       return;
-    parent.set(v, u);
+    state.parent.set(v, u);
   }
-  const order: number[] = [];
   function visit(v: number) {
+    const { visited, order, parent, pending } = state;
     if (!valid(v) || visited.has(v)) return;
     visited.set(v, order.length + 1);
     order.push(v);
@@ -43,16 +59,52 @@ export function searchPath(
   }
   for (let i = 0; i < Math.min(step, events.length); i++) {
     const e = events[i];
+    const caller = active;
+    active = track(e);
+    if (e.kind === "FunctionEntered") {
+      // A borrowed parameter aliases the caller's array, even under a new name.
+      e.args.forEach(([name, value], index) => {
+        if (!Array.isArray(value)) return;
+        const borrow = e.flow?.args?.[index]?.borrow;
+        const original = borrow && caller.get(borrow.name);
+        if (original) active.set(name, original);
+        else if (distanceName.test(name)) active.set(name, newSearch(e.step));
+      });
+    } else if (e.kind === "ArrayCreated" && distanceName.test(e.name)) {
+      active.set(e.name, newSearch(e.step));
+    }
+    if (
+      e.kind === "FunctionEntered" ||
+      e.kind === "FunctionReturned" ||
+      e.kind === "ScopeExited" ||
+      e.kind === "ArrayCreated" ||
+      e.kind === "VariableDeclared"
+    ) {
+      state = traversal;
+      for (const candidate of active.values())
+        if (candidate.last > state.last) state = candidate;
+    }
+    if (e.kind === "ArrayRead") {
+      const binding = active.get(e.name);
+      if (binding) sources.set(e.step, binding);
+      continue;
+    }
     if (
       (e.kind === "VariableDeclared" || e.kind === "VariableChanged") &&
       typeof e.value === "number" &&
       !e.input_span &&
       /^(u|cur|current|node|vertex|now|from|pos)$/i.test(e.name)
     ) {
-      current = e.value - offset;
-      if (valid(current)) visit(current);
+      state.current = e.value - offset;
+      visit(state.current);
     }
     if (e.kind !== "ArrayWrite" || e.value === null) continue;
+    const binding = active.get(e.name);
+    if (binding) {
+      binding.last = e.step;
+      state = binding;
+    }
+    const { current, visited, pending, distance, parent } = state;
     const v = e.index - offset;
     if (
       /^(q|queue|stack|todo|pending)$/i.test(e.name) &&
@@ -66,8 +118,10 @@ export function searchPath(
     if (/^(seen|visited|used)$/i.test(e.name) && e.value !== 0) {
       if (v !== current) link(current, v);
       visit(v);
-    } else if (/^(dist|distance|cost)$/i.test(e.name)) {
-      const inputs = reads(events, e).filter((r) => r.name === e.name);
+    } else if (binding) {
+      const inputs = reads(events, e).filter(
+        (r) => sources.get(r.step) === binding,
+      );
       // A branchless relaxation writes even when the previous distance wins.
       // The first such write may read an initial value from the declaration.
       const previous =
@@ -88,6 +142,7 @@ export function searchPath(
       link(e.value - offset, v);
     }
   }
+  const { order, visited, parent, distance } = state;
   const path: number[] = [],
     seen = new Set<number>();
   let v: number | undefined = target;

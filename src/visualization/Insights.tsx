@@ -20,7 +20,7 @@ export const insightIds = new Set([
   "inside",
 ]);
 type P = { x: number; y: number };
-type Scene = {
+export type Scene = {
   id: string;
   cols: number;
   children: ReactNode[];

@@ -1,3 +1,4 @@
+import { drawMore, moreIds } from "./More";
 import { drawInsight, insightIds } from "./Insights";
 import { useId, type ReactNode } from "react";
 import { useSession } from "../store";
@@ -16,6 +17,7 @@ export const lessonIds = new Set([
   "jordan",
   "dlog",
   "primitive",
+  ...moreIds,
   ...insightIds,
   "condense",
   "twosat",
@@ -176,8 +178,8 @@ export function Lessons({
       ),
     );
   }
-  if (insightIds.has(id)) {
-    const frame = drawInsight({
+  if (insightIds.has(id) || moreIds.has(id)) {
+    const frame = (moreIds.has(id) ? drawMore : drawInsight)({
       id,
       read,
       num,

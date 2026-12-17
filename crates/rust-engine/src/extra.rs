@@ -99,7 +99,12 @@ impl Machine<'_> {
     pub(super) fn unpack(&mut self, t: &syn::PatTuple, values: &[i64]) -> Result<()> {
         self.unpack_items(t, values, false)
     }
-    fn unpack_items(&mut self, t: &syn::PatTuple, values: &[i64], borrowed: bool) -> Result<()> {
+    pub(super) fn unpack_items(
+        &mut self,
+        t: &syn::PatTuple,
+        values: &[i64],
+        borrowed: bool,
+    ) -> Result<()> {
         if t.elems.len() != values.len() {
             return Err(err(t.span(), "タプルの要素数が一致しません"));
         }

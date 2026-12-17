@@ -29,7 +29,7 @@ impl Machine<'_> {
                 id: self.sequence,
                 ..Default::default()
             });
-            self.unpack(t, row)
+            self.unpack_items(t, row, !matches!(pat, Pat::Reference(_)))
         } else if row.len() == 1 {
             self.push_shaped_item(
                 pat,

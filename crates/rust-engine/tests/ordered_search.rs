@@ -64,3 +64,13 @@ let a=vec![(1,10),(2,20)];println!("{} {}",a.binary_search_by_key(&2,|p|p.0).unw
         ["4", "1 7", "1 1"]
     );
 }
+
+#[test]
+fn borrowed_tuple_keys() {
+    assert_eq!(
+        run(
+            r#"let mut a=vec![(2,20),(1,10)];a.sort_by_key(|(x,_)|*x);println!("{}",a.binary_search_by_key(&2,|(x,_)|*x).unwrap());"#
+        ),
+        ["1"]
+    );
+}

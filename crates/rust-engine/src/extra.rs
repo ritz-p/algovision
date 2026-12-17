@@ -97,6 +97,9 @@ impl Machine<'_> {
         Ok(result)
     }
     pub(super) fn unpack(&mut self, t: &syn::PatTuple, values: &[i64]) -> Result<()> {
+        self.unpack_items(t, values, false)
+    }
+    fn unpack_items(&mut self, t: &syn::PatTuple, values: &[i64], borrowed: bool) -> Result<()> {
         if t.elems.len() != values.len() {
             return Err(err(t.span(), "タプルの要素数が一致しません"));
         }
@@ -121,7 +124,11 @@ impl Machine<'_> {
             self.bind_local(
                 name,
                 Variable {
-                    shape: Shape::Plain,
+                    shape: if borrowed && matches!(pat, Pat::Ident(_)) {
+                        Shape::Reference
+                    } else {
+                        Shape::Plain
+                    },
                     mutable,
                     value: Value::Int(v),
                     fixed: false,
@@ -306,10 +313,38 @@ impl Machine<'_> {
             }
         }
         if let Some(rows) = self.ordered_items(&f.expr)? {
+            let mut source = &*f.expr;
+            let borrowed = loop {
+                match source {
+                    Expr::Reference(_) => break true,
+                    Expr::MethodCall(m) if m.method == "rev" => source = &m.receiver,
+                    Expr::MethodCall(m) => break m.method != "into_iter" && m.method != "copied",
+                    _ => break false,
+                }
+            };
             self.emit(f.span(), Action::LoopStarted { depth: 1 })?;
             for row in rows {
                 self.emit(f.span(), Action::LoopIteration)?;
-                if row.len() == 1 {
+                if borrowed && matches!(&*f.pat, Pat::Tuple(_) | Pat::Ident(_)) {
+                    if let Pat::Tuple(t) = &*f.pat {
+                        self.sequence += 1;
+                        self.frames.push(Frame {
+                            id: self.sequence,
+                            ..Default::default()
+                        });
+                        self.unpack_items(t, &row, true)?;
+                    } else if row.len() == 1 {
+                        self.push_shaped_item(&f.pat, Value::Int(row[0]), Shape::Reference)?;
+                    } else {
+                        self.pair_body(&f.pat, row, &f.body)?;
+                        if self.end_iteration() {
+                            break;
+                        }
+                        continue;
+                    }
+                    self.block(&f.body, false)?;
+                    self.leave_binding(f.span())?;
+                } else if row.len() == 1 {
                     self.scoped(&f.body, Some((&f.pat, row[0], None)), false)?;
                 } else {
                     self.pair_body(&f.pat, row, &f.body)?;

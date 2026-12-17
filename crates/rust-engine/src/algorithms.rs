@@ -179,15 +179,23 @@ impl Machine<'_> {
         } else {
             Some(closure(&m.args[usize::from(key)], 1)?)
         };
-        let width = match self.variable(&name, s)?.shape {
-            Shape::Plain | Shape::Reference => 1,
-            Shape::TupleVec(w) if c.is_some() => w,
-            _ => return Err(err(s, "探索には整列した整数配列が必要です")),
+        let var = self.variable(&name, s)?;
+        let (len, matrix, width) = match (&var.value, &var.shape) {
+            (Value::Array(a), Shape::Plain | Shape::Reference) => (a.len(), false, 1),
+            (Value::Array(a), Shape::TupleVec(w)) if c.is_some() => (a.len() / w, false, *w),
+            (Value::Matrix { data, cols }, Shape::Pairs | Shape::Tuples | Shape::Plain)
+                if c.is_some() =>
+            {
+                (data.len() / cols, true, *cols)
+            }
+            _ => return Err(err(s, "探索には整列した整数またはタプル配列が必要です")),
         };
-        let (mut lo, mut hi) = (0, self.array(&name, s)?.len() / width);
+        let (mut lo, mut hi) = (0, len);
         while lo < hi {
             let mid = (lo + hi) / 2;
-            let row = if width == 1 {
+            let row = if matrix {
+                self.tuple_row(&name, mid, s)?
+            } else if width == 1 {
                 vec![self.iter_read(&name, mid, s)?]
             } else {
                 self.sequence_tuple(&name, mid, s)?

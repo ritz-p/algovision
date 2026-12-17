@@ -52,3 +52,15 @@ for p in (0..10).permutations(10){println!("{}",p[9]);break;}
         ["[1, 2]", "[1, 3]", "[2, 3]", "12 1 0", "9"]
     );
 }
+
+#[test]
+fn borrowed_items_and_matrix_search() {
+    assert_eq!(
+        run(r#"
+let mut s=BTreeSet::new();s.insert(4);for x in s.iter(){println!("{}",*x);}
+let mut m=BTreeMap::new();m.insert(1,7);for (k,v) in &m{println!("{} {}",*k,*v);}
+let a=vec![(1,10),(2,20)];println!("{} {}",a.binary_search_by_key(&2,|p|p.0).unwrap(),a.partition_point(|p|p.1<15));
+"#),
+        ["4", "1 7", "1 1"]
+    );
+}

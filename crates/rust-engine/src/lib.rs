@@ -116,6 +116,8 @@ struct Machine<'a> {
     links: HashMap<String, Vec<usize>>,
     records: HashMap<String, Vec<String>>,
     functions: HashMap<String, &'a syn::ItemFn>,
+    local_functions: calls::LocalFunctions<'a>,
+    call_blocks: HashMap<usize, &'a syn::Block>,
     calls: Vec<usize>,
     base: usize,
     control: Option<Control>,
@@ -468,6 +470,8 @@ fn run(
         links: recursive::definitions(&file),
         records,
         functions,
+        local_functions: calls::LocalFunctions::collect(&file)?,
+        call_blocks: HashMap::from([(0, &*main.block)]),
         calls: vec![],
         base: 0,
         returning: None,
@@ -505,7 +509,7 @@ fn run(
         p.capture(&vm.frames);
         *profile = Some(p);
     } else {
-        inference::annotate(&vm.functions, &mut vm.events);
+        inference::annotate(&vm.call_blocks, &mut vm.events);
         vector_record::label_trace(&mut vm.events, &labels);
     }
     Ok(vm.events)

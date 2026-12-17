@@ -104,57 +104,113 @@ pub fn definitions(file: &syn::File) -> Result<HashMap<String, &ItemFn>> {
                 "未対応: トップレベルには関数のみ定義できます",
             ));
         };
-        let sig = &f.sig;
-        let name = sig.ident.to_string();
-        if name.len() > 80
-            || sig.asyncness.is_some()
-            || sig.unsafety.is_some()
-            || sig.constness.is_some()
-            || sig.abi.is_some()
-            || sig.variadic.is_some()
-            || !sig.generics.params.is_empty()
-            || sig.generics.where_clause.is_some()
-            || !f.attrs.is_empty()
-            || !file.attrs.is_empty()
-        {
-            return Err(err(sig.span(), "未対応の関数定義です"));
-        }
-        if name == "main" && (!sig.inputs.is_empty() || !matches!(sig.output, ReturnType::Default))
-        {
-            return Err(err(sig.span(), "main に引数と戻り値は指定できません"));
-        }
-        if let ReturnType::Type(_, t) = &sig.output {
-            kind(t)?;
-        }
-        let mut names = std::collections::HashSet::new();
-        for arg in &sig.inputs {
-            let FnArg::Typed(p) = arg else {
-                return Err(err(arg.span(), "未対応の引数です"));
-            };
-            let (n, _) = binding(&p.pat)?;
-            if n.len() > 80 || !names.insert(n) {
-                return Err(err(arg.span(), "引数名が重複しているか長すぎます"));
-            }
-            if let Type::Reference(r) = &*p.ty {
-                referenced(r)?;
-            } else {
-                kind(&p.ty)?;
-            }
+        let name = validate(f)?;
+        if !file.attrs.is_empty() {
+            return Err(err(file.span(), "未対応の関数定義です"));
         }
         if defs.insert(name, f).is_some() {
-            return Err(err(sig.span(), "関数名が重複しています"));
+            return Err(err(f.sig.span(), "関数名が重複しています"));
         }
     }
     Ok(defs)
 }
 
+fn validate(f: &ItemFn) -> Result<String> {
+    let sig = &f.sig;
+    let name = sig.ident.to_string();
+    if name.len() > 80
+        || sig.asyncness.is_some()
+        || sig.unsafety.is_some()
+        || sig.constness.is_some()
+        || sig.abi.is_some()
+        || sig.variadic.is_some()
+        || !sig.generics.params.is_empty()
+        || sig.generics.where_clause.is_some()
+        || !f.attrs.is_empty()
+    {
+        return Err(err(sig.span(), "未対応の関数定義です"));
+    }
+    if name == "main" && (!sig.inputs.is_empty() || !matches!(sig.output, ReturnType::Default)) {
+        return Err(err(sig.span(), "main に引数と戻り値は指定できません"));
+    }
+    if let ReturnType::Type(_, t) = &sig.output {
+        kind(t)?;
+    }
+    let mut names = std::collections::HashSet::new();
+    for arg in &sig.inputs {
+        let FnArg::Typed(p) = arg else {
+            return Err(err(arg.span(), "未対応の引数です"));
+        };
+        let (n, _) = binding(&p.pat)?;
+        if n.len() > 80 || !names.insert(n) {
+            return Err(err(arg.span(), "引数名が重複しているか長すぎます"));
+        }
+        if let Type::Reference(r) = &*p.ty {
+            referenced(r)?;
+        } else {
+            kind(&p.ty)?;
+        }
+    }
+
+    Ok(name)
+}
+
+// A block item is visible throughout its lexical block, including in macro
+// arguments parsed later. Never look it up through the dynamic caller stack.
+#[derive(Default)]
+pub(super) struct LocalFunctions<'a> {
+    scopes: Vec<(std::ops::Range<usize>, HashMap<String, &'a ItemFn>)>,
+}
+impl<'a> LocalFunctions<'a> {
+    pub fn collect(file: &'a syn::File) -> Result<Self> {
+        #[derive(Default)]
+        struct Blocks<'a>(Vec<&'a syn::Block>);
+        impl<'a> syn::visit::Visit<'a> for Blocks<'a> {
+            fn visit_block(&mut self, block: &'a syn::Block) {
+                self.0.push(block);
+                syn::visit::visit_block(self, block)
+            }
+        }
+        let mut blocks = Blocks::default();
+        syn::visit::Visit::visit_file(&mut blocks, file);
+        let mut scopes = vec![];
+        for block in blocks.0 {
+            let mut defs = HashMap::new();
+            for stmt in &block.stmts {
+                let syn::Stmt::Item(syn::Item::Fn(f)) = stmt else {
+                    continue;
+                };
+                let name = validate(f)?;
+                if name.starts_with("__av_") || name == "main" {
+                    return Err(err(f.sig.span(), "予約された関数名です"));
+                }
+                if defs.insert(name, f).is_some() {
+                    return Err(err(f.sig.span(), "同じブロックで関数名が重複しています"));
+                }
+            }
+            if !defs.is_empty() {
+                scopes.push((block.brace_token.span.join().byte_range(), defs));
+            }
+        }
+        Ok(Self { scopes })
+    }
+    fn resolve(&self, name: &str, at: Span) -> Option<&'a ItemFn> {
+        let pos = at.byte_range().start;
+        self.scopes
+            .iter()
+            .rev()
+            .filter(|(range, _)| range.contains(&pos))
+            .find_map(|(_, defs)| defs.get(name).copied())
+    }
+}
 impl Machine<'_> {
     pub fn call(&mut self, c: &syn::ExprCall) -> Result<Option<Value>> {
         let s = c.span();
         let function = ident(&c.func)?;
-        let f = *self
-            .functions
-            .get(&function)
+        let f = self
+            .local_functions
+            .resolve(&function, c.func.span())
+            .or_else(|| self.functions.get(&function).copied())
             .ok_or_else(|| err(s, format!("未定義の関数です: {function}")))?;
         if function == "main" {
             return Err(err(s, "main は呼び出せません"));
@@ -309,6 +365,9 @@ impl Machine<'_> {
         frame.id = id;
         self.frames.push(frame);
         self.calls.push(id);
+        if self.profile.is_none() {
+            self.call_blocks.insert(id, &f.block);
+        }
         self.emit(
             s,
             Action::FunctionEntered {

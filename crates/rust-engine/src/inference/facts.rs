@@ -82,6 +82,8 @@ pub(super) struct Facts<'a> {
     pub declarations: std::collections::HashMap<String, usize>,
 }
 impl<'a> Visit<'a> for Facts<'a> {
+    // Nested function bodies have their own independent groups.
+    fn visit_item_fn(&mut self, _: &'a syn::ItemFn) {}
     fn visit_expr(&mut self, e: &'a Expr) {
         use syn::spanned::Spanned;
         if matches!(e, Expr::Assign(_) | Expr::Binary(_) | Expr::MethodCall(_)) {

@@ -141,3 +141,22 @@ if let Some((x,y))=s.pop_first(){println!("{}",x+y);}
     );
     assert!(execute("use std::collections::BTreeSet;fn main(){let mut s=BTreeSet::from([(1,2)]);if let Some((x,y))=s.pop_first(){let z=*x;}}").is_err());
 }
+
+#[test]
+fn borrowed_set_loops_keep_the_tuple_reference() {
+    assert_eq!(
+        run(r#"
+let s=BTreeSet::from([(1,2)]);
+for p in &s{println!("{:?}",*p);}
+for p in s.iter(){let (x,y)=p;println!("{}",*x+*y);}
+for p in s.range((0,0)..){println!("{:?}",*p);}
+for p in s.iter().copied(){println!("{}",p.1);}
+for p in s{println!("{}",p.0);}
+"#),
+        ["(1, 2)", "3", "(1, 2)", "2", "1"]
+    );
+    for source in ["s.iter().copied()", "s"] {
+        let src=format!("use std::collections::BTreeSet;fn main(){{let s=BTreeSet::from([(1,2)]);for p in {source}{{let x=*p;}}}}");
+        assert!(execute(&src).is_err());
+    }
+}

@@ -108,3 +108,14 @@ println!("{} {} {} {a:?}",a.len(),init().len(),init().is_empty());}
         ["2 1 false {(1, 2), (3, 4)}"]
     );
 }
+
+#[test]
+fn forward_tuple_lookup_to_borrowed_helper() {
+    assert_eq!(
+        run(r#"use std::collections::BTreeSet;
+    fn sum(p:&(i32,i32))->i32{p.0+p.1}
+    fn main(){let s=BTreeSet::from([(2,3)]);let p=s.get(&(2,3)).unwrap();println!("{}",sum(p));}
+    "#),
+        ["5"]
+    );
+}

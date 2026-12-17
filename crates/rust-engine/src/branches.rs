@@ -21,9 +21,13 @@ impl Machine<'_> {
             return Err(err(s, "引数が正しくありません"));
         }
         let (v, kind) = self.eval_shaped(&m.receiver)?;
-        if kind == Shape::RefOption && op == "unwrap" {
+        if op == "unwrap" {
             if let Some(dest) = dest {
-                *dest = Shape::Reference;
+                match kind {
+                    Shape::RefOption => *dest = Shape::Reference,
+                    Shape::RefTupleOption(w) => *dest = Shape::RefTuple(w),
+                    _ => (),
+                }
             }
         }
         if let (Value::Optional(None), Shape::TupleOption(width)) = (&v, kind) {
@@ -167,6 +171,8 @@ impl Machine<'_> {
                     if t.path.is_ident("Some") && t.elems.len() == 1 =>
                 {
                     let mut pat = &t.elems[0];
+                    ref_binding = matches!(subject_kind, Shape::RefTupleOption(_))
+                        && !matches!(pat, Pat::Reference(_));
                     if let Pat::Reference(r) = pat {
                         pat = &r.pat;
                     }
@@ -235,7 +241,11 @@ impl Machine<'_> {
                     name,
                     Variable {
                         mutable,
-                        shape: Shape::Tuple(row.len()),
+                        shape: if ref_binding {
+                            Shape::RefTuple(row.len())
+                        } else {
+                            Shape::Tuple(row.len())
+                        },
                         value: Value::Array(row.clone()),
                         fixed: false,
                     },

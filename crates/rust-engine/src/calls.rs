@@ -118,6 +118,7 @@ fn checked(kind: Kind, mut v: Value, actual: &Shape, s: Span) -> Result<(Value, 
             return Err(mismatch());
         };
         if *actual == expected
+            || matches!((actual,&expected),(Shape::RefTuple(a),Shape::Tuple(b)) if a==b)
             || data.is_empty()
                 && matches!(
                     (actual, &expected),
@@ -360,8 +361,10 @@ impl Machine<'_> {
                         Expr::Reference(r) => (ident(&r.expr)?, r.mutability.is_some()),
                         Expr::Path(_)
                             if self.reference_param(&ident(e)?)
-                                || self.variable(&ident(e)?, e.span())?.shape
-                                    == Shape::Reference =>
+                                || matches!(
+                                    self.variable(&ident(e)?, e.span())?.shape,
+                                    Shape::Reference | Shape::RefTuple(_)
+                                ) =>
                         {
                             (ident(e)?, change)
                         }

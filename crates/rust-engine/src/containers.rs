@@ -25,6 +25,8 @@ pub(super) enum Shape {
     TupleDeque(usize),
     TupleVec(usize),
     TupleOption(usize),
+    RefTupleOption(usize),
+    RefTuple(usize),
     Heap,
     MinPairs,
     Set,
@@ -74,7 +76,7 @@ impl Shape {
             ),
             Self::OrderedSet(_) => ("cells", "昇順の集合", "BTreeSet", "".into()),
             Self::Set => ("cells", "HashSet の重複しない要素", "HashSet", "".into()),
-            Self::Tuple(n) => (
+            Self::Tuple(n) | Self::RefTuple(n) => (
                 "record",
                 "タプルの位置フィールド",
                 "tuple",
@@ -378,7 +380,7 @@ impl Machine<'_> {
     pub fn field(&self, f: &syn::ExprField) -> Result<(String, usize)> {
         let n = ident(&f.base)?;
         let s = f.span();
-        if let (Shape::Tuple(len), syn::Member::Unnamed(i)) =
+        if let (Shape::Tuple(len) | Shape::RefTuple(len), syn::Member::Unnamed(i)) =
             (&self.variable(&n, s)?.shape, &f.member)
         {
             if (i.index as usize) < *len {

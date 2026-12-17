@@ -301,3 +301,47 @@ fn record_methods_take_precedence_over_collection_builtins() {
         .collect();
     assert_eq!(outputs, ["5", "16"]);
 }
+
+#[test]
+fn stored_map_lookup_keeps_the_value_and_key_origins() {
+    for map in ["BTreeMap", "HashMap"] {
+        let events = execute(&format!(
+            r#"use std::collections::{map};
+            fn main() {{
+                let mut m={map}::new();
+                m.insert(1,7);
+                let k=1;
+                let p=m.get(&k);
+                println!("{{}}",p.unwrap());
+                let q=m.get(&2);
+                println!("{{}}",q.is_none());
+            }}"#
+        ))
+        .unwrap();
+        let reads: Vec<_> = events
+            .iter()
+            .filter(|e| matches!(&e.action,Action::ArrayRead{name,..} if name=="m"))
+            .collect();
+        assert_eq!(reads.len(), 1, "{map}");
+        let read = reads[0];
+        let data = &read.flow.as_ref().unwrap().data;
+        assert_eq!(data.inputs.len(), 1);
+        let value = data.inputs[0];
+        assert_eq!(value.index, Some(1));
+        assert!(
+            matches!(&events[value.step-1].action,Action::VariableChanged{name,..} if name=="m")
+        );
+        assert_eq!(data.indices.len(), 1);
+        let key = data.indices[0];
+        assert!(
+            matches!(&events[key.step-1].action,Action::VariableDeclared{name,..} if name=="k")
+        );
+        let stored = events
+            .iter()
+            .find(|e| matches!(&e.action,Action::VariableDeclared{name,..} if name=="p"))
+            .unwrap();
+        let inputs = &stored.flow.as_ref().unwrap().data.inputs;
+        assert!(inputs.contains(&key));
+        assert!(inputs.iter().any(|origin| origin.step == read.step));
+    }
+}

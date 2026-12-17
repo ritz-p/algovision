@@ -34,12 +34,33 @@
 |参照引数|整数、bool、整数の Vec とスライス。例は fn inc(x: &mut i32) { *x += 1; }、fn update(a: &mut [i32]) { a[0] += 1; }。呼び出し時は &変数、&mut 変数 を明示。受け取った参照引数はその名前で次の関数へ渡せる。スライスは長さ固定。可変参照を含む同じ変数の重複指定を拒否。呼び出し中は引数の値を記録し、復帰時に変更分を呼び出し元に反映|
 |構造体|トップレベルで struct Visit { id: i32, count: i32 } のように 1 ～ 64 個の名前付き整数フィールドを宣言。let mut item = Visit { id: 1, count: 0 }; item.count += 1; のように初期化・読み書きする。構造体型を通常の関数に値渡しする操作は対象外|
 |HashMap|let mut m = HashMap::new(); で整数キーと整数値の表を作成。最大 512 組。m.insert(k,v);、m[&k]、*m.get(&k).unwrap()、m.contains_key(&k)、m.remove(&k);、m.remove(&k).unwrap()、len、is_empty。履歴にはキーと値の順に交互に格納|
-|VecDeque|let mut q = VecDeque::new(); で作成。整数 1,024 個まで。push_front、push_back、pop_front、pop_back、front、back、len、is_empty、添字アクセス。取り出した整数を使うときは q.pop_front().unwrap() または while let Some(x) = q.pop_front() { … }。pop_back も同様。空の取り出しに unwrap を使うと診断を表示|
+|VecDeque|let mut q = VecDeque::new(); で作成。整数 1,024 個または整数ペア 512 組まで。push_front、push_back、pop_front、pop_back、front、back、len、is_empty、添字アクセス。取り出した値を使うときは q.pop_front().unwrap() または while let Some(x) = q.pop_front() { … }。pop_back も同様。空の取り出しに unwrap を使うと診断を表示|
 |BinaryHeap|整数の最大ヒープ。BinaryHeap::new()、push、pop、pop().unwrap()、*h.peek().unwrap()、while let Some(x) = h.pop()、len、is_empty。空の unwrap は診断。内部のヒープ配列を木で描画|
 |HashSet|整数の集合。HashSet::new()、insert(x)、remove(&x)、contains(&x)、len、is_empty。挿入と削除は変更があれば true。表示順は挿入順。ヒープと集合はそれぞれ 1,024 要素まで|
 |タプル|1 ～ 64 個の整数のローカル変数。let mut pair = (2,3)、pair.0、pair.1 += 1、let (x,y) = pair。入れ子やタプル型の引数・戻り値は対象外|
 |イテレータ|整数配列・Vec・VecDeque の for、&a、iter()、into_iter()、copied()、cloned()、rev()、末尾の enumerate() と (i,x) の束縛。iter().sum::<i32>()、iter().count() に対応。要素は整数値として扱い、反復中の変更は想定しない|
 |use|標準入力用の std::io、proconio::input、proconio::marker の一部。std::cmp::Reverse と std::collections の HashMap、VecDeque、BinaryHeap、HashSet。コレクションは波括弧でまとめてもよい。外部モジュールのロードは行わない|
+
+### VecDeque で座標を扱う
+
+```rust
+use std::collections::VecDeque;
+
+fn main() {
+    let mut q = VecDeque::new();
+    q.push_back((0, 1));
+    q.push_front((2, 3));
+    while let Some((x, y)) = q.pop_front() {
+        println!("{x} {y}");
+    }
+}
+```
+
+上の例では `2 3`、`0 1` の順に表示します。`let mut q: VecDeque<(usize, usize)> = VecDeque::new();` も使えます。型の指定がなければ最初の追加で整数かペアかが決まり、空に戻しても混在できません。
+
+- `q.len()` とキュー画面はペアを 1 要素として数えます。`let (x, y) = q.pop_back().unwrap();`、`q.front().unwrap().0`、`q[i].1`、`for &(x, y) in &q` に対応します。
+- 履歴は各ペアを隣り合う整数 2 個として保持し、追加・削除は 1 回の変更として記録します。通常実行では履歴全体の容量制限が先に適用される場合があります。
+- 3 要素以上のタプル、入れ子、文字や bool を含むペアは対象外です。
 
 ### 最小ヒープと重み付き隣接リスト
 

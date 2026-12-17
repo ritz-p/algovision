@@ -484,6 +484,9 @@ impl Machine<'_> {
                     | Shape::Chars
                     | Shape::Pairs
                     | Shape::Tuples
+                    | Shape::Deque
+                    | Shape::EmptyDeque
+                    | Shape::PairDeque
                     | Shape::Segments(..) => true,
                     _ => false,
                 };
@@ -540,7 +543,9 @@ impl Machine<'_> {
                         self.eval(&u.expr)
                     }
 
-                    Expr::MethodCall(m) if m.method == "unwrap" => self.eval(&u.expr),
+                    Expr::MethodCall(m) if m.method == "unwrap" => {
+                        self.eval_into(&u.expr, None, shape)
+                    }
                     _ => Err(err(s, "参照引数が必要です")),
                 },
                 syn::UnOp::Neg(_) => Ok(Value::Int(-self.integer(&u.expr)?)),
@@ -615,10 +620,28 @@ impl Machine<'_> {
                 if let Some(v) = self.tree_field(f)? {
                     return Ok(v);
                 }
+                if let syn::Member::Unnamed(field) = &f.member {
+                    if let Expr::MethodCall(m) = &*f.base {
+                        if m.method == "unwrap" {
+                            let (Value::Array(pair), Shape::Tuple(2)) =
+                                self.eval_shaped(&f.base)?
+                            else {
+                                return Err(err(s, "整数ペアが必要です"));
+                            };
+                            return pair
+                                .get(field.index as usize)
+                                .copied()
+                                .map(Value::Int)
+                                .ok_or_else(|| err(s, "ペアのフィールドは .0 または .1 です"));
+                        }
+                    }
+                }
                 if let Expr::Index(row) = &*f.base {
                     let ((name, index), address) =
                         self.address_inputs(|vm| vm.row_field(row, &f.member))?;
-                    let Value::Matrix { data, .. } = &self.variable(&name, s)?.value else {
+                    let (Value::Matrix { data, .. } | Value::Array(data)) =
+                        &self.variable(&name, s)?.value
+                    else {
                         unreachable!()
                     };
                     let value = data[index];
@@ -635,6 +658,15 @@ impl Machine<'_> {
                 Ok(Value::Int(value))
             }
             Expr::Index(i) => {
+                if let Ok(name) = ident(&i.expr) {
+                    if self.variable(&name, s)?.shape == Shape::PairDeque {
+                        let row = self.index(&i.index)?;
+                        if let Some(dest) = shape {
+                            *dest = Shape::Tuple(2);
+                        }
+                        return Ok(Value::Array(self.deque_pair(&name, row, s)?));
+                    }
+                }
                 if let Some(name) = self.segment_name(&i.expr) {
                     let r = self.index(&i.index)?;
                     return self.read_segment(&name, r, s);
@@ -670,8 +702,15 @@ impl Machine<'_> {
                 let Expr::MethodCall(inner) = &*m.receiver else {
                     return Err(err(s, "未対応の unwrap です"));
                 };
-                self.container_method(inner, true)?
-                    .ok_or_else(|| err(s, "値がありません"))
+                let value = self
+                    .container_method(inner, true)?
+                    .ok_or_else(|| err(s, "値がありません"))?;
+                if matches!(&value,Value::Array(a) if a.len()==2) {
+                    if let Some(dest) = shape {
+                        *dest = Shape::Tuple(2);
+                    }
+                }
+                Ok(value)
             }
             Expr::MethodCall(m)
                 if m.method == "is_empty"

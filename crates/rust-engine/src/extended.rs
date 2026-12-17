@@ -614,6 +614,14 @@ impl Machine<'_> {
         let s = row.span();
         let r = self.index(&row.index)?;
         let var = self.variable(&name, s)?;
+        if let (Shape::PairDeque, syn::Member::Unnamed(k), Value::Array(a)) =
+            (&var.shape, member, &var.value)
+        {
+            if k.index > 1 || r >= a.len() / 2 {
+                return Err(err(s, "整数ペアの範囲外です"));
+            }
+            return Ok((name, r * 2 + k.index as usize));
+        }
         let Value::Matrix { cols, data } = &var.value else {
             return Err(err(s, "構造体またはタプルの配列が必要です"));
         };

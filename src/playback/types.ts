@@ -68,7 +68,7 @@ type Action =
 export type Event = Action & {
   input_span?: [number, number];
   row_offsets?: number[];
-  layout?: "minPairs" | "weighted" | "chars";
+  layout?: "dequePairs" | "minPairs" | "weighted" | "chars";
   flow?: Flow;
   step: number;
   scope: number;
@@ -138,6 +138,7 @@ export function charsText(data: number[]) {
   );
 }
 export const weightedRows = "Vec<Vec<(int,int)>>";
+export const pairDeque = "VecDeque<(int,int)>";
 export const minPairHeap = "ReversePair";
 // The trace stores adjacent vertex and cost cells. Display one edge per pair.
 export function edgeLabels(row: number[]) {
@@ -158,6 +159,8 @@ export function previousText(v: Variable) {
 }
 export function variableText(v: Variable) {
   const data = v.value;
+  if (v.type === pairDeque && Array.isArray(data))
+    return "[" + edgeLabels(data).join(", ") + "]";
   if (v.type === "Vec<char>" && Array.isArray(data)) return charsText(data);
   if (v.type === "Vec<Vec<char>>" && v.cols && Array.isArray(data)) {
     const rows = [];

@@ -507,6 +507,9 @@ impl Machine<'_> {
             return self.append_text(name, m);
         }
         let shape = &self.variable(&name, s)?.shape;
+        let tuple_push = m.method == "push"
+            && m.args.len() == 1
+            && matches!(shape, Shape::TupleVec(_) | Shape::Plain);
         if matches!(shape, Shape::Plain | Shape::Reference | Shape::Chars)
             && m.args.is_empty()
             && matches!(
@@ -572,7 +575,7 @@ impl Machine<'_> {
             return Ok(());
         }
         let char_swap = *shape == Shape::Chars && m.method == "swap";
-        if !matches!(shape, Shape::Plain | Shape::Reference) && !char_swap {
+        if !matches!(shape, Shape::Plain | Shape::Reference) && !char_swap && !tuple_push {
             self.container_method(m, false)?;
             return Ok(());
         }
@@ -582,7 +585,18 @@ impl Machine<'_> {
         }
         let mut params = vec![];
         for arg in &m.args {
-            params.push(self.integer(arg)?)
+            if tuple_push {
+                let (v, kind) = self.initializer(arg)?;
+                if let (Value::Array(row), Shape::Tuple(_)) = (&v, kind) {
+                    return self.push_tuple(name, row.clone(), false, s);
+                }
+                if self.variable(&name, s)?.shape != Shape::Plain {
+                    return Err(err(s, "整数タプルが必要です"));
+                }
+                params.push(int(v, s)?);
+            } else {
+                params.push(self.integer(arg)?);
+            }
         }
         let limit = self.array_limit();
         let var = self.writable(&name, s)?;
@@ -690,6 +704,7 @@ impl Machine<'_> {
                     Value::Character(c) => c.to_string(),
                     Value::Int(i) => format!("{i:0width$}"),
                     Value::Bool(b) => b.to_string(),
+                    Value::SomeTuple(row) => algovision_trace::some_tuple_label(&row),
                     Value::Optional(v) => format!("{v:?}"),
                     Value::Outcome(v) => format!("{v:?}"),
                     Value::Array(a) if shape == Shape::Bools => {
@@ -701,17 +716,14 @@ impl Machine<'_> {
                             .map(|row| row.iter().map(|x| *x != 0).collect::<Vec<_>>())
                             .collect::<Vec<_>>()
                     ),
-                    Value::Array(a) if shape == Shape::PairDeque => format!(
-                        "{:?}",
-                        a.as_chunks::<2>()
-                            .0
-                            .iter()
-                            .map(|p| (p[0], p[1]))
+                    Value::Array(a) if shape.tuple_width().is_some() => format!(
+                        "[{}]",
+                        a.chunks(shape.tuple_width().unwrap_or(1))
+                            .map(tuple_text)
                             .collect::<Vec<_>>()
+                            .join(", ")
                     ),
-                    Value::Array(a) if shape == Shape::Tuple(2) && a.len() == 2 => {
-                        format!("({}, {})", a[0], a[1])
-                    }
+                    Value::Array(a) if matches!(shape, Shape::Tuple(_)) => tuple_text(&a),
                     Value::Array(a) => {
                         Self::segment_debug(&shape, &a).unwrap_or_else(|| format!("{a:?}"))
                     }
@@ -784,4 +796,14 @@ impl Machine<'_> {
             m.path.is_ident("print"),
         )
     }
+}
+
+fn tuple_text(row: &[i64]) -> String {
+    format!(
+        "({})",
+        row.iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
 }

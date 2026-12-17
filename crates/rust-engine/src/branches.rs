@@ -18,6 +18,9 @@ impl Machine<'_> {
         }
         let v = self.eval(&m.receiver)?;
         let value = match (v, op.as_str()) {
+            (Value::SomeTuple(row), "unwrap") => return Ok(Value::Array(row)),
+            (Value::SomeTuple(_), "is_some") => return Ok(Value::Bool(true)),
+            (Value::SomeTuple(_), "is_none") => return Ok(Value::Bool(false)),
             (Value::Optional(x), "ok_or") => {
                 return Ok(Value::Outcome(x.ok_or(self.integer(&m.args[0])?)))
             }
@@ -101,6 +104,7 @@ impl Machine<'_> {
         for arm in &m.arms {
             let s = arm.pat.span();
             let mut bind = Vec::new();
+            let mut tuple_bind = None;
             let result = match (&arm.pat, &subject) {
                 (Pat::Wild(_), _) => true,
                 (Pat::Tuple(t), Value::Array(items)) if tuple && t.elems.len() == items.len() => {
@@ -120,6 +124,34 @@ impl Machine<'_> {
                 }
                 (p @ (Pat::Range(_) | Pat::Or(_)), Value::Int(x)) => self.integer_pattern(p, *x)?,
                 (Pat::Lit(l), _) => self.eval(&Expr::Lit(l.clone()))? == subject,
+                (Pat::Ident(id), Value::SomeTuple(_)) if id.ident == "None" => false,
+                (Pat::TupleStruct(t), Value::SomeTuple(row))
+                    if t.path.is_ident("Some") && t.elems.len() == 1 =>
+                {
+                    let mut pat = &t.elems[0];
+                    if let Pat::Reference(r) = pat {
+                        pat = &r.pat;
+                    }
+                    match pat {
+                        Pat::Wild(_) => true,
+                        Pat::Ident(_) => {
+                            tuple_bind = Some((binding(pat)?, row));
+                            true
+                        }
+                        Pat::Tuple(parts) if parts.elems.len() == row.len() => {
+                            let mut yes = true;
+                            for (p, &x) in parts.elems.iter().zip(row) {
+                                match p {
+                                    Pat::Wild(_) => (),
+                                    Pat::Ident(_) => bind.push((binding(p)?, x)),
+                                    _ => yes &= self.integer_pattern(p, x)?,
+                                }
+                            }
+                            yes
+                        }
+                        _ => return Err(err(s, "タプルのフィールド数が一致しません")),
+                    }
+                }
                 (Pat::Ident(id), Value::Optional(x)) if id.ident == "None" => x.is_none(),
                 (Pat::TupleStruct(t), _) if t.elems.len() == 1 => {
                     let value = match &subject {
@@ -152,7 +184,19 @@ impl Machine<'_> {
                 id,
                 ..Default::default()
             });
-            let bound = !bind.is_empty();
+            let bound = !bind.is_empty() || tuple_bind.is_some();
+            if let Some(((name, mutable), row)) = tuple_bind {
+                self.declare(
+                    name,
+                    Variable {
+                        mutable,
+                        shape: Shape::Tuple(row.len()),
+                        value: Value::Array(row.clone()),
+                        fixed: false,
+                    },
+                    s,
+                )?;
+            }
             for ((name, mutable), x) in bind {
                 self.declare(
                     name,

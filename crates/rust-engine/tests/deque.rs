@@ -87,7 +87,7 @@ fn reject_mixed_invalid_and_empty_values() {
         "let mut q=VecDeque::new(); q.push_back(1);q.pop_front();q.push_back((2,3));",
         "let mut q:VecDeque<i32>=VecDeque::new(); q.push_back((1,2));",
         "let mut q=VecDeque::<(usize,usize)>::new(); q.push_back(1);",
-        "let mut q=VecDeque::new(); q.push_back((1,2,3));",
+        "let mut q=VecDeque::new(); q.push_back((1,2,3,4,5));",
         "let mut q=VecDeque::new(); q.push_back([1,2]);",
         "let mut q=VecDeque::new(); q.push_back((1,false));",
         "let mut q=VecDeque::new(); q.push_back((1,2));let x=q[1];",

@@ -18,7 +18,8 @@ pub(super) enum Shape {
     Map,
     EmptyDeque,
     Deque,
-    PairDeque,
+    TupleDeque(usize),
+    TupleVec(usize),
     Heap,
     MinPairs,
     Set,
@@ -63,7 +64,29 @@ impl Shape {
                 (0..*n).map(|i| i.to_string()).collect::<Vec<_>>().join(","),
             ),
             Self::Map => ("record", "HashMap のキーと値", "HashMap", "".into()),
-            Self::PairDeque => (
+            Self::TupleVec(w) => (
+                "list",
+                "整数タプルの配列",
+                match w {
+                    2 => "Vec<(int,int)>",
+                    3 => "Vec<(int,int,int)>",
+                    _ => "Vec<(int,int,int,int)>",
+                },
+                "".into(),
+            ),
+            Self::TupleDeque(3) => (
+                "queue",
+                "整数タプルの先頭と末尾",
+                "VecDeque<(int,int,int)>",
+                "".into(),
+            ),
+            Self::TupleDeque(4) => (
+                "queue",
+                "整数タプルの先頭と末尾",
+                "VecDeque<(int,int,int,int)>",
+                "".into(),
+            ),
+            Self::TupleDeque(_) => (
                 "queue",
                 "整数ペアの先頭と末尾",
                 "VecDeque<(int,int)>",
@@ -471,8 +494,8 @@ impl Machine<'_> {
                 if pop {
                     self.writable(&name, s)?;
                 }
-                if shape == Shape::PairDeque {
-                    return self.deque_pair_end(name, op.ends_with("front"), pop, unwrap, s);
+                if shape.tuple_width().is_some() {
+                    return self.sequence_tuple_end(name, op.ends_with("front"), pop, unwrap, s);
                 }
                 let a = self.array(&name, s)?;
                 if a.is_empty() {

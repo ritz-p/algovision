@@ -488,7 +488,9 @@ impl Machine<'_> {
                     | Shape::Tuples
                     | Shape::Deque
                     | Shape::EmptyDeque
-                    | Shape::PairDeque
+                    | Shape::TupleDeque(_)
+                    | Shape::TupleVec(_)
+                    | Shape::Bools
                     | Shape::Segments(..) => true,
                     _ => false,
                 };
@@ -562,7 +564,13 @@ impl Machine<'_> {
                 if c.args.len() != 1 {
                     return Err(err(s, "整数の引数が必要です"));
                 }
-                let v = self.integer(&c.args[0])?;
+                let (value, kind) = self.initializer(&c.args[0])?;
+                if ident(&c.func)? == "Some" && matches!(kind, Shape::Tuple(_)) {
+                    if let Value::Array(row) = value {
+                        return Ok(Value::SomeTuple(row));
+                    }
+                }
+                let v = int(value, s)?;
                 Ok(match ident(&c.func)?.as_str() {
                     "Some" => Value::Optional(Some(v)),
                     "Ok" => Value::Outcome(Ok(v)),
@@ -586,7 +594,11 @@ impl Machine<'_> {
                 ) && !(m.method == "unwrap"
                     && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"map"|"map_err"|"and_then"|"find"|"reduce"|"ok"|"ok_or"|"err"|"min"|"max"))) =>
             {
-                self.variant_method(m)
+                let value = self.variant_method(m)?;
+                if let (Value::Array(row), Some(out)) = (&value, shape) {
+                    *out = Shape::Tuple(row.len());
+                }
+                Ok(value)
             }
             Expr::Path(_) => {
                 let name = ident(e)?;
@@ -625,7 +637,7 @@ impl Machine<'_> {
                 if let syn::Member::Unnamed(field) = &f.member {
                     if let Expr::MethodCall(m) = &*f.base {
                         if m.method == "unwrap" {
-                            let (Value::Array(pair), Shape::Tuple(2)) =
+                            let (Value::Array(pair), Shape::Tuple(_)) =
                                 self.eval_shaped(&f.base)?
                             else {
                                 return Err(err(s, "整数ペアが必要です"));
@@ -634,7 +646,7 @@ impl Machine<'_> {
                                 .get(field.index as usize)
                                 .copied()
                                 .map(Value::Int)
-                                .ok_or_else(|| err(s, "ペアのフィールドは .0 または .1 です"));
+                                .ok_or_else(|| err(s, "タプルのフィールドが範囲外です"));
                         }
                     }
                 }
@@ -661,12 +673,12 @@ impl Machine<'_> {
             }
             Expr::Index(i) => {
                 if let Ok(name) = ident(&i.expr) {
-                    if self.variable(&name, s)?.shape == Shape::PairDeque {
+                    if let Some(width) = self.variable(&name, s)?.shape.tuple_width() {
                         let row = self.index(&i.index)?;
                         if let Some(dest) = shape {
-                            *dest = Shape::Tuple(2);
+                            *dest = Shape::Tuple(width);
                         }
-                        return Ok(Value::Array(self.deque_pair(&name, row, s)?));
+                        return Ok(Value::Array(self.sequence_tuple(&name, row, s)?));
                     }
                 }
                 if let Some(name) = self.segment_name(&i.expr) {
@@ -704,6 +716,26 @@ impl Machine<'_> {
             {
                 self.reduce(m)
             }
+            Expr::MethodCall(m)
+                if matches!(
+                    m.method.to_string().as_str(),
+                    "pop_front" | "pop_back" | "front" | "back"
+                ) && m.args.is_empty() =>
+            {
+                let n = ident(&m.receiver)?;
+                if !self.variable(&n, s)?.shape.is_deque() {
+                    return Err(err(s, "VecDeque が必要です"));
+                }
+                if self.array(&n, s)?.is_empty() {
+                    self.container_method(m, false)?;
+                    return Ok(Value::Optional(None));
+                }
+                match self.container_method(m, true)? {
+                    Some(Value::Array(row)) => Ok(Value::SomeTuple(row)),
+                    Some(Value::Int(x)) => Ok(Value::Optional(Some(x))),
+                    _ => Err(err(s, "キューの要素型が不正です")),
+                }
+            }
             Expr::MethodCall(m) if m.method == "unwrap" && m.args.is_empty() => {
                 let Expr::MethodCall(inner) = &*m.receiver else {
                     return Err(err(s, "未対応の unwrap です"));
@@ -711,9 +743,9 @@ impl Machine<'_> {
                 let value = self
                     .container_method(inner, true)?
                     .ok_or_else(|| err(s, "値がありません"))?;
-                if matches!(&value,Value::Array(a) if a.len()==2) {
+                if let Value::Array(a) = &value {
                     if let Some(dest) = shape {
-                        *dest = Shape::Tuple(2);
+                        *dest = Shape::Tuple(a.len());
                     }
                 }
                 Ok(value)

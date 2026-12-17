@@ -1,6 +1,7 @@
 import {
   edgeLabels,
-  pairDeque,
+  tupleWidth,
+  sequenceType,
   format,
   charText,
   charsText,
@@ -80,8 +81,13 @@ export function detail(e: Event) {
     case "ConditionEvaluated":
       return String(e.result);
     case "ArrayCreated":
-      if (e.hint?.fields.kind === pairDeque && Array.isArray(e.value))
-        return e.name + " = [" + edgeLabels(e.value).join(", ") + "]";
+      if (tupleWidth(e.hint?.fields.kind) > 1 && Array.isArray(e.value))
+        return (
+          e.name +
+          " = [" +
+          edgeLabels(e.value, tupleWidth(e.hint?.fields.kind)).join(", ") +
+          "]"
+        );
       if (e.hint?.fields.kind === "Vec<bool>" && Array.isArray(e.value))
         return e.name + " = [" + e.value.map(Boolean).join(", ") + "]";
       if (!Array.isArray(e.value))
@@ -101,8 +107,13 @@ export function detail(e: Event) {
       );
     case "VariableDeclared":
     case "VariableChanged":
-      if (e.layout === "dequePairs" && Array.isArray(e.value))
-        return e.name + " = [" + edgeLabels(e.value).join(", ") + "]";
+      if (sequenceType(e.layout) && Array.isArray(e.value))
+        return (
+          e.name +
+          " = [" +
+          edgeLabels(e.value, tupleWidth(sequenceType(e.layout))).join(", ") +
+          "]"
+        );
       return e.name + " = " + format(e.value);
     case "Output":
       return e.text;

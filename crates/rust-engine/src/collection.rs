@@ -61,7 +61,8 @@ impl Machine<'_> {
                 return Ok((name, idx));
             }
             Shape::Segments(..) => return Err(err(s, "行全体への代入は未対応です")),
-            Shape::PairDeque
+            Shape::TupleDeque(_)
+            | Shape::TupleVec(_)
             | Shape::Heap
             | Shape::MinPairs
             | Shape::Set
@@ -258,8 +259,7 @@ impl Machine<'_> {
             }
             match &var.value {
                 Value::Text(t) => t.len(),
-                Value::Array(a) if var.shape == Shape::PairDeque => a.len() / 2,
-                Value::Array(a) => a.len(),
+                Value::Array(a) => a.len() / var.shape.tuple_width().unwrap_or(1),
                 Value::Matrix { data, cols } => data.len() / cols,
                 _ => return Err(err(s, "配列が必要です")),
             }

@@ -387,3 +387,12 @@ it("print! の途中と行末、bool の更新を再生する", () => {
     events.find((e) => e.kind === "Output" && e.text === "y").step,
   );
 });
+
+it("3 要素のキューから Vec へ移すときもタプル境界を保持する", () => {
+  const events = trace(
+    "use std::collections::VecDeque;fn main(){let mut q=VecDeque::new();q.push_back((1,2,3));let mut v=Vec::new();if let Some((x,y,d))=q.pop_front(){v.push((x+d,y));}}",
+  );
+  const vars = new History(events).at(events.length).vars;
+  expect(previousText(vars.find((v) => v.name === "q"))).toBe("[(1, 2, 3)]");
+  expect(variableText(vars.find((v) => v.name === "v"))).toBe("[(4, 2)]");
+});

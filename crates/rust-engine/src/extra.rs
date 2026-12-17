@@ -204,7 +204,7 @@ impl Machine<'_> {
         }
         let n = ident(current)?;
         let kind = &self.variable(&n, e.span())?.shape;
-        if !(allow_pair_deque && *kind == Shape::PairDeque
+        if !(allow_pair_deque && kind.tuple_width().is_some()
             || matches!(
                 kind,
                 Shape::Plain
@@ -218,7 +218,9 @@ impl Machine<'_> {
             return Err(err(e.span(), "配列またはキューが必要です"));
         }
         let len = match &self.variable(&n, e.span())?.value {
-            Value::Array(data) if *kind == Shape::PairDeque => data.len() / 2,
+            Value::Array(data) if kind.tuple_width().is_some() => {
+                data.len() / kind.tuple_width().unwrap_or(1)
+            }
             Value::Matrix { data, cols } if self.variable(&n, e.span())?.shape == Shape::Tuples => {
                 data.len() / cols
             }
@@ -324,8 +326,8 @@ impl Machine<'_> {
         for (j, i) in indices.into_iter().enumerate() {
             self.pending = Inputs::default();
             self.emit(s, Action::LoopIteration)?;
-            if self.variable(&name, s)?.shape == Shape::PairDeque {
-                let values = self.deque_pair(&name, i, s)?;
+            if self.variable(&name, s)?.shape.tuple_width().is_some() {
+                let values = self.sequence_tuple(&name, i, s)?;
                 self.pair_body(&f.pat, values, &f.body)?;
             } else if self.variable(&name, s)?.shape == Shape::Tuples {
                 if indexed {

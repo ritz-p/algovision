@@ -168,6 +168,8 @@ impl VisitMut for Records {
                                 ));
                                 return;
                             }
+                            let mut names: Vec<Pat> = Vec::new();
+                            let mut values = Vec::new();
                             for f in &st.fields {
                                 let syn::Member::Named(k) = &f.member else {
                                     continue;
@@ -176,8 +178,20 @@ impl VisitMut for Records {
                                 let mut value = f.expr.clone();
                                 self.visit_expr_mut(&mut value);
                                 let change = mutable.then(|| syn::token::Mut(f.span()));
-                                b.stmts
-                                    .push(parse_quote_spanned!(f.span()=>let #change #id=#value;));
+                                names.push(parse_quote_spanned!(f.span()=> #change #id));
+                                values.push(value);
+                            }
+                            if self.locals.contains_key(&name) && values.len() > 1 {
+                                // Keep the initializers together until all reads of the outer
+                                // record are complete. Do not expose temporary names in the trace.
+                                b.stmts.push(parse_quote_spanned!(l.span()=>
+                                    let __av_vec_fields(#(#names),*) = (#(#values),*);
+                                ));
+                            } else {
+                                for (pat, value) in names.into_iter().zip(values) {
+                                    b.stmts
+                                        .push(parse_quote_spanned!(pat.span()=>let #pat=#value;));
+                                }
                             }
                             self.locals.insert(name, ty);
                             continue;

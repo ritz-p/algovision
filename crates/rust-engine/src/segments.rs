@@ -165,11 +165,14 @@ impl Machine<'_> {
                 },
             )?;
         }
-        if kind == RowKind::Text {
-            Ok(Value::Text(text(&values)))
-        } else {
-            Ok(Value::Array(values))
-        }
+        Ok(match kind {
+            RowKind::Text => Value::Text(text(&values)),
+            RowKind::Weighted => Value::Matrix {
+                data: values,
+                cols: 2,
+            },
+            _ => Value::Array(values),
+        })
     }
     pub(super) fn segment_debug(shape: &Shape, data: &[i64]) -> Option<String> {
         let Shape::Segments(kind, offsets) = shape else {
@@ -202,19 +205,17 @@ impl Machine<'_> {
             return Err(err(s, "行が必要です"));
         };
         let count = offsets.len() - 1;
-        let chars = *kind == RowKind::Chars;
+        let shape = match kind {
+            RowKind::Chars => Shape::Chars,
+            RowKind::Weighted => Shape::Pairs,
+            _ => Shape::Plain,
+        };
         self.emit(s, Action::LoopStarted { depth: 1 })?;
         for i in 0..count {
             self.pending = Inputs::default();
             self.emit(s, Action::LoopIteration)?;
             let row = self.read_segment(name, i, s)?;
-            self.push_binding(&f.pat, row)?;
-            if chars {
-                let (n, _) = binding(&f.pat)?;
-                if let Some(v) = self.frames.last_mut().and_then(|f| f.vars.get_mut(&n)) {
-                    v.shape = Shape::Chars
-                }
-            }
+            self.push_shaped_item(&f.pat, row, shape.clone())?;
             self.block(&f.body, false)?;
             self.leave_binding(f.body.brace_token.span.close())?;
             if self.end_iteration() {

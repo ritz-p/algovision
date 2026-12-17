@@ -201,6 +201,26 @@ it("別の変数に移した最小ヒープの最初の取り出しから頂点�
   expect(inspect(heap, pop.step - 1).data).toEqual([0, 1]);
   expect(inspect(heap, pop.step).message).toContain("取り出し");
 });
+it("宣言時に設定した始点距離もヒープの親の検証に使う", () => {
+  const graph = inputGraph("2 1\n0 1 7\n");
+  const run = (init) => {
+    const events = trace(`use std::cmp::Reverse;
+      use std::collections::BinaryHeap;
+      fn main() {
+        let mut g=vec![vec![];2];
+        g[0].push((1,7));
+        let mut dist=vec![${init},99];
+        let mut pq=BinaryHeap::new();
+        pq.push(Reverse((0,0)));
+        while let Some(Reverse((d,u)))=pq.pop() {
+          for &(to,cost) in &g[u] { dist[to]=d+cost; }
+        }
+      }`);
+    return searchPath(events, graph, events.length, 0, true, 1);
+  };
+  expect(run(0).path).toEqual([0, 1]);
+  expect(run(5).path).toEqual([1]);
+});
 it("ヒープからの距離と更新先の min でも、辺の重みが一致するときだけ親を復元する", () => {
   const events = trace(`use std::cmp::Reverse;
     use std::collections::BinaryHeap;

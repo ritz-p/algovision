@@ -4,9 +4,10 @@ import { reads } from "../explore/explain";
 import { trackBindings } from "./traceMaps";
 
 const distanceName = /^(dist|distance|cost)$/i;
-function newSearch(last: number) {
+function newSearch(last: number, initial: number[] = []) {
   return {
     last,
+    initial,
     parent: new Map<number, number>(),
     distance: new Map<number, number>(),
     visited: new Map<number, number>(),
@@ -85,7 +86,12 @@ export function searchPath(
           const vertex = old[1] - offset,
             cost = old[0];
           state.picked = { vertex, cost, step: e.step };
-          if (valid(vertex) && (state.distance.get(vertex) ?? cost) === cost) {
+          if (
+            valid(vertex) &&
+            (state.distance.get(vertex) ??
+              state.initial[vertex + offset] ??
+              cost) === cost
+          ) {
             state.settled.add(vertex);
             state.current = vertex;
             visit(vertex);
@@ -110,10 +116,14 @@ export function searchPath(
         const borrow = e.flow?.args?.[index]?.borrow;
         const original = borrow && caller.get(borrow.name);
         if (original) active.set(name, original);
-        else if (distanceName.test(name)) active.set(name, newSearch(e.step));
+        else if (distanceName.test(name))
+          active.set(name, newSearch(e.step, value));
       });
     } else if (e.kind === "ArrayCreated" && distanceName.test(e.name)) {
-      active.set(e.name, newSearch(e.step));
+      active.set(
+        e.name,
+        newSearch(e.step, Array.isArray(e.value) ? e.value : []),
+      );
     }
     if (
       e.kind === "FunctionEntered" ||
@@ -195,7 +205,8 @@ export function searchPath(
       else if (!candidates.length && state.picked && !e.flow?.partial) {
         const { vertex, cost } = state.picked;
         if (
-          state.distance.get(vertex) === cost &&
+          (state.distance.get(vertex) ?? state.initial[vertex + offset]) ===
+            cost &&
           g.edges.some(
             (edge) =>
               edge.weight !== undefined &&

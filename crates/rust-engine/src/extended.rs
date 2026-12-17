@@ -75,6 +75,14 @@ impl Machine<'_> {
         self.push_item(p, value, false)
     }
     fn push_item(&mut self, p: &Pat, value: Value, borrowed: bool) -> Result<()> {
+        let shape = if borrowed && matches!(p, Pat::Ident(_)) {
+            Shape::Reference
+        } else {
+            Shape::Plain
+        };
+        self.push_shaped_item(p, value, shape)
+    }
+    pub(super) fn push_shaped_item(&mut self, p: &Pat, value: Value, shape: Shape) -> Result<()> {
         let (name, mutable) = value_arg(p)?;
         self.sequence += 1;
         self.frames.push(Frame {
@@ -87,11 +95,7 @@ impl Machine<'_> {
                 value,
                 mutable,
                 fixed: false,
-                shape: if borrowed && matches!(p, Pat::Ident(_)) {
-                    Shape::Reference
-                } else {
-                    Shape::Plain
-                },
+                shape,
             },
             p.span(),
         )

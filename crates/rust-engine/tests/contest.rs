@@ -24,6 +24,36 @@ fn vector_record_methods_preserve_length_changes() {
     }
 }
 #[test]
+fn vector_record_methods_clone_owned_snapshots() {
+    verify(
+        r#"struct S { data: Vec<i32> }
+        impl S {
+            fn snapshot(&self) -> Vec<i32> { self.data.clone() }
+            fn extend(&mut self) -> Vec<i32> {
+                let mut copy = self.data.clone();
+                copy.push(8);
+                self.data[0] = 9;
+                copy
+            }
+        }
+        fn main() {
+            let mut s = S { data: vec![1, 2] };
+            let mut first = s.snapshot();
+            first[1] = 3;
+            let second = s.extend();
+            println!("{:?} {:?} {:?}", first, second, s.data);
+        }"#,
+        "",
+        "[1, 3] [1, 2, 8] [9, 2]",
+    );
+    let slice = r#"fn copy(a: &[i32]) -> Vec<i32> { a.clone() }
+        fn main() { let v = vec![1]; let result = copy(&v); }"#;
+    assert!(rust_engine::execute(slice)
+        .unwrap_err()
+        .message
+        .contains("複製"));
+}
+#[test]
 fn shadowed_record_initializers_use_the_outer_fields() {
     verify(
         r#"struct S { a: Vec<i32>, b: Vec<i32> }

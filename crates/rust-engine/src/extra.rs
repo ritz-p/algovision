@@ -332,11 +332,17 @@ impl Machine<'_> {
                     } else if row.len() == 1 {
                         self.push_shaped_item(&f.pat, Value::Int(row[0]), Shape::Reference)?;
                     } else {
-                        self.pair_body(&f.pat, row, &f.body)?;
-                        if self.end_iteration() {
-                            break;
-                        }
-                        continue;
+                        // Set iterators yield &(K1, K2, ...). A map row is instead
+                        // a tuple of references, not a reference to the row.
+                        let kind = if matches!(
+                            self.variable(&items.name, f.span())?.shape,
+                            Shape::OrderedSet(_)
+                        ) {
+                            Shape::RefTuple(row.len())
+                        } else {
+                            Shape::Tuple(row.len())
+                        };
+                        self.push_shaped_item(&f.pat, Value::Array(row), kind)?;
                     }
                     self.block(&f.body, false)?;
                     self.leave_binding(f.span())?;

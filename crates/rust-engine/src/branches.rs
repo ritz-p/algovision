@@ -135,7 +135,7 @@ impl Machine<'_> {
             || matches!(&*m.expr,Expr::Index(i) if ident(&i.expr).is_ok_and(|name|self.variable(&name,m.span()).is_ok_and(|v|v.shape==Shape::Tuples||v.shape.tuple_width().is_some())))
             || ident(&m.expr).is_ok_and(|name| {
                 self.variable(&name, m.span())
-                    .is_ok_and(|v| matches!(v.shape, Shape::Tuple(_)))
+                    .is_ok_and(|v| matches!(v.shape, Shape::Tuple(_) | Shape::RefTuple(_)))
             });
         let (subject, subject_kind) = if tuple {
             self.initializer(&m.expr)?
@@ -150,6 +150,7 @@ impl Machine<'_> {
             let result = match (&arm.pat, &subject) {
                 (Pat::Wild(_), _) => true,
                 (Pat::Tuple(t), Value::Array(items)) if tuple && t.elems.len() == items.len() => {
+                    ref_binding = matches!(subject_kind, Shape::RefTuple(_));
                     let mut yes = true;
                     for (p, &x) in t.elems.iter().zip(items) {
                         match p {

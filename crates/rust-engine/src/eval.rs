@@ -187,6 +187,9 @@ impl Machine<'_> {
     ) -> Result<(Value, Shape)> {
         let mut shape = Shape::Plain;
         let value = self.eval_into(e, hint, Some(&mut shape))?;
+        if let Value::SomeTuple(row) = &value {
+            shape = Shape::TupleOption(row.len());
+        }
         Ok((value, shape))
     }
     fn if_value(
@@ -530,6 +533,7 @@ impl Machine<'_> {
                     | Shape::EmptyDeque
                     | Shape::TupleDeque(_)
                     | Shape::TupleVec(_)
+                    | Shape::TupleOption(_)
                     | Shape::Bools
                     | Shape::Segments(..) => true,
                     _ => false,
@@ -773,6 +777,11 @@ impl Machine<'_> {
                 }
                 if self.array(&n, s)?.is_empty() {
                     self.container_method(m, false)?;
+                    if let (Some(dest), Some(width)) =
+                        (shape, self.variable(&n, s)?.shape.tuple_width())
+                    {
+                        *dest = Shape::TupleOption(width);
+                    }
                     return Ok(Value::Optional(None));
                 }
                 match self.container_method(m, true)? {

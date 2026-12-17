@@ -22,6 +22,7 @@ pub(super) enum Shape {
     Deque,
     TupleDeque(usize),
     TupleVec(usize),
+    TupleOption(usize),
     Heap,
     MinPairs,
     Set,

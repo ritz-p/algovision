@@ -71,3 +71,18 @@ let mut q=VecDeque::new();q.push_back((5,6));let t=q.pop_front().unwrap_or((0,0)
         "1 2 [(3, 4)] [(3, 4)]\n5 8 0\n"
     );
 }
+
+#[test]
+fn default_tuple_keeps_arity() {
+    let src = r#"use std::collections::VecDeque;fn main(){
+let mut p=Some((1,2));println!("{:?}",p.unwrap_or_default());p=None;println!("{:?}",p.unwrap_or_default());
+let mut q=VecDeque::new();q.push_back((1,2,3));q.pop_front();let empty=q.pop_front();
+let (a,b,c)=empty.unwrap_or_default();println!("{a} {b} {c} {:?}",q.pop_back().unwrap_or_default());
+}"#;
+    assert_eq!(
+        rust_engine::run_profile(src, "", Default::default())
+            .unwrap()
+            .output,
+        "(1, 2)\n(0, 0)\n0 0 0 (0, 0, 0)\n"
+    );
+}

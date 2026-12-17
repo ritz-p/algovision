@@ -350,3 +350,23 @@ it("計測候補の当てはまりを順位付け", () => {
     expect(fitsFor(ns, ns.map(f))[0].label).toBe(label);
   }
 });
+
+it("整数のペアをキューの一要素として記録し前後に移動できる", () => {
+  const events = trace(`use std::collections::VecDeque;
+ fn main(){
+   let mut q=VecDeque::new();
+   q.push_back((3,5));
+   q.push_front((1,2));
+   let (x,y)=q.pop_back().unwrap();
+   println!("{x} {y}");
+ }`);
+  const steps = events.filter((e) => e.layout === "dequePairs");
+  expect(steps).toHaveLength(3);
+  const h = new History(events);
+  const queue = (i) => h.at(steps[i].step).vars.find((v) => v.name === "q");
+  expect(variableText(queue(2))).toBe("[(1, 2)]");
+  expect(previousText(queue(2))).toBe("[(1, 2), (3, 5)]");
+  expect(variableText(queue(0))).toBe("[(3, 5)]");
+  expect(variableText(queue(1))).toBe("[(1, 2), (3, 5)]");
+  expect(events.find((e) => e.kind === "Output").text).toBe("3 5");
+});

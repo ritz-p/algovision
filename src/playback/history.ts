@@ -1,5 +1,11 @@
 import { indexCalls } from "./calls";
-import { weightedRows, type Event, type State, type Variable } from "./types";
+import {
+  pairDeque,
+  weightedRows,
+  type Event,
+  type State,
+  type Variable,
+} from "./types";
 
 export const initial = (): State => ({
   calls: [],
@@ -126,6 +132,7 @@ export function apply(s: State, e: Event) {
       };
       if (e.kind === "VariableChanged") {
         next.value = e.value;
+        if (e.layout === "dequePairs") next.type = pairDeque;
         if (e.layout === "weighted") next.type = weightedRows;
         if (e.layout === "minPairs")
           next.type = "BinaryHeap<Reverse<(int,int)>>";

@@ -15,7 +15,9 @@ pub(super) enum Shape {
     Segments(RowKind, Vec<usize>),
     Reference,
     Map,
+    EmptyDeque,
     Deque,
+    PairDeque,
     Heap,
     MinPairs,
     Set,
@@ -56,7 +58,15 @@ impl Shape {
                 (0..*n).map(|i| i.to_string()).collect::<Vec<_>>().join(","),
             ),
             Self::Map => ("record", "HashMap のキーと値", "HashMap", "".into()),
-            Self::Deque => ("queue", "VecDeque の先頭と末尾", "VecDeque", "".into()),
+            Self::PairDeque => (
+                "queue",
+                "整数ペアの先頭と末尾",
+                "VecDeque<(int,int)>",
+                "".into(),
+            ),
+            Self::EmptyDeque | Self::Deque => {
+                ("queue", "VecDeque の先頭と末尾", "VecDeque", "".into())
+            }
             Self::Tree(n) => (
                 "grid",
                 "各行が節点、子の列は行番号または −1",
@@ -295,7 +305,9 @@ impl Machine<'_> {
                         "BinaryHeap::new" => return Ok((Value::Array(vec![]), Shape::Heap)),
                         "HashSet::new" => return Ok((Value::Array(vec![]), Shape::Set)),
                         "HashMap::new" => return Ok((Value::Array(vec![]), Shape::Map)),
-                        "VecDeque::new" => return Ok((Value::Array(vec![]), Shape::Deque)),
+                        "VecDeque::new" => {
+                            return Ok((Value::Array(vec![]), deque::kind(&p.path)?))
+                        }
                         _ => (),
                     }
                 }
@@ -443,30 +455,9 @@ impl Machine<'_> {
                 "キーが存在しないか、get の結果に unwrap() が必要です",
             ));
         }
-        if shape == Shape::Deque {
+        if shape.is_deque() {
             if (op == "push_back" || op == "push_front") && args.len() == 1 && !unwrap {
-                let num = self.integer(&args[0])?;
-                let Value::Array(a) = &mut self.writable(&name, s)?.value else {
-                    return Err(bad());
-                };
-                if a.len() >= MAX_ARRAY {
-                    return Err(err(s, "キューは 1,024 要素までです"));
-                }
-                let action = if op == "push_back" {
-                    a.push(num);
-                    Action::ArrayWrite {
-                        name,
-                        index: a.len() - 1,
-                        value: Some(num),
-                    }
-                } else {
-                    a.insert(0, num);
-                    Action::VariableChanged {
-                        name,
-                        value: Value::Array(a.clone()),
-                    }
-                };
-                self.emit(s, action)?;
+                self.deque_push(name, &args[0], op == "push_front", s)?;
                 return Ok(None);
             }
             if args.is_empty() && matches!(op.as_str(), "pop_front" | "pop_back" | "front" | "back")
@@ -474,6 +465,9 @@ impl Machine<'_> {
                 let pop = op.starts_with("pop");
                 if pop {
                     self.writable(&name, s)?;
+                }
+                if shape == Shape::PairDeque {
+                    return self.deque_pair_end(name, op.ends_with("front"), pop, unwrap, s);
                 }
                 let a = self.array(&name, s)?;
                 if a.is_empty() {

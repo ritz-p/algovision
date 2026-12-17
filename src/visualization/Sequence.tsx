@@ -1,21 +1,27 @@
 import { changes, highlights, type ViewProps } from "./model";
 import { useSession } from "../store";
-import { cellText } from "../playback/types";
+import { cellText, edgeLabels, pairDeque } from "../playback/types";
 import { useEffect, useRef } from "react";
 
 export function Sequence({ v, mode, event, info }: ViewProps) {
   const vertical = mode === "stack";
   const list = mode === "list";
   const { animate, playing, speed } = useSession();
+  const pairs = v.type === pairDeque;
+  const items = pairs
+    ? edgeLabels(v.value)
+    : v.value.map((x) => cellText(v.type, x));
   const start =
-    mode === "queue"
+    !pairs && mode === "queue"
       ? Math.min(v.value.length, Math.max(0, info.head ?? 0))
       : 0;
   const delta =
     start && event?.kind === "VariableChanged" && event.name === info.headName
       ? { added: false, index: 0, value: v.value[start - 1] }
       : changes(v, event);
-  const high = highlights(event, v.name);
+  const high = highlights(event, v.name).map((index) =>
+    pairs ? Math.floor(index / 2) : index,
+  );
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!host.current || !delta || vertical) return;
@@ -23,7 +29,7 @@ export function Sequence({ v, mode, event, info }: ViewProps) {
   }, [delta?.added, vertical, event]);
   const outgoing =
     playing && animate && speed && delta && !delta.added ? delta : undefined;
-  const end = v.value.length - 1;
+  const end = items.length - 1;
   const label = delta
     ? delta.added
       ? vertical
@@ -45,17 +51,18 @@ export function Sequence({ v, mode, event, info }: ViewProps) {
           <span className="muted">空です</span>
         ) : (
           <div className="items">
-            {v.value.slice(start).map((value, offset) => {
+            {items.slice(start).map((value, offset) => {
               const i = start + offset;
+              const cell = pairs ? i * 2 : i;
               return (
                 <div
-                  key={v.keys?.[i] ?? i}
-                  data-watch={i}
+                  key={v.keys?.[cell] ?? cell}
+                  data-watch={cell}
                   onClick={() =>
                     useSession.getState().inspectHistory({
                       scope: v.scope,
                       name: v.name,
-                      index: i,
+                      index: cell,
                     })
                   }
                   className={"item " + (high.includes(i) ? "hot" : "")}
@@ -74,9 +81,7 @@ export function Sequence({ v, mode, event, info }: ViewProps) {
                             ? "Back"
                             : ""}
                   </small>
-                  <b title={"[" + i + "] = " + cellText(v.type, value)}>
-                    {cellText(v.type, value)}
-                  </b>
+                  <b title={"[" + i + "] = " + value}>{value}</b>
                   <span>[{i}]</span>
                   {list && i !== end && <em>→</em>}
                 </div>
@@ -95,7 +100,7 @@ export function Sequence({ v, mode, event, info }: ViewProps) {
         </div>
       )}
       <div className="sequence-note">
-        <span>{v.value.length - start} 要素</span>
+        <span>{items.length - start} 要素</span>
         {delta && (
           <strong
             key={event?.step}

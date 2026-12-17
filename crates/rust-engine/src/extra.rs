@@ -127,6 +127,10 @@ impl Machine<'_> {
     }
     // Keep the original index for ArrayRead, including reverse iteration.
     pub(super) fn iterator(&mut self, e: &Expr) -> Result<Iteration> {
+        self.iteration(e, false)
+    }
+    // Scalar pipelines must not accidentally treat the two cells as two items.
+    fn iteration(&mut self, e: &Expr, allow_pair_deque: bool) -> Result<Iteration> {
         let mut current = e;
         let mut indexed = false;
         let mut borrowed = false;
@@ -199,13 +203,22 @@ impl Machine<'_> {
             }
         }
         let n = ident(current)?;
-        if !matches!(
-            self.variable(&n, e.span())?.shape,
-            Shape::Plain | Shape::Deque | Shape::Pairs | Shape::Reference | Shape::Tuples
-        ) {
+        let kind = &self.variable(&n, e.span())?.shape;
+        if !(allow_pair_deque && *kind == Shape::PairDeque
+            || matches!(
+                kind,
+                Shape::Plain
+                    | Shape::EmptyDeque
+                    | Shape::Deque
+                    | Shape::Pairs
+                    | Shape::Reference
+                    | Shape::Tuples
+            ))
+        {
             return Err(err(e.span(), "配列またはキューが必要です"));
         }
         let len = match &self.variable(&n, e.span())?.value {
+            Value::Array(data) if *kind == Shape::PairDeque => data.len() / 2,
             Value::Matrix { data, cols } if self.variable(&n, e.span())?.shape == Shape::Tuples => {
                 data.len() / cols
             }
@@ -305,13 +318,16 @@ impl Machine<'_> {
             indices,
             indexed,
             ..
-        } = self.iterator(&f.expr)?;
+        } = self.iteration(&f.expr, true)?;
         let s = f.span();
         self.emit(s, Action::LoopStarted { depth: 1 })?;
         for (j, i) in indices.into_iter().enumerate() {
             self.pending = Inputs::default();
             self.emit(s, Action::LoopIteration)?;
-            if self.variable(&name, s)?.shape == Shape::Tuples {
+            if self.variable(&name, s)?.shape == Shape::PairDeque {
+                let values = self.deque_pair(&name, i, s)?;
+                self.pair_body(&f.pat, values, &f.body)?;
+            } else if self.variable(&name, s)?.shape == Shape::Tuples {
                 if indexed {
                     return Err(err(s, "タプル配列の enumerate は未対応です"));
                 }
@@ -379,7 +395,7 @@ impl Machine<'_> {
             indices,
             indexed,
             ..
-        } = self.iterator(&m.receiver)?;
+        } = self.iteration(&m.receiver, m.method == "count")?;
         self.note(&name, None);
         if m.method == "count" {
             return Ok(Value::Int(indices.len() as i64));

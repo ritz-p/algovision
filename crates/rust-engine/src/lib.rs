@@ -3,6 +3,7 @@ mod change;
 pub use change::{Change, Replacement};
 mod calls;
 mod containers;
+mod deque;
 mod input;
 mod iter_pairs;
 mod segments;
@@ -235,6 +236,7 @@ impl Machine<'_> {
             layout: match &a {
                 _ if char_cell => Some("chars".into()),
                 Action::VariableChanged { name, .. } => match self.variable(name, s)?.shape {
+                    Shape::PairDeque => Some("dequePairs".into()),
                     Shape::MinPairs => Some("minPairs".into()),
                     Shape::Segments(RowKind::Weighted, _) => Some("weighted".into()),
                     _ => None,

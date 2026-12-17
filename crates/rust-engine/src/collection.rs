@@ -61,9 +61,12 @@ impl Machine<'_> {
                 return Ok((name, idx));
             }
             Shape::Segments(..) => return Err(err(s, "行全体への代入は未対応です")),
-            Shape::Heap | Shape::MinPairs | Shape::Set | Shape::Tuple(_) | Shape::Record(_) => {
-                return Err(err(s, "フィールド名を指定してください"))
-            }
+            Shape::PairDeque
+            | Shape::Heap
+            | Shape::MinPairs
+            | Shape::Set
+            | Shape::Tuple(_)
+            | Shape::Record(_) => return Err(err(s, "フィールド名を指定してください")),
             _ => (),
         }
         let index = self.index(&i.index)?;
@@ -229,6 +232,7 @@ impl Machine<'_> {
             }
             match &var.value {
                 Value::Text(t) => t.len(),
+                Value::Array(a) if var.shape == Shape::PairDeque => a.len() / 2,
                 Value::Array(a) => a.len(),
                 Value::Matrix { data, cols } => data.len() / cols,
                 _ => return Err(err(s, "配列が必要です")),
@@ -241,6 +245,12 @@ impl Machine<'_> {
         let name = ident(&m.receiver)?;
         if m.args.len() != 1 {
             return Err(err(s, "remove には添字を 1 つ指定してください"));
+        }
+        if self.variable(&name, s)?.shape.is_deque() {
+            return Err(err(
+                s,
+                "キューには pop_front または pop_back を使ってください",
+            ));
         }
         if matches!(self.variable(&name, s)?.shape, Shape::Segments(..)) {
             return Err(err(

@@ -1,4 +1,11 @@
-import { format, charText, charsText, type Event } from "./types";
+import {
+  edgeLabels,
+  pairDeque,
+  format,
+  charText,
+  charsText,
+  type Event,
+} from "./types";
 export const labels = {
   FunctionEntered: "呼び出し",
   FunctionReturned: "復帰",
@@ -64,6 +71,8 @@ export function detail(e: Event) {
     case "ConditionEvaluated":
       return String(e.result);
     case "ArrayCreated":
+      if (e.hint?.fields.kind === pairDeque && Array.isArray(e.value))
+        return e.name + " = [" + edgeLabels(e.value).join(", ") + "]";
       if (!Array.isArray(e.value))
         return (
           e.name +
@@ -81,6 +90,8 @@ export function detail(e: Event) {
       );
     case "VariableDeclared":
     case "VariableChanged":
+      if (e.layout === "dequePairs" && Array.isArray(e.value))
+        return e.name + " = [" + edgeLabels(e.value).join(", ") + "]";
       return e.name + " = " + format(e.value);
     case "Output":
       return e.text;

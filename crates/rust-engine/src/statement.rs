@@ -19,7 +19,19 @@ impl Machine<'_> {
             Pat::Type(t) => stdio::type_name(&t.ty),
             _ => None,
         };
-        let (value, shape) = self.initializer_with_hint(expr, hint.as_deref())?;
+        let (value, mut shape) = self.initializer_with_hint(expr, hint.as_deref())?;
+        if shape.is_deque() {
+            if let Pat::Type(t) = pat {
+                if let syn::Type::Path(p) = &*t.ty {
+                    let declared = deque::kind(&p.path)?;
+                    if shape == Shape::EmptyDeque {
+                        shape = declared
+                    } else if declared != Shape::EmptyDeque && declared != shape {
+                        return Err(err(s, "VecDeque の要素型が一致しません"));
+                    }
+                }
+            }
+        }
         if shape == Shape::Chars
             && matches!(value, Value::Array(_))
             && matches!(pat, Pat::Type(t) if !eval::char_vec_type(&t.ty))
@@ -258,7 +270,7 @@ impl Machine<'_> {
                     return self.priority_loop(w, pat, call, &name);
                 }
                 if !(call.method == "pop" && *shape == Shape::Heap
-                    || call.method != "pop" && *shape == Shape::Deque)
+                    || call.method != "pop" && shape.is_deque())
                 {
                     return Err(err(s, "VecDeque または BinaryHeap の取り出しが必要です"));
                 }
@@ -273,11 +285,15 @@ impl Machine<'_> {
                     }
                     let outer = self.guard.replace(self.events.len());
                     self.pending = Inputs::default();
-                    let Some(Value::Int(value)) = self.container_method(call, true)? else {
+                    let Some(value) = self.container_method(call, true)? else {
                         return Err(err(s, "キューの値を取り出せません"));
                     };
                     self.emit(s, Action::LoopIteration)?;
-                    self.scoped(&w.body, Some((pat, value, None)), false)?;
+                    match value {
+                        Value::Int(v) => self.scoped(&w.body, Some((pat, v, None)), false)?,
+                        Value::Array(pair) => self.pair_body(pat, pair, &w.body)?,
+                        _ => return Err(err(s, "キューの要素型が不正です")),
+                    }
                     if self.returning.is_none() {
                         self.guard = outer;
                     }
@@ -641,6 +657,17 @@ impl Machine<'_> {
                     Value::Bool(b) => b.to_string(),
                     Value::Optional(v) => format!("{v:?}"),
                     Value::Outcome(v) => format!("{v:?}"),
+                    Value::Array(a) if shape == Shape::PairDeque => format!(
+                        "{:?}",
+                        a.as_chunks::<2>()
+                            .0
+                            .iter()
+                            .map(|p| (p[0], p[1]))
+                            .collect::<Vec<_>>()
+                    ),
+                    Value::Array(a) if shape == Shape::Tuple(2) && a.len() == 2 => {
+                        format!("({}, {})", a[0], a[1])
+                    }
                     Value::Array(a) => {
                         Self::segment_debug(&shape, &a).unwrap_or_else(|| format!("{a:?}"))
                     }

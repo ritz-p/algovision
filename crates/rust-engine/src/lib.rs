@@ -1,4 +1,6 @@
 //! Bounded evaluator. Only main is an entry point; no code generation.
+mod change;
+pub use change::{Change, Replacement};
 mod calls;
 mod containers;
 mod input;
@@ -101,6 +103,7 @@ struct Frame {
     vars: HashMap<String, Variable>,
 }
 struct Machine<'a> {
+    change: Option<Change>,
     profile: Option<profile::Recorder>,
     stdin: input::Cursor,
     pending: Inputs,
@@ -246,6 +249,9 @@ impl Machine<'_> {
             scope: self.frames.last().map_or(0, |f| f.id),
             action: a,
         });
+        if self.change.as_ref().is_some_and(|c| c.step == step) {
+            self.apply_change(s)?;
+        }
         Ok(())
     }
     fn variable(&self, n: &str, s: Span) -> Result<&Variable> {
@@ -365,8 +371,15 @@ pub fn execute_with_input(
     src: &str,
     stdin: &str,
 ) -> std::result::Result<Vec<Event>, algovision_trace::Failure> {
+    execute_with_change(src, stdin, None)
+}
+pub fn execute_with_change(
+    src: &str,
+    stdin: &str,
+    change: Option<Change>,
+) -> std::result::Result<Vec<Event>, algovision_trace::Failure> {
     let mut history = Vec::new();
-    let result = execute_inner(src, stdin, &mut history, &mut None);
+    let result = execute_inner(src, stdin, &mut history, &mut None, change);
     result.map_err(|error| algovision_trace::Failure { error, history })
 }
 fn execute_inner(
@@ -374,6 +387,7 @@ fn execute_inner(
     stdin: &str,
     partial: &mut Vec<Event>,
     profile: &mut Option<profile::Recorder>,
+    change: Option<Change>,
 ) -> Result<Vec<Event>> {
     if stdin.len() > MAX_STDIN && profile.is_none() {
         return Err(err(
@@ -389,7 +403,7 @@ fn execute_inner(
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(32 * 1024 * 1024)
-            .spawn_scoped(scope, || run(src, stdin, partial, profile))
+            .spawn_scoped(scope, || run(src, stdin, partial, profile, change))
             .map_err(|_| err(Span::call_site(), "評価スレッドを開始できません"))?
             .join()
             .map_err(|_| err(Span::call_site(), "評価中にエラーが発生しました"))?
@@ -400,6 +414,7 @@ fn run(
     stdin: &str,
     partial: &mut Vec<Event>,
     profile: &mut Option<profile::Recorder>,
+    change: Option<Change>,
 ) -> Result<Vec<Event>> {
     if let Ok(stream) = src.parse::<proc_macro2::TokenStream>() {
         check_depth(stream, 0)?;
@@ -417,6 +432,7 @@ fn run(
         p.locate(&file)?;
     }
     let mut vm = Machine {
+        change,
         budget: if profile.is_some() {
             64 * 1024 * 1024
         } else {
@@ -441,6 +457,9 @@ fn run(
     let result = (|| {
         vm.block(&main.block, false)?;
         vm.check_control(main.span())?;
+        if vm.change.is_some() {
+            return Err(err(main.span(), "指定した変更位置に到達しませんでした"));
+        }
         if let Some((at, Some(_))) = vm.returning {
             return Err(err(at, "main から値を返すことはできません"));
         }

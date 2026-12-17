@@ -304,7 +304,7 @@ pub fn run_profile(src: &str, stdin: &str, config: Config) -> Result<Report> {
         stack: vec![],
         range: None,
     });
-    execute_inner(src, stdin, &mut vec![], &mut p)?;
+    execute_inner(src, stdin, &mut vec![], &mut p, None)?;
     let mut p = p.unwrap();
     if p.config.at != 0 && !p.report.stopped {
         return Err(err(Span::call_site(), "指定ステップは実行終了後です"));

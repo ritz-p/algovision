@@ -6,9 +6,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 #[tauri::command]
-async fn execute(source: String, stdin: Option<String>) -> Result<tauri::ipc::Response, String> {
+async fn execute(
+    source: String,
+    stdin: Option<String>,
+    change: Option<serde_json::Value>,
+) -> Result<tauri::ipc::Response, String> {
     if source.len() > rust_engine::MAX_SOURCE {
         return Err("ソースは 32 KiB 以内にしてください".into());
+    }
+    if change.as_ref().is_some_and(|v| v.to_string().len() > 1024) {
+        return Err("変更の指定が長すぎます".into());
     }
     let stdin = stdin.unwrap_or_default();
     if stdin.len() > rust_engine::MAX_STDIN {
@@ -16,7 +23,7 @@ async fn execute(source: String, stdin: Option<String>) -> Result<tauri::ipc::Re
     }
     let id = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     tauri::async_runtime::spawn_blocking(move || {
-        worker::run(source, stdin, None, || {
+        worker::run(source, stdin, None, change, || {
             GENERATION.load(Ordering::SeqCst) != id
         })
     })
@@ -36,7 +43,7 @@ async fn profile(
     }
     let id = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     tauri::async_runtime::spawn_blocking(move || {
-        worker::run(source, stdin, Some(config), || {
+        worker::run(source, stdin, Some(config), None, || {
             GENERATION.load(Ordering::SeqCst) != id
         })
     })
@@ -62,6 +69,12 @@ fn cancel() {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--change") {
+        if worker::change().is_err() {
+            std::process::exit(1)
+        }
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--profile") {
         if worker::profile().is_err() {
             std::process::exit(1)

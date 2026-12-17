@@ -1,3 +1,4 @@
+import { Debugger } from "./components/Debugger";
 import { Files } from "./editor/Files";
 import { recover } from "./editor/recovery";
 import { Catalog } from "./studio/Catalog";
@@ -363,6 +364,7 @@ function App() {
         >
           <section className="source">
             <Files />
+            <Debugger />
             <div className="tabs">
               <div className="tab active filename">
                 <Code2 size={17} />

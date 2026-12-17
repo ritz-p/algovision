@@ -26,3 +26,29 @@ jobs:
       - run: npm run build
       - name: Vitest and all bundled Rust samples
         run: npm test -- --maxWorkers=2 --testTimeout=120000
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: windows-msvc-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            windows-msvc-${{ hashFiles('Cargo.lock') }}-
+      - run: npm ci
+      - run: npm run build
+      - run: cargo build --locked --release -p algovision --features custom-protocol
+      - name: Exercise the Windows desktop with WebView2
+        run: node scripts/windows-ui.cjs target/release/algovision.exe

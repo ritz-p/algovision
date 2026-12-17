@@ -1,3 +1,4 @@
+import { importPairs, retrySets, retryIndices } from "../editor/caseFiles";
 import { useState, useRef, useEffect } from "react";
 import { cancel } from "../engine";
 import {
@@ -31,8 +32,91 @@ import "./cases.css";
 
 export function Cases({ close }: { close: (replay?: boolean) => void }) {
   const s = useSession();
+  const local = keyOf(s, s.sample);
+  const [problem, pick] = useState(
+    () => localStorage.getItem("algovision.selected." + local) ?? "",
+  );
+  const key = problem
+    ? "algovision.problem.v1." + problem
+    : "algovision.cases.v1." + local;
+  function choose(name: string) {
+    localStorage.setItem("algovision.selected." + local, name);
+    pick(name);
+  }
+  return (
+    <CaseGroup
+      key={key}
+      storageKey={key}
+      problem={problem}
+      choose={choose}
+      close={close}
+    />
+  );
+}
+function CaseGroup({
+  storageKey: key,
+  problem,
+  choose,
+  close,
+}: {
+  storageKey: string;
+  problem: string;
+  choose: (name: string) => void;
+  close: (replay?: boolean) => void;
+}) {
+  const s = useSession();
   const stdin = s.inputs[s.sample];
-  const key = "algovision.cases.v1." + keyOf(s, s.sample);
+  const prior = retrySets.get(key);
+  const [retry, mark] = useState(prior?.indices ?? []);
+  const [groupName, rename] = useState(problem);
+  const [groups] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("algovision.problems") ?? "[]");
+    } catch {
+      return [];
+    }
+  });
+  const picker = useRef<HTMLInputElement>(null);
+  function switchGroup(name: string) {
+    if (name === problem || running || pending || warning || refWarning) return;
+    try {
+      if (name && !groups.includes(name))
+        localStorage.setItem(
+          "algovision.problems",
+          JSON.stringify([...groups, name]),
+        );
+      remember();
+      choose(name);
+    } catch {
+      notify("問題名を保存できません");
+    }
+  }
+  async function importCases(files: File[]) {
+    if (!files.length) return;
+    const blank =
+      items.length === 1 &&
+      !items[0].stdin &&
+      !items[0].expected &&
+      !items[0].judge &&
+      items[0].name === newCase(1).name;
+    const base = blank ? [] : items;
+    setTask("import");
+    busy(true);
+    try {
+      const extra = await importPairs(files, 32 - base.length);
+      await save([...base, ...extra]);
+      if (blank) {
+        show([]);
+        mark([]);
+      }
+      select(base.length);
+      notify(extra.length + " 件を読み込みました");
+    } catch (e) {
+      notify(String(e));
+    } finally {
+      busy(false);
+    }
+  }
   const [items, setItems] = useState(() => loadCases(key, stdin));
   const [loading, loaded] = useState(true),
     [pending, saving] = useState(false);
@@ -57,11 +141,13 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
   const [results, show] = useState<(Result | undefined)[]>([]);
   const [running, busy] = useState(false);
   const [warning, warn] = useState("");
-  const [mode, setMode] = useState<CompareOptions["mode"]>("exact"),
-    [epsilon, setEpsilon] = useState("0.000001");
+  const [mode, setMode] = useState<CompareOptions["mode"]>(
+      prior?.mode ?? "exact",
+    ),
+    [epsilon, setEpsilon] = useState(prior?.epsilon ?? "0.000001");
   const [tools, configure] = useState(false),
     [points, plot] = useState<Measurement[]>([]);
-  const [reference, setReference] = useState(false);
+  const [reference, setReference] = useState(prior?.reference ?? false);
   const [refWarning, refWarn] = useState("");
   const [code, setCode] = useState(() => {
     try {
@@ -70,13 +156,13 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
       return "";
     }
   });
-  const [preferFast, speed] = useState(false);
+  const [preferFast, speed] = useState(prior?.fast ?? false);
   const large = items.some((c) => byteLength(c.stdin) > maxBytes);
   const fast = large || preferFast;
   const [message, notify] = useState("");
-  const [task, setTask] = useState<"cases" | "bench" | "shrink" | "random">(
-    "cases",
-  );
+  const [task, setTask] = useState<
+    "cases" | "bench" | "shrink" | "random" | "import"
+  >("cases");
   const invalid =
     mode === "numeric" &&
     (!epsilon.trim() || !Number.isFinite(+epsilon) || +epsilon < 0);
@@ -115,6 +201,7 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
   }
   function change(patch: Partial<TestCase>) {
     save(items.map((c, i) => (i === index ? { ...c, ...patch } : c)));
+    if (patch.name === undefined) mark(retry.filter((i) => i !== index));
     if (patch.name === undefined)
       show(results.map((r, i) => (i === index ? undefined : r)));
   }
@@ -148,7 +235,8 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
     if (!window.confirm("選択中のケースを削除しますか？")) return;
     const next = items.filter((_, i) => i !== index);
     save(next.length ? next : [newCase(1)]);
-    show(results.filter((_, i) => i !== index));
+    mark(retry.filter((i) => i !== index).map((i) => (i > index ? i - 1 : i)));
+    show(Array.from(results).filter((_, i) => i !== index));
     select(Math.max(0, index - 1));
   }
   function stop() {
@@ -160,13 +248,24 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
       busy(false);
     }
   }
+  function remember() {
+    if (!loading && !warning && !refWarning)
+      retrySets.set(key, {
+        indices: retryIndices(results, retry),
+        mode: mode ?? "exact",
+        epsilon,
+        reference,
+        fast: preferFast,
+      });
+  }
   function dismiss(replay = false) {
-    if (pending) return false;
+    if (pending || (running && task === "import")) return false;
     if (
       (warning || refWarning) &&
       !window.confirm("保存できなかった変更を破棄しますか？")
     )
       return false;
+    remember();
     stop();
     close(replay);
     return true;
@@ -245,22 +344,34 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
       if (id === token.current) busy(false);
     }
   }
-  async function run() {
+  const failures = retryIndices(results, retry).filter((i) => items[i]);
+  const [current, progress] = useState(-1);
+  async function run(onlyFailed = false) {
     notify("");
     const id = ++token.current;
     setTask("cases");
-    show([]);
+    const indices = onlyFailed ? failures : items.map((_, i) => i);
+    if (!onlyFailed) {
+      show([]);
+      mark([]);
+    } else {
+      mark(indices);
+      show(results.map((r, i) => (indices.includes(i) ? undefined : r)));
+    }
+    progress(indices[0]);
     busy(true);
     await runCases(
       s.source,
-      items,
+      indices.map((i) => items[i]),
       () => id === token.current,
-      (i, r) =>
+      (i, r) => {
+        progress(indices[i + 1] ?? -1);
         show((old) => {
           const a = old.slice();
-          a[i] = r;
+          a[indices[i]] = r;
           return a;
-        }),
+        });
+      },
       undefined,
       {
         mode,
@@ -269,7 +380,10 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
         reference: reference ? code : undefined,
       },
     );
-    if (id === token.current) busy(false);
+    if (id === token.current) {
+      busy(false);
+      if (onlyFailed) notify(indices.length + " 件を再実行しました");
+    }
   }
   const done = results.filter(Boolean).length;
   return (
@@ -300,6 +414,63 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
         <div className="case-top">ケースを読み込んでいます…</div>
       ) : (
         <>
+          <div className="problem-bar">
+            <label>
+              問題{" "}
+              <select
+                aria-label="保存先の問題"
+                value={problem}
+                disabled={running || pending || !!warning || !!refWarning}
+                onChange={(e) => switchGroup(e.target.value)}
+              >
+                <option value="">このファイル専用</option>
+                {groups.map((g) => (
+                  <option key={g}>{g}</option>
+                ))}
+              </select>
+            </label>
+            <input
+              placeholder="例　ABC 420 A"
+              aria-label="新しい問題名"
+              maxLength={64}
+              value={groupName}
+              disabled={running}
+              onChange={(e) => rename(e.target.value)}
+            />
+            <button
+              disabled={
+                running ||
+                pending ||
+                !!warning ||
+                !!refWarning ||
+                !groupName.trim() ||
+                groupName.trim() === problem
+              }
+              onClick={() => switchGroup(groupName.trim())}
+            >
+              作成・切替
+            </button>
+            <input
+              hidden
+              ref={picker}
+              type="file"
+              multiple
+              accept=".in,.out,.txt"
+              aria-label="入出力ファイル"
+              onChange={(e) => {
+                const f = Array.from(e.target.files ?? []);
+                e.target.value = "";
+                void importCases(f);
+              }}
+            />
+            <button
+              disabled={running || pending}
+              title="同名の .in と .out をまとめて追加します"
+              onClick={() => picker.current?.click()}
+            >
+              .in / .out 読込
+            </button>
+          </div>
           <div className="judge-bar">
             <select
               aria-label="比較方法"
@@ -307,6 +478,7 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
               value={mode}
               onChange={(e) => {
                 setMode(e.target.value as CompareOptions["mode"]);
+                mark([]);
                 show([]);
               }}
             >
@@ -326,6 +498,7 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
                   disabled={running}
                   onChange={(e) => {
                     setEpsilon(e.target.value);
+                    mark([]);
                     show([]);
                   }}
                 />
@@ -338,6 +511,7 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
                 checked={reference}
                 onChange={(e) => {
                   setReference(e.target.checked);
+                  mark([]);
                   show([]);
                 }}
               />{" "}
@@ -350,6 +524,7 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
                 disabled={running || large}
                 onChange={(e) => {
                   speed(e.target.checked);
+                  mark([]);
                   show([]);
                 }}
               />{" "}
@@ -397,6 +572,7 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
                   value={code}
                   onChange={(e) => {
                     setCode(e.target.value);
+                    mark([]);
                     show([]);
                     try {
                       localStorage.setItem(key + ".reference", e.target.value);
@@ -424,7 +600,7 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
                       {oversized(c)
                         ? "超過"
                         : (results[i]?.status ??
-                          (running && task === "cases" && done === i
+                          (running && task === "cases" && current === i
                             ? "実行中"
                             : "—"))}
                     </b>
@@ -653,14 +829,30 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
             >
               この入力で再生
             </button>
-            {running ? (
+            {!running && (
+              <button
+                disabled={
+                  !failures.length ||
+                  pending ||
+                  invalid ||
+                  failures.some((i) => oversized(items[i])) ||
+                  (reference && (!code.trim() || byteLength(code) > maxBytes))
+                }
+                onClick={() => run(true)}
+              >
+                失敗のみ再実行（{failures.length}）
+              </button>
+            )}
+            {running && task === "import" ? (
+              <span>読み込み中…</span>
+            ) : running ? (
               <button className="case-run" onClick={stop}>
                 一括停止
               </button>
             ) : (
               <button
                 className="case-run"
-                onClick={run}
+                onClick={() => run()}
                 disabled={
                   items.some(oversized) ||
                   invalid ||

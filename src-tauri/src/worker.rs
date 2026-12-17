@@ -58,10 +58,21 @@ pub fn profile() -> io::Result<()> {
     serde_json::to_writer(io::stdout().lock(), &result)?;
     Ok(())
 }
+pub fn change() -> io::Result<()> {
+    let (src, stdin, change): (String, String, rust_engine::Change) = serde_json::from_reader(
+        io::stdin().take(((rust_engine::MAX_SOURCE + rust_engine::MAX_STDIN) * 6 + 2048) as u64),
+    )?;
+    serde_json::to_writer(
+        io::stdout().lock(),
+        &rust_engine::execute_with_change(&src, &stdin, Some(change)),
+    )?;
+    Ok(())
+}
 pub fn run(
     source: String,
     stdin: String,
     config: Option<serde_json::Value>,
+    change: Option<serde_json::Value>,
     cancelled: impl Fn() -> bool,
 ) -> io::Result<Vec<u8>> {
     let profiling = config.is_some();
@@ -73,7 +84,9 @@ pub fn run(
         command.creation_flags(0x08000000);
     }
     let mut child = command
-        .arg(if profiling {
+        .arg(if change.is_some() {
+            "--change"
+        } else if profiling {
             "--profile"
         } else {
             "--interpret-input"
@@ -91,7 +104,7 @@ pub fn run(
         .take()
         .ok_or_else(|| io::Error::other("出力エラー"))?;
     let reader = thread::spawn(move || {
-        if let Some(options) = config {
+        if let Some(options) = config.or(change) {
             serde_json::to_writer(&mut input, &(source, stdin, options))?;
         } else {
             serde_json::to_writer(&mut input, &(source, stdin))?;

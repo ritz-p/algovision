@@ -1,4 +1,4 @@
-import type { Event } from "../playback/types";
+import { minPairHeap, type Event } from "../playback/types";
 import type { InputGraph } from "./inputGraph";
 import { reads } from "../explore/explain";
 import { trackBindings } from "./traceMaps";
@@ -69,12 +69,15 @@ export function searchPath(
     const caller = active;
     active = track(e);
     buffer = buffers(e);
-    if (
-      e.kind === "ArrayCreated" &&
-      Array.isArray(e.value) &&
-      /^(q|queue|stack|todo|pending)$/i.test(e.name)
-    )
-      buffer.set(e.name, e.value.slice());
+    if (e.kind === "ArrayCreated" && Array.isArray(e.value)) {
+      if (e.hint?.fields.kind === minPairHeap) {
+        // A move or clone can introduce a nonempty heap before its first pop.
+        buffer.set(e.name, e.value);
+        state.heap = e.value;
+      } else if (/^(q|queue|stack|todo|pending)$/i.test(e.name)) {
+        buffer.set(e.name, e.value.slice());
+      }
+    }
     if (e.kind === "VariableChanged" && Array.isArray(e.value)) {
       if (e.layout === "minPairs") {
         const old = buffer.get(e.name);

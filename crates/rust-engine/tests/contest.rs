@@ -24,6 +24,24 @@ fn vector_record_methods_preserve_length_changes() {
     }
 }
 #[test]
+fn typed_vector_record_bindings() {
+    verify(
+        r#"struct S { data: Vec<i32> }
+    impl S {
+        fn first(&self) -> i32 { self.data[0] }
+        fn push(&mut self, x: i32) { self.data.push(x); }
+    }
+    fn main() {
+        let s: S = S { data: vec![7] };
+        let mut t: S = S { data: vec![1] };
+        t.push(s.first());
+        println!("{:?} {:?}", s.data, t.data);
+    }"#,
+        "",
+        "[7] [1, 7]",
+    );
+}
+#[test]
 fn replace_vector_field_in_method() {
     verify(
         r#"struct S { data: Vec<i32> }

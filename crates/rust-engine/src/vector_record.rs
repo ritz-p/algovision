@@ -146,8 +146,7 @@ impl VisitMut for Records {
         let saved = self.locals.clone();
         for mut stmt in std::mem::take(&mut b.stmts) {
             if let Stmt::Local(l) = &stmt {
-                if let (Pat::Ident(p), Some(init)) = (&l.pat, &l.init) {
-                    let name = p.ident.to_string();
+                if let (Ok((name, mutable)), Some(init)) = (binding(&l.pat), &l.init) {
                     if let Expr::Struct(st) = &*init.expr {
                         let ty = st
                             .path
@@ -176,7 +175,7 @@ impl VisitMut for Records {
                                 let id = field(&name, k, f.span());
                                 let mut value = f.expr.clone();
                                 self.visit_expr_mut(&mut value);
-                                let change = p.mutability;
+                                let change = mutable.then(|| syn::token::Mut(f.span()));
                                 b.stmts
                                     .push(parse_quote_spanned!(f.span()=>let #change #id=#value;));
                             }

@@ -170,6 +170,37 @@ it("WA で最初に異なるセルと両方の行へ対応付ける", async () =
     },
   });
 });
+it("別の変数に移した最小ヒープの最初の取り出しから頂点と経路を復元する", () => {
+  const source = `use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    fn main() {
+      let mut g=vec![vec![];2];
+      g[1].push((0,7));
+      let mut dist=vec![99;2];
+      dist[1]=0;
+      let mut seed=BinaryHeap::new();
+      seed.push(Reverse((0,1)));
+      let mut pq=seed;
+      while let Some(Reverse((d,u)))=pq.pop() {
+        for &(to,cost) in &g[u] { dist[to]=d+cost; }
+      }
+    }`;
+  const events = trace(source);
+  const graph = inputGraph("2 1\n1 0 7\n");
+  const pop = events.find(
+    (e) => e.kind === "VariableChanged" && e.name === "pq",
+  );
+  const at = (step) => searchPath(events, graph, step, 0, true, 0);
+  expect(at(events.length).path).toEqual([1, 0]);
+  expect(at(pop.step).picked).toEqual({ vertex: 1, cost: 0, step: pop.step });
+  expect(at(pop.step - 1).heap).toEqual([{ vertex: 1, cost: 0 }]);
+  expect(
+    graphSteps(events, graph, true, 0).find((p) => p.step === pop.step)?.from,
+  ).toBe(1);
+  const heap = structures(events, source).find((s) => s.name === "pq");
+  expect(inspect(heap, pop.step - 1).data).toEqual([0, 1]);
+  expect(inspect(heap, pop.step).message).toContain("取り出し");
+});
 it("ヒープからの距離と更新先の min でも、辺の重みが一致するときだけ親を復元する", () => {
   const events = trace(`use std::cmp::Reverse;
     use std::collections::BinaryHeap;

@@ -1,6 +1,6 @@
 import { reads } from "../explore/explain";
 import { transition } from "../explore/transition";
-import { weightedRows, type Event } from "../playback/types";
+import { minPairHeap, weightedRows, type Event } from "../playback/types";
 import type { InputGraph } from "./inputGraph";
 import type { inputIndex } from "./inputLab";
 
@@ -126,6 +126,8 @@ export function graphSteps(
     }
     if (e.kind === "ArrayCreated" && e.hint) {
       const { kind, labels } = e.hint.fields;
+      if (kind === minPairHeap && Array.isArray(e.value))
+        queues.set(e.name, e.value);
       if (kind === "Vec<Vec<int>>" || kind === weightedRows)
         lists.set(e.name, {
           offsets: labels.split(",").map(Number),

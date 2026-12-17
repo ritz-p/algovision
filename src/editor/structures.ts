@@ -1,4 +1,4 @@
-import type { Event } from "../playback/types";
+import { minPairHeap, type Event } from "../playback/types";
 import { trackBindings } from "./traceMaps";
 
 type Kind = "Union-Find" | "BIT" | "セグメント木" | "最小ヒープ";
@@ -69,13 +69,16 @@ export function structures(events: Event[], source: string) {
           (!e.value.length ||
             !(e.value.length & (e.value.length + 1)) ||
             n === "tree"));
-      const kind = uf
-        ? "Union-Find"
-        : bit
-          ? "BIT"
-          : seg
-            ? "セグメント木"
-            : undefined;
+      const kind =
+        e.hint?.fields.kind === minPairHeap
+          ? "最小ヒープ"
+          : uf
+            ? "Union-Find"
+            : bit
+              ? "BIT"
+              : seg
+                ? "セグメント木"
+                : undefined;
       if (
         kind ||
         e.hint?.fields.kind === "BinaryHeap" ||

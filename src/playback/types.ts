@@ -111,6 +111,7 @@ export type State = {
 export const format = (value: Value) =>
   Array.isArray(value) ? "[" + value.join(", ") + "]" : String(value);
 export const weightedRows = "Vec<Vec<(int,int)>>";
+export const minPairHeap = "ReversePair";
 // The trace stores adjacent vertex and cost cells. Display one edge per pair.
 export function edgeLabels(row: number[]) {
   const labels: string[] = [];

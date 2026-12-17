@@ -100,3 +100,25 @@ fn borrowed_get_keeps_key_and_value_history() {
         assert_eq!(data.indices.len(), 1);
     }
 }
+
+#[test]
+fn direct_get_tuple_array_variables_and_membership_history() {
+    assert_eq!(
+        run(r#"
+let s=BTreeSet::from([2]);let x=s.get(&2).unwrap();println!("{}",*x);
+let keys=[(2,0),(1,3)];let a=BTreeSet::from(keys);
+let b=BTreeSet::from(([(1,3),(2,0)]));println!("{a:?} {b:?}");
+"#),
+        ["2", "{(1, 3), (2, 0)} {(1, 3), (2, 0)}"]
+    );
+    let events=execute("use std::collections::BTreeSet;fn main(){let mut s=BTreeSet::new();s.insert(2);let present=s.contains(&2);}").unwrap();
+    let result = events
+        .iter()
+        .find(|e| matches!(&e.action,Action::VariableDeclared{name,..} if name=="present"))
+        .unwrap();
+    let inputs = &result.flow.as_ref().unwrap().data.inputs;
+    assert_eq!(inputs.len(), 1);
+    assert!(
+        matches!(&events[inputs[0].step-1].action,Action::VariableChanged{name,..} if name=="s")
+    );
+}

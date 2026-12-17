@@ -453,6 +453,7 @@ fn run(
     let records = containers::definitions(&file)?;
     syntax_ext::lower(&mut file, &records)?;
     let functions = calls::definitions(&file)?;
+    let arguments = syntax_ext::macro_blocks(&file);
     let main = *functions
         .get("main")
         .ok_or_else(|| err(file.span(), "fn main() が必要です"))?;
@@ -474,7 +475,7 @@ fn run(
         links: recursive::definitions(&file),
         records,
         functions,
-        local_functions: calls::LocalFunctions::collect(&file)?,
+        local_functions: calls::LocalFunctions::collect(&file, &arguments)?,
         call_blocks: HashMap::from([(0, &*main.block)]),
         calls: vec![],
         base: 0,

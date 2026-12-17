@@ -66,7 +66,7 @@ impl Machine<'_> {
             let (v, shape) = self.initializer(expr)?;
             let (data, w) = match (v, shape) {
                 (Value::Array(a), Shape::Plain) => (a, 1),
-                (Value::Matrix { data, cols: w }, Shape::Tuples | Shape::Pairs)
+                (Value::Matrix { data, cols: w }, Shape::Plain | Shape::Tuples | Shape::Pairs)
                     if (2..=4).contains(&w) =>
                 {
                     (data, w)
@@ -150,6 +150,7 @@ impl Machine<'_> {
         };
         let found = pos < data.len() && (pop || data[pos..pos + width] == row);
         if op == "contains" {
+            self.note(name, None);
             return Ok(Some(Value::Bool(found)));
         }
         if pop || op == "get" {

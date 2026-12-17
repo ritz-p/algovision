@@ -241,6 +241,9 @@ impl Machine<'_> {
         let (mut lo, mut hi) = (0, len);
         while lo < hi {
             let mid = (lo + hi) / 2;
+            // Only this probe's reads belong to the closure argument. Keep the
+            // target and earlier comparisons on the enclosing search expression.
+            let outer = std::mem::take(&mut self.pending);
             let row = if matrix {
                 self.tuple_row(&name, mid, s)?
             } else if width == 1 {
@@ -251,7 +254,12 @@ impl Machine<'_> {
             let cmp = if let Some(c) = c {
                 self.bind_row(&c.inputs[0], &row)?;
                 let cmp = if partition {
-                    if self.condition(&c.body)? {
+                    let matches = self.condition(&c.body)?;
+                    self.add_origin(Origin {
+                        step: self.events.len(),
+                        ..Default::default()
+                    });
+                    if matches {
                         Ordering::Less
                     } else {
                         Ordering::Greater
@@ -266,6 +274,8 @@ impl Machine<'_> {
             } else {
                 row[0].cmp(&target.unwrap())
             };
+            let probe = std::mem::replace(&mut self.pending, outer);
+            self.merge_inputs(&probe);
             match cmp {
                 Ordering::Less => lo = mid + 1,
                 Ordering::Greater => hi = mid,
@@ -290,12 +300,16 @@ impl Machine<'_> {
             base = &p.expr;
         }
         let mut borrowed = false;
+        let mut reads = Vec::new();
+        let mut range_inputs = Inputs::default();
         let values = if let Expr::Range(r) = base {
             let (Some(start), Some(end)) = (&r.start, &r.end) else {
                 return Err(err(s, "有限の範囲を指定してください"));
             };
             let a = self.integer(start)?;
             let b = self.integer(end)?;
+            range_inputs.inputs.clone_from(&self.pending.inputs);
+            range_inputs.partial = self.pending.partial;
             let mut values = vec![];
             for x in a..=b {
                 if x == b && matches!(r.limits, syn::RangeLimits::HalfOpen(_)) {
@@ -319,10 +333,17 @@ impl Machine<'_> {
             {
                 return Err(err(s, "列挙には整数配列が必要です"));
             }
-            it.indices
-                .into_iter()
-                .map(|i| self.iter_read(&it.name, i, s))
-                .collect::<Result<Vec<_>>>()?
+            let mut values = Vec::with_capacity(it.indices.len());
+            for i in it.indices {
+                values.push(self.iter_read(&it.name, i, s)?);
+                if f.is_some() && self.profile.is_none() {
+                    reads.push(Origin {
+                        step: self.events.len(),
+                        ..Default::default()
+                    });
+                }
+            }
+            values
         };
         let n = values.len();
         let permutations = m.method == "permutations";
@@ -344,6 +365,15 @@ impl Machine<'_> {
             if let Some(f) = f {
                 let bind = !matches!(*f.pat, Pat::Wild(_));
                 if bind {
+                    // The loop body may leave unrelated inputs behind. Rebuild
+                    // each row in selection order, even for duplicate values.
+                    self.pending = range_inputs.clone();
+                    if !reads.is_empty() {
+                        for &i in &indices {
+                            self.add_origin(reads[i]);
+                            self.pending.cells.push(vec![reads[i]]);
+                        }
+                    }
                     let row = indices.iter().map(|&i| values[i]).collect();
                     self.push_shaped_item(
                         &f.pat,

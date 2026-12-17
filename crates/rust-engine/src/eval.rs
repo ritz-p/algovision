@@ -285,6 +285,11 @@ impl Machine<'_> {
         mut shape: Option<&mut Shape>,
     ) -> Result<Value> {
         if let Expr::MethodCall(m) = e {
+            if let Some(call) = self.record_call(m) {
+                return self
+                    .call(&call)?
+                    .ok_or_else(|| err(m.span(), "戻り値がありません"));
+            }
             match m.method.to_string().as_str() {
                 "or_insert" | "or_default" => {
                     let (name, index) = self.entry_slot(m)?;
@@ -470,11 +475,6 @@ impl Machine<'_> {
                     },
                     _ => Err(err(s, "未対応の String 操作です")),
                 }
-            }
-            Expr::MethodCall(m) if self.record_call(m).is_some() => {
-                let call = self.record_call(m).unwrap();
-                self.call(&call)?
-                    .ok_or_else(|| err(s, "戻り値がありません"))
             }
             Expr::MethodCall(m) if m.method == "abs" && m.args.is_empty() => {
                 match self.eval(&m.receiver)? {

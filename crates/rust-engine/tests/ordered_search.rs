@@ -179,3 +179,125 @@ for z in m.values().rev(){println!("{}",*z);break;}
         reads.len()
     );
 }
+
+#[test]
+fn search_isolates_probes_but_keeps_result_dependencies() {
+    let events = execute("fn main(){let a=vec![1,2,3];let t=3;let i=a.binary_search_by_key(&t,|&x|x).unwrap();let j=a.partition_point(|&x|x<t);}").unwrap();
+    let mut probes = Vec::new();
+    let mut results = Vec::new();
+    for e in &events {
+        let Action::VariableDeclared { name, .. } = &e.action else {
+            continue;
+        };
+        let inputs = &e.flow.as_ref().unwrap().data.inputs;
+        match name.as_str() {
+            "x" => {
+                assert_eq!(inputs.len(), 1);
+                let Action::ArrayRead { name, index, .. } = &events[inputs[0].step - 1].action
+                else {
+                    panic!("expected a probe read")
+                };
+                assert_eq!(name, "a");
+                probes.push(*index);
+            }
+            "i" => {
+                assert!(inputs.iter().any(|o|matches!(&events[o.step-1].action,Action::VariableDeclared{name,..} if name=="t")));
+                assert_eq!(inputs.iter().filter(|o|matches!(&events[o.step-1].action,Action::VariableDeclared{name,..} if name=="x")).count(),2);
+                results.push(name.as_str());
+            }
+            "j" => {
+                assert_eq!(
+                    inputs
+                        .iter()
+                        .filter(|o| matches!(
+                            events[o.step - 1].action,
+                            Action::ConditionEvaluated { .. }
+                        ))
+                        .count(),
+                    2
+                );
+                results.push(name.as_str());
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(probes, [1, 2, 1, 2]);
+    assert_eq!(results, ["i", "j"]);
+}
+
+#[test]
+fn enumerated_cells_follow_the_selected_reads_in_order() {
+    let events = execute(
+        r#"use itertools::Itertools;fn main(){
+        let a=vec![3,3,3];
+        for p in a.iter().combinations(1){println!("{}",*p[0]);}
+        for p in a.iter().permutations(2){println!("{}",*p[0]);}
+    }"#,
+    )
+    .unwrap();
+    let mut rows = Vec::new();
+    for e in &events {
+        if !matches!(&e.action, Action::ArrayCreated{name,..} if name=="p") {
+            continue;
+        }
+        let data = &e.flow.as_ref().unwrap().data;
+        assert_eq!(data.inputs.len(), data.cells.len());
+        let mut row = Vec::new();
+        for (cell, origin) in data.cells.iter().zip(&data.inputs) {
+            assert_eq!(cell, &[*origin]);
+            let Action::ArrayRead { name, index, .. } = &events[origin.step - 1].action else {
+                panic!("expected a source read")
+            };
+            assert_eq!(name, "a");
+            row.push(*index);
+        }
+        rows.push(row);
+    }
+    assert_eq!(
+        rows,
+        [
+            vec![0],
+            vec![1],
+            vec![2],
+            vec![0, 1],
+            vec![0, 2],
+            vec![1, 0],
+            vec![1, 2],
+            vec![2, 0],
+            vec![2, 1]
+        ]
+    );
+}
+
+#[test]
+fn record_methods_take_precedence_over_collection_builtins() {
+    let events = execute(
+        r#"
+    struct S { x:i32 }
+    impl S {
+        fn partition_point(&self,n:i32)->i32 {self.x+n}
+        fn sort_by_key(&mut self,n:i32){self.x+=n;}
+        fn or_insert(&self,n:i32)->i32 {self.x*n}
+        fn or_default(&mut self){self.x+=1;}
+    }
+    fn main(){
+        let mut s=S{x:3};
+        println!("{}",s.partition_point(2));
+        s.sort_by_key(4);
+        s.or_default();
+        println!("{}",s.or_insert(2));
+    }"#,
+    )
+    .unwrap();
+    let outputs: Vec<_> = events
+        .into_iter()
+        .filter_map(|e| {
+            if let Action::Output { text } = e.action {
+                Some(text)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(outputs, ["5", "16"]);
+}

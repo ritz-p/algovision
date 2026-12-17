@@ -71,10 +71,6 @@ export function unsupported(source: string) {
       /\b(?:todo|unimplemented|dbg|eprintln|format)\s*!/g,
       "未対応のマクロです。出力には println! を使えます",
     ],
-    [
-      /\.\s*(?:sort_by|sort_by_key|sort_unstable_by|sort_unstable_by_key)\s*(?=\()/g,
-      "この標準メソッドは未対応です。昇順には sort() を使えます",
-    ],
   ];
   for (const [pattern, message] of rules)
     for (const m of code.matchAll(pattern)) {

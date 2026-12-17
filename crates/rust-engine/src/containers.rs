@@ -16,6 +16,10 @@ pub(super) enum Shape {
     Segments(RowKind, Vec<usize>),
     Reference,
     Map,
+    RefItems,
+    RefOption,
+    OrderedMap,
+    OrderedSet,
     EmptyDeque,
     Deque,
     TupleDeque(usize),
@@ -57,6 +61,8 @@ impl Shape {
                 "BinaryHeap",
                 "".into(),
             ),
+            Self::OrderedMap => ("record", "キー順のマップ", "BTreeMap", "".into()),
+            Self::OrderedSet => ("cells", "昇順の集合", "BTreeSet", "".into()),
             Self::Set => ("cells", "HashSet の重複しない要素", "HashSet", "".into()),
             Self::Tuple(n) => (
                 "record",
@@ -143,10 +149,10 @@ pub fn definitions(file: &syn::File) -> Result<HashMap<String, Vec<String>>> {
                     }
                     return Err(err(
                         u.span(),
-                        "std::collections の HashMap・HashSet・BinaryHeap・VecDeque のみ使用できます",
+                        "std::collections の HashMap・HashSet・BTreeMap・BTreeSet・BinaryHeap・VecDeque のみ使用できます",
                     ));
                 }
-                let allowed = |t: &syn::UseTree| matches!(t,syn::UseTree::Name(a) if a.ident=="HashMap"||a.ident=="VecDeque"||a.ident=="BinaryHeap"||a.ident=="HashSet");
+                let allowed = |t: &syn::UseTree| matches!(t,syn::UseTree::Name(a) if a.ident=="BTreeMap"||a.ident=="BTreeSet"||a.ident=="HashMap"||a.ident=="VecDeque"||a.ident=="BinaryHeap"||a.ident=="HashSet");
                 if !allowed(path)
                     && !matches!(path,syn::UseTree::Group(g) if g.items.iter().all(allowed))
                 {
@@ -332,6 +338,8 @@ impl Machine<'_> {
                 if c.args.is_empty() {
                     match path.strip_prefix("std::collections::").unwrap_or(&path) {
                         "BinaryHeap::new" => return Ok((Value::Array(vec![]), Shape::Heap)),
+                        "BTreeSet::new" => return Ok((Value::Array(vec![]), Shape::OrderedSet)),
+                        "BTreeMap::new" => return Ok((Value::Array(vec![]), Shape::OrderedMap)),
                         "HashSet::new" => return Ok((Value::Array(vec![]), Shape::Set)),
                         "HashMap::new" => return Ok((Value::Array(vec![]), Shape::Map)),
                         "VecDeque::new" => {
@@ -419,30 +427,17 @@ impl Machine<'_> {
         {
             return self.min_pairs(m, &name, unwrap);
         }
-        if matches!(shape, Shape::Heap | Shape::Set) {
+        if matches!(shape, Shape::Heap | Shape::Set | Shape::OrderedSet) {
             return self.extra_method(m, &name, shape, unwrap);
         }
-        if shape == Shape::Map {
+        if matches!(shape, Shape::Map | Shape::OrderedMap) {
             if op == "len" && args.is_empty() {
                 return Ok(Some(Value::Int((self.array(&name, s)?.len() / 2) as i64)));
             }
             if op == "insert" && args.len() == 2 && !unwrap {
                 let k = self.integer(&args[0])?;
                 let v = self.integer(&args[1])?;
-                let index = self.map_index(&name, k, s)?;
-                let Value::Array(a) = &mut self.writable(&name, s)?.value else {
-                    return Err(bad());
-                };
-                if let Some(i) = index {
-                    a[i] = v
-                } else {
-                    if a.len() + 2 > MAX_ARRAY {
-                        return Err(err(s, "HashMap は 512 件までです"));
-                    }
-                    a.extend([k, v]);
-                }
-                let value = Value::Array(a.clone());
-                self.emit(s, Action::VariableChanged { name, value })?;
+                self.put_map(name, k, v, s)?;
                 return Ok(None);
             }
             if args.len() != 1 {
@@ -468,7 +463,7 @@ impl Machine<'_> {
                     return Ok(None);
                 }
             }
-            if op == "get" && unwrap {
+            if op == "get" {
                 if let Some(index) = i {
                     let value = self.array(&name, s)?[index];
                     self.emit_with_address(
@@ -476,7 +471,14 @@ impl Machine<'_> {
                         Action::ArrayRead { name, index, value },
                         Some(address),
                     )?;
-                    return Ok(Some(Value::Int(value)));
+                    return Ok(Some(if unwrap {
+                        Value::Int(value)
+                    } else {
+                        Value::Optional(Some(value))
+                    }));
+                }
+                if !unwrap {
+                    return Ok(Some(Value::Optional(None)));
                 }
             }
             return Err(err(

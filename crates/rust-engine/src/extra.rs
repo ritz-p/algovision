@@ -44,7 +44,7 @@ impl Machine<'_> {
             ("pop", 0, _) => 0,
             _ => return Err(invalid()),
         };
-        if shape == Shape::Set && op == "contains" {
+        if matches!(shape, Shape::Set | Shape::OrderedSet) && op == "contains" {
             return Ok(Some(Value::Bool(self.array(n, s)?.contains(&arg))));
         }
         let Value::Array(a) = &mut self.writable(n, s)?.value else {
@@ -71,7 +71,13 @@ impl Machine<'_> {
         } else {
             let i = a.iter().position(|&x| x == arg);
             match (op.as_str(), i) {
-                ("insert", None) if a.len() < MAX_ARRAY => a.push(arg),
+                ("insert", None) if a.len() < MAX_ARRAY => {
+                    if shape == Shape::OrderedSet {
+                        a.insert(a.partition_point(|&x| x < arg), arg);
+                    } else {
+                        a.push(arg);
+                    }
+                }
                 ("remove", Some(j)) => {
                     a.remove(j);
                 }
@@ -91,6 +97,14 @@ impl Machine<'_> {
         Ok(result)
     }
     pub(super) fn unpack(&mut self, t: &syn::PatTuple, values: &[i64]) -> Result<()> {
+        self.unpack_items(t, values, false)
+    }
+    pub(super) fn unpack_items(
+        &mut self,
+        t: &syn::PatTuple,
+        values: &[i64],
+        borrowed: bool,
+    ) -> Result<()> {
         if t.elems.len() != values.len() {
             return Err(err(t.span(), "タプルの要素数が一致しません"));
         }
@@ -115,7 +129,11 @@ impl Machine<'_> {
             self.bind_local(
                 name,
                 Variable {
-                    shape: Shape::Plain,
+                    shape: if borrowed && matches!(pat, Pat::Ident(_)) {
+                        Shape::Reference
+                    } else {
+                        Shape::Plain
+                    },
                     mutable,
                     value: Value::Int(v),
                     fixed: false,
@@ -208,6 +226,7 @@ impl Machine<'_> {
             || matches!(
                 kind,
                 Shape::Plain
+                    | Shape::RefItems
                     | Shape::EmptyDeque
                     | Shape::Deque
                     | Shape::Pairs
@@ -290,6 +309,52 @@ impl Machine<'_> {
         Ok(items)
     }
     pub(super) fn iterate(&mut self, f: &syn::ExprForLoop) -> Result<()> {
+        if let Expr::MethodCall(m) = &*f.expr {
+            if matches!(
+                m.method.to_string().as_str(),
+                "permutations" | "combinations"
+            ) {
+                self.enumerate_rows(m, Some(f))?;
+                return Ok(());
+            }
+        }
+        if let Some(items) = self.ordered_items(&f.expr)? {
+            let borrowed = items.borrowed;
+            self.emit(f.span(), Action::LoopStarted { depth: 1 })?;
+            for range in items.rows {
+                self.pending = Inputs::default();
+                self.emit(f.span(), Action::LoopIteration)?;
+                let row = self.read_ordered_row(&items.name, range, f.span())?;
+                if borrowed && matches!(&*f.pat, Pat::Tuple(_) | Pat::Ident(_)) {
+                    if let Pat::Tuple(t) = &*f.pat {
+                        self.sequence += 1;
+                        self.frames.push(Frame {
+                            id: self.sequence,
+                            ..Default::default()
+                        });
+                        self.unpack_items(t, &row, true)?;
+                    } else if row.len() == 1 {
+                        self.push_shaped_item(&f.pat, Value::Int(row[0]), Shape::Reference)?;
+                    } else {
+                        self.pair_body(&f.pat, row, &f.body)?;
+                        if self.end_iteration() {
+                            break;
+                        }
+                        continue;
+                    }
+                    self.block(&f.body, false)?;
+                    self.leave_binding(f.span())?;
+                } else if row.len() == 1 {
+                    self.scoped(&f.body, Some((&f.pat, row[0], None)), false)?;
+                } else {
+                    self.pair_body(&f.pat, row, &f.body)?;
+                }
+                if self.end_iteration() {
+                    break;
+                }
+            }
+            return Ok(());
+        }
         // Let iteration resolve enumerate after it knows the element width.
         if !matches!(&*f.expr,Expr::MethodCall(m) if m.method=="enumerate") {
             if let Some(p) = self.pairs(&f.expr)? {

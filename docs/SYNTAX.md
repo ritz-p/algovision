@@ -350,3 +350,9 @@ fn main() {
 ### タプル列と分岐
 
 空の Vec への push と VecDeque の両端操作は整数 2～4 個のタプルに対応します。合計 1024 セルまでで、空になっても幅は維持します。if let Some((x,y)) = q.pop_front()、Some((1,2))、while let、添字・位置フィールドと for を使用できます。文字列を含むタプルは対象外です。
+
+### 整数コレクションと探索
+
+- BTreeMap / BTreeSet はキー順に反復します。整数キーと整数値、range、keys / values、next / next_back、集合の first / last、マップの first_key_value / last_key_value に対応します。HashMap と BTreeMap で `*m.entry(k).or_insert(0) += 1` と or_default() が使えます。
+- 整数列・タプル列の sort_by_key / sort_unstable_by_key は整数、Reverse、複合キー、sort_by / sort_unstable_by は cmp と then / reverse を使った比較式に対応します。二分探索には binary_search、binary_search_by、binary_search_by_key、partition_point を使えます。
+- 整数列と有限範囲から itertools の permutations(k) / combinations(k) を for または count() で列挙できます。入力は 1024 要素までで、各候補はステップ上限に含みます。任意のイテレータ連鎖は対象外です。

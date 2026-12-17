@@ -382,6 +382,29 @@ impl Machine<'_> {
             self.pending = flow::expression(right);
         }
         let (mut value, rhs_shape) = self.eval_shaped(right)?;
+        if let Expr::Unary(u) = left {
+            if let (syn::UnOp::Deref(_), Expr::MethodCall(m)) = (&u.op, &*u.expr) {
+                let (name, index) = self.entry_slot(m)?;
+                let mut v = int(value, s)?;
+                if let Some(op) = op {
+                    let old = self.iter_read(&name, index, s)?;
+                    self.pending.operands = Some([old, v]);
+                    v = math(op, old, v, s)?;
+                }
+                let Value::Array(data) = &mut self.writable(&name, s)?.value else {
+                    unreachable!()
+                };
+                data[index] = v;
+                return self.emit(
+                    s,
+                    Action::ArrayWrite {
+                        name,
+                        index,
+                        value: Some(v),
+                    },
+                );
+            }
+        }
         if matches!(left, Expr::Index(_) | Expr::Field(_)) {
             let operands = self.pending.operands;
             let (name, index) = match left {
@@ -412,7 +435,9 @@ impl Machine<'_> {
                     }
                     _ => return Err(err(s, "bool の要素には真偽値が必要です")),
                 },
-                Shape::Map => return Err(err(s, "HashMap の更新は insert を使用してください")),
+                Shape::Map | Shape::OrderedMap => {
+                    return Err(err(s, "HashMap の更新は insert を使用してください"))
+                }
                 Shape::Chars | Shape::Segments(RowKind::Chars, _) => match value {
                     Value::Character(c) if op.is_none() => c as i64,
                     _ => return Err(err(s, "Chars の要素には文字を代入してください")),
@@ -457,7 +482,7 @@ impl Machine<'_> {
                 let n = ident(left)?;
                 if !matches!(
                     self.variable(&n, s)?.shape,
-                    Shape::Plain | Shape::TupleOption(_) | Shape::TupleVec(_)
+                    Shape::Plain | Shape::RefOption | Shape::TupleOption(_) | Shape::TupleVec(_)
                 ) {
                     return Err(err(
                         s,
@@ -489,6 +514,15 @@ impl Machine<'_> {
                     return Err(err(s, "タプル配列の要素型が一致しません"))
                 }
                 _ => (),
+            }
+            if var.shape == Shape::RefOption {
+                if !(rhs_shape == Shape::RefOption
+                    || matches!(value, Value::Optional(None)) && rhs_shape == Shape::Plain)
+                {
+                    return Err(err(s, "参照を含む Option が必要です"));
+                }
+            } else if matches!(var.value, Value::Optional(None)) && rhs_shape == Shape::RefOption {
+                var.shape = Shape::RefOption;
             }
             if let Shape::TupleOption(width) = var.shape {
                 if !(matches!(value, Value::Optional(None)) && rhs_shape == Shape::Plain
@@ -526,6 +560,16 @@ impl Machine<'_> {
         if let Some(call) = self.record_call(m) {
             self.call(&call)?;
             return Ok(());
+        }
+        if matches!(m.method.to_string().as_str(), "or_insert" | "or_default") {
+            self.entry_slot(m)?;
+            return Ok(());
+        }
+        if matches!(
+            m.method.to_string().as_str(),
+            "sort_by" | "sort_by_key" | "sort_unstable_by" | "sort_unstable_by_key"
+        ) {
+            return self.custom_sort(m);
         }
         if self.io_statement(m)? {
             return Ok(());

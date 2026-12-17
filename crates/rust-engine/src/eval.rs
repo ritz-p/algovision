@@ -273,9 +273,64 @@ impl Machine<'_> {
         &mut self,
         e: &Expr,
         hint: Option<&str>,
-        shape: Option<&mut Shape>,
+        mut shape: Option<&mut Shape>,
     ) -> Result<Value> {
         if let Expr::MethodCall(m) = e {
+            if let Some(call) = self.record_call(m) {
+                return self
+                    .call(&call)?
+                    .ok_or_else(|| err(m.span(), "戻り値がありません"));
+            }
+            match m.method.to_string().as_str() {
+                "or_insert" | "or_default" => {
+                    let (name, index) = self.entry_slot(m)?;
+                    return self.iter_read(&name, index, m.span()).map(Value::Int);
+                }
+                "binary_search"
+                | "binary_search_by"
+                | "binary_search_by_key"
+                | "partition_point" => return self.search(m),
+                "count" if m.args.is_empty() => {
+                    if let Expr::MethodCall(inner) = &*m.receiver {
+                        if matches!(
+                            inner.method.to_string().as_str(),
+                            "permutations" | "combinations"
+                        ) {
+                            return self.enumerate_rows(inner, None).map(Value::Int);
+                        }
+                    }
+                }
+                "first" | "last" | "first_key_value" | "last_key_value" | "next" | "next_back"
+                    if m.args.is_empty() =>
+                {
+                    if let Some(items) = self.ordered_items(&m.receiver)? {
+                        let row = if matches!(
+                            m.method.to_string().as_str(),
+                            "last" | "next_back" | "last_key_value"
+                        ) {
+                            items.rows.last()
+                        } else {
+                            items.rows.first()
+                        };
+                        if items.width == 1
+                            && (items.borrowed || matches!(&*m.receiver, Expr::Path(_)))
+                        {
+                            if let Some(dest) = shape {
+                                *dest = Shape::RefOption;
+                            }
+                        }
+                        let row = row
+                            .map(|r| self.read_ordered_row(&items.name, r.clone(), m.span()))
+                            .transpose()?;
+                        return Ok(match row {
+                            None => Value::Optional(None),
+                            Some(a) if a.len() == 1 => Value::Optional(Some(a[0])),
+                            Some(a) => Value::SomeTuple(a),
+                        });
+                    }
+                }
+                _ => (),
+            }
             if let Some(value) = self.io_value(m, hint)? {
                 return Ok(value);
             }
@@ -381,11 +436,6 @@ impl Machine<'_> {
                     },
                     _ => Err(err(s, "未対応の String 操作です")),
                 }
-            }
-            Expr::MethodCall(m) if self.record_call(m).is_some() => {
-                let call = self.record_call(m).unwrap();
-                self.call(&call)?
-                    .ok_or_else(|| err(s, "戻り値がありません"))
             }
             Expr::MethodCall(m) if m.method == "abs" && m.args.is_empty() => {
                 Ok(Value::Int(self.integer(&m.receiver)?.abs()))
@@ -545,14 +595,30 @@ impl Machine<'_> {
             Expr::Paren(p) => self.eval_into(&p.expr, hint, shape),
             Expr::Unary(u) => match u.op {
                 syn::UnOp::Deref(_) => match &*u.expr {
+                    Expr::Index(i)
+                        if self.variable(&ident(&i.expr)?, s)?.shape == Shape::RefItems =>
+                    {
+                        self.eval(&u.expr)
+                    }
                     Expr::Path(_)
                         if self.variable(&ident(&u.expr)?, s)?.shape == Shape::Reference =>
                     {
                         self.eval(&u.expr)
                     }
 
-                    Expr::MethodCall(m) if m.method == "unwrap" => {
-                        self.eval_into(&u.expr, None, shape)
+                    Expr::MethodCall(m)
+                        if matches!(
+                            m.method.to_string().as_str(),
+                            "unwrap" | "or_insert" | "or_default"
+                        ) =>
+                    {
+                        let (value, kind) = self.eval_shaped(&u.expr)?;
+                        if let Some(out) = shape {
+                            if kind != Shape::Reference {
+                                *out = kind;
+                            }
+                        }
+                        Ok(value)
                     }
                     _ => Err(err(s, "参照引数が必要です")),
                 },
@@ -596,9 +662,9 @@ impl Machine<'_> {
                         | "err"
                         | "unwrap_err"
                 ) && !(m.method == "unwrap"
-                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"map"|"map_err"|"and_then"|"find"|"reduce"|"ok"|"ok_or"|"err"|"min"|"max"))) =>
+                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"map"|"map_err"|"and_then"|"find"|"reduce"|"ok"|"ok_or"|"err"|"min"|"max"|"first"|"last"|"next"|"next_back"|"first_key_value"|"last_key_value"|"binary_search"|"binary_search_by"|"binary_search_by_key"))) =>
             {
-                let value = self.variant_method(m)?;
+                let value = self.variant_method(m, shape.as_deref_mut())?;
                 if let (Value::Array(row), Some(out)) = (&value, shape) {
                     *out = Shape::Tuple(row.len());
                 }
@@ -697,6 +763,11 @@ impl Machine<'_> {
                 let value = *data
                     .get(index)
                     .ok_or_else(|| err(s, format!("添字 {index} は配列の範囲外です")))?;
+                if self.variable(&name, s)?.shape == Shape::RefItems {
+                    if let Some(dest) = shape {
+                        *dest = Shape::Reference;
+                    }
+                }
                 let is_bool = self.variable(&name, s)?.shape == Shape::Bools;
                 let is_char = matches!(
                     self.variable(&name, s)?.shape,
@@ -762,7 +833,7 @@ impl Machine<'_> {
             Expr::MethodCall(m)
                 if m.method == "is_empty"
                     || m.method == "contains_key"
-                    || matches!(&*m.receiver,Expr::Path(_) if matches!(self.variable(&ident(&m.receiver)?,s)?.shape,Shape::Map|Shape::Heap|Shape::MinPairs|Shape::Set|Shape::Record(_))) =>
+                    || matches!(&*m.receiver,Expr::Path(_) if matches!(self.variable(&ident(&m.receiver)?,s)?.shape,Shape::OrderedMap|Shape::OrderedSet|Shape::Map|Shape::Heap|Shape::MinPairs|Shape::Set|Shape::Record(_))) =>
             {
                 self.container_method(m, false)?
                     .ok_or_else(|| err(s, "値を返す操作が必要です"))

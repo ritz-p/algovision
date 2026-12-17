@@ -53,7 +53,7 @@ impl Machine<'_> {
         }
         let name = ident(&i.expr)?;
         match &self.variable(&name, s)?.shape {
-            Shape::Map => {
+            Shape::Map | Shape::OrderedMap => {
                 let key = self.map_key(&i.index)?;
                 let idx = self
                     .map_index(&name, key, s)?
@@ -65,6 +65,7 @@ impl Machine<'_> {
             | Shape::TupleVec(_)
             | Shape::Heap
             | Shape::MinPairs
+            | Shape::OrderedSet
             | Shape::Set
             | Shape::Tuple(_)
             | Shape::Record(_) => return Err(err(s, "フィールド名を指定してください")),

@@ -523,7 +523,9 @@ impl Machine<'_> {
                 self.stdin.include(cursor.take_span());
                 return Ok(Some(Value::Text(word)));
             }
-            let name = ident(&inner.receiver)?;
+            let Ok(name) = ident(&inner.receiver) else {
+                return Ok(None);
+            };
             Ok(Some(
                 self.next_word(&name, s, hint)?
                     .ok_or_else(|| err(s, "標準入力が不足しています"))?,

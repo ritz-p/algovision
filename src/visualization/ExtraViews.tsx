@@ -1,6 +1,6 @@
 import { highlights, type ViewProps } from "./model";
 export function RecordView({ v, info, event }: ViewProps) {
-  const map = info.kind === "HashMap";
+  const map = info.kind === "HashMap" || info.kind === "BTreeMap";
   const hot = highlights(event, v.name);
   return (
     <div className="extra-rows">

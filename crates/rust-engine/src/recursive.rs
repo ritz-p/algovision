@@ -69,7 +69,7 @@ impl Machine<'_> {
         self.tree_node(&ty, st, &mut data)?;
         Ok((Value::Matrix { cols, data }, Shape::Tree(ty)))
     }
-    fn tree_node(&mut self, ty: &str, st: &syn::ExprStruct, data: &mut Vec<i64>) -> Result<i64> {
+    fn tree_node(&mut self, ty: &str, st: &syn::ExprStruct, data: &mut Vec<i128>) -> Result<i128> {
         let cols = self.records[ty].len();
         let offset = data.len();
         if !st.path.is_ident(ty)
@@ -111,7 +111,7 @@ impl Machine<'_> {
             };
             data[offset + j] = v;
         }
-        Ok((offset / cols) as i64)
+        Ok((offset / cols) as i128)
     }
     pub(super) fn tree_field(&mut self, f: &syn::ExprField) -> Result<Option<Value>> {
         let mut chain = vec![f];

@@ -125,12 +125,13 @@ pub fn scalar(word: &str, ty: &str, s: Span) -> Result<Value> {
     match ty {
         "String" => return Ok(Value::Text(word.to_string())),
         "char" => return word.parse().map(Value::Character).map_err(|_| failure()),
+        "f64" => return numeric::float(word.parse().map_err(|_| failure())?, s),
         "bool" => return word.parse().map(Value::Bool).map_err(|_| failure()),
         "Chars" | "Bytes" => {
-            let values: Vec<i64> = if ty == "Chars" {
-                word.chars().map(|c| c as i64).collect()
+            let values: Vec<i128> = if ty == "Chars" {
+                word.chars().map(|c| c as i128).collect()
             } else {
-                word.bytes().map(i64::from).collect()
+                word.bytes().map(i128::from).collect()
             };
             if values.len() > MAX_ARRAY {
                 return Err(err(s, "標準入力の文字列が 1024 要素を超えました"));
@@ -139,7 +140,7 @@ pub fn scalar(word: &str, ty: &str, s: Span) -> Result<Value> {
         }
         _ => (),
     }
-    let n = word.parse::<i64>().map_err(|_| failure())?;
+    let n = word.parse::<i128>().map_err(|_| failure())?;
     let ok = match ty {
         "usize" | "u64" | "u128" | "Usize1" => !word.starts_with('-'),
         "u8" => word.parse::<u8>().is_ok(),
@@ -148,17 +149,17 @@ pub fn scalar(word: &str, ty: &str, s: Span) -> Result<Value> {
         "i8" => i8::try_from(n).is_ok(),
         "i16" => i16::try_from(n).is_ok(),
         "i32" => i32::try_from(n).is_ok(),
-        "isize" | "i64" | "i128" | "Isize1" => true,
+        "isize" | "i64" | "i128" | "Isize1" => i64::try_from(n).is_ok(),
         _ => return Err(err(s, format!("未対応の入力型です　{ty}"))),
     };
-    if !ok || n.unsigned_abs() > MAX_INT as u64 {
+    if !ok || n.unsigned_abs() > MAX_INT as u128 {
         return Err(failure());
     }
     if ty == "Usize1" && n == 0 {
         return Err(err(s, "標準入力の Usize1 には 1 以上を指定してください"));
     }
-    let value = n - i64::from(matches!(ty, "Usize1" | "Isize1"));
-    if value < -MAX_INT {
+    let value = n - i128::from(matches!(ty, "Usize1" | "Isize1"));
+    if value < MIN_INT {
         return Err(failure());
     }
     Ok(Value::Int(value))
@@ -318,7 +319,7 @@ impl Machine<'_> {
                         }
                         Value::Array(row) if level == 0 => data.extend(row),
                         Value::Text(word) if level == 0 => {
-                            data.extend(word.chars().map(|c| c as i64))
+                            data.extend(word.chars().map(|c| c as i128))
                         }
                         _ => return Err(err(s, "整数・文字列または二次元の配列が必要です")),
                     }

@@ -337,8 +337,8 @@ impl Machine<'_> {
                     r.end
                         .as_deref()
                         .ok_or_else(|| err(s, "範囲の終了が必要です"))?,
-                )? + i64::from(matches!(r.limits, syn::RangeLimits::Closed(_)));
-                if end - start > self.array_limit() as i64 {
+                )? + i128::from(matches!(r.limits, syn::RangeLimits::Closed(_)));
+                if end - start > self.array_limit() as i128 {
                     return Err(err(
                         s,
                         format!("配列は {} 要素までです", self.array_limit()),
@@ -507,7 +507,7 @@ impl Machine<'_> {
             text.push_str(&chunk);
             let value = v.value.clone();
             self.emit(s, Action::VariableChanged { name, value })?;
-            Ok(Some(Value::Int(chunk.len() as i64)))
+            Ok(Some(Value::Int(chunk.len() as i128)))
         } else if inner.method == "parse" && inner.args.is_empty() {
             let explicit = generic(inner);
             let ty = explicit.as_deref().or(hint).unwrap_or("i64");

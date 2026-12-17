@@ -57,6 +57,14 @@ fn bool_and_array_changes_and_rejections() {
         output(&execute_with_change(src, "", Some(array(1))).unwrap()),
         ["7"]
     );
+    let large = Change {
+        value: Replacement::Decimal("18446744073709551615".into()),
+        ..array(1)
+    };
+    assert_eq!(
+        output(&execute_with_change(src, "", Some(large)).unwrap()),
+        ["18446744073709551615"]
+    );
     let flag = Change {
         value: Replacement::Bool(false),
         ..change(step, "flag", 0)
@@ -72,7 +80,7 @@ fn bool_and_array_changes_and_rejections() {
             ..array(0)
         },
         Change {
-            value: Replacement::Int(i64::MAX),
+            value: Replacement::Decimal("18446744073709551616".into()),
             ..array(0)
         },
     ] {

@@ -56,7 +56,7 @@ impl Machine<'_> {
     }
 
     // None denotes a value context. Statement arms inherit the function's tail position.
-    fn integer_pattern(&mut self, pat: &Pat, value: i64) -> Result<bool> {
+    fn integer_pattern(&mut self, pat: &Pat, value: i128) -> Result<bool> {
         match pat {
             Pat::Lit(l) => Ok(self.integer(&Expr::Lit(l.clone()))? == value),
             Pat::Or(o) => {

@@ -1,7 +1,13 @@
 use super::*;
 
 impl Machine<'_> {
-    pub(super) fn put_map(&mut self, name: String, key: i64, value: i64, s: Span) -> Result<usize> {
+    pub(super) fn put_map(
+        &mut self,
+        name: String,
+        key: i128,
+        value: i128,
+        s: Span,
+    ) -> Result<usize> {
         let old = self.map_index(&name, key, s)?;
         let var = self.writable(&name, s)?;
         let Value::Array(a) = &mut var.value else {
@@ -61,7 +67,7 @@ impl Machine<'_> {
         };
         Ok((name, index))
     }
-    pub(super) fn ordered_items(&mut self, e: &Expr) -> Result<Option<Vec<Vec<i64>>>> {
+    pub(super) fn ordered_items(&mut self, e: &Expr) -> Result<Option<Vec<Vec<i128>>>> {
         let mut current = e;
         let mut reverse = false;
         let mut range = None;

@@ -225,9 +225,9 @@ fn contest_methods_and_format_capture() {
         "猫",
     );
     for bad in [
-        "2_i64.pow(53)",
+        "2_i64.pow(64)",
         "2_i64.pow(-1)",
-        "9007199254740991_i64.abs_diff(-1)",
+        "18446744073709551615_u64.abs_diff(-1)",
     ] {
         assert!(execute(&format!("fn main(){{let x={bad};}}")).is_err());
     }
@@ -241,7 +241,11 @@ fn cast_integer_widths_and_exponents() {
         "",
         "125 1 -1 4294967295",
     );
-    assert!(execute("fn main(){ let x=(-1) as u64; }").is_err());
+    verify(
+        r#"fn main(){ let x=(-1) as u64; println!("{x}"); }"#,
+        "",
+        "18446744073709551615",
+    );
 }
 
 #[test]

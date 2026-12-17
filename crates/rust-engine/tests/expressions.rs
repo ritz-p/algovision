@@ -201,3 +201,55 @@ fn distinguish_chars_from_bytes() {
         .iter()
         .any(|c| c.2 == "s" && c.4 == Some(0) && c.5 == "'0'"));
 }
+
+#[test]
+fn contest_methods_and_format_capture() {
+    verify(
+        r#"fn main(){
+        let mut a = vec![3,5,1,2,3];
+        a.sort();
+        println!("{{{a:?}}}");
+        a.reverse();
+        println!("{a:?}");
+        a.sort_unstable();
+        let n = (-3_i64).abs().pow(2);
+        println!("{n} {} {n}", a[0].abs_diff(a[4]));
+    }"#,
+        "",
+        "{[1, 2, 3, 3, 5]}\n[5, 3, 3, 2, 1]\n9 4 9",
+    );
+    verify(
+        r#"use proconio::{input,marker::Chars};
+    fn main(){input!{mut s: Chars} s.sort(); s.reverse(); println!("{}",s[0]);}"#,
+        "a猫b",
+        "猫",
+    );
+    for bad in [
+        "2_i64.pow(53)",
+        "2_i64.pow(-1)",
+        "9007199254740991_i64.abs_diff(-1)",
+    ] {
+        assert!(execute(&format!("fn main(){{let x={bad};}}")).is_err());
+    }
+    assert!(execute("fn main(){ let a = [2,1]; a.sort(); }").is_err());
+}
+
+#[test]
+fn cast_integer_widths_and_exponents() {
+    verify(
+        r#"fn main(){let n=3;let a=5_i64.pow(n as u32);println!("{a} {} {} {}",257 as u8,255 as i8,(-1) as u32);}"#,
+        "",
+        "125 1 -1 4294967295",
+    );
+    assert!(execute("fn main(){ let x=(-1) as u64; }").is_err());
+}
+
+#[test]
+fn adjacent_runs_and_join() {
+    verify(
+        r#"use itertools::Itertools; fn main(){let mut a=vec![3,3,1,3,3];a.dedup();println!("{}",a.iter().join(" / "));a.sort();a.dedup();println!("{}",a.iter().join(","));}"#,
+        "",
+        "3 / 1 / 3\n1,3",
+    );
+    assert!(execute("fn main(){ let mut a=[1,1]; a.dedup(); }").is_err());
+}

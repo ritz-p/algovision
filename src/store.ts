@@ -9,7 +9,9 @@ import { samples, scratch } from "./samples";
 import { History } from "./playback/history";
 import type { Diagnostic } from "./playback/types";
 
-type Session = {
+import { initialWorkspace, type Workspace } from "./editor/workspace";
+type Session = Workspace & {
+  storageError?: string;
   route?: { points: number[]; partial: boolean };
   restore: (data: {
     source: string;
@@ -21,13 +23,9 @@ type Session = {
   studioOpen?: boolean;
   selection?: Selection;
   inspectHistory: (t: Selection) => void;
-  rules: string[];
-  disabledRules: boolean[];
   enableRule: (on: boolean) => void;
   hits: number[];
   setRule: (text: string) => void;
-  sample: number;
-  breaks: number[][];
   toggleBreak: (line: number) => void;
   clearBreaks: () => void;
   stoppedAt?: number;
@@ -37,8 +35,6 @@ type Session = {
   setComparing: (value: boolean) => void;
   setAuto: (auto: boolean) => void;
   source: string;
-  drafts: string[];
-  inputs: string[];
   history: History;
   step: number;
   playing: boolean;
@@ -81,6 +77,7 @@ const clean = {
 };
 export const useSession = create<Session>((set, get) => ({
   ...clean,
+  ...initialWorkspace(),
   comparing: false,
   setComparing(value) {
     if (value && get().busy) return;
@@ -103,8 +100,6 @@ export const useSession = create<Session>((set, get) => ({
   inspectHistory(selection) {
     set({ selection, playing: false });
   },
-  rules: samples.map(() => ""),
-  disabledRules: samples.map(() => false),
   enableRule(on) {
     const { sample, disabledRules } = get();
     set({
@@ -128,8 +123,6 @@ export const useSession = create<Session>((set, get) => ({
       stoppedAt: undefined,
     });
   },
-  sample: 0,
-  breaks: samples.map(() => []),
   toggleBreak(line) {
     const { sample, breaks } = get();
     const list = breaks[sample];
@@ -151,8 +144,6 @@ export const useSession = create<Session>((set, get) => ({
     });
   },
   source: samples[0].source,
-  inputs: samples.map(() => ""),
-  drafts: samples.map((s) => s.source),
   speed: 1,
   focus: true,
   move(dir) {

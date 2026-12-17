@@ -465,6 +465,70 @@ impl Machine<'_> {
             return self.append_text(name, m);
         }
         let shape = &self.variable(&name, s)?.shape;
+        if matches!(shape, Shape::Plain | Shape::Reference | Shape::Chars)
+            && m.args.is_empty()
+            && matches!(
+                m.method.to_string().as_str(),
+                "reverse" | "sort" | "sort_unstable" | "dedup"
+            )
+        {
+            let var = self.writable(&name, s)?;
+            if m.method == "dedup" && var.fixed {
+                return Err(err(s, "dedup は Vec 専用です"));
+            }
+            let Value::Array(data) = &var.value else {
+                return Err(err(s, "一次元配列が必要です"));
+            };
+            // Map each destination to its original index. Rotate cycles by swaps
+            // to preserve cell origins and reverse playback.
+            let mut order: Vec<_> = (0..data.len()).collect();
+            let mut keep = data.len();
+            if m.method == "dedup" {
+                // Move adjacent repeats to the end, retaining the first writer.
+                let duplicate = |i: usize| i > 0 && data[i] == data[i - 1];
+                keep = order.iter().filter(|&&i| !duplicate(i)).count();
+                order.sort_by_key(|&i| duplicate(i));
+            } else if m.method == "reverse" {
+                order.reverse();
+            } else {
+                order.sort_by_key(|&i| data[i]);
+            }
+            for i in 0..order.len() {
+                let mut left = i;
+                while order[left] != i {
+                    let right = std::mem::replace(&mut order[left], left);
+                    let Value::Array(a) = &mut self.writable(&name, s)?.value else {
+                        unreachable!()
+                    };
+                    a.swap(left, right);
+                    self.emit(
+                        s,
+                        Action::ArraySwap {
+                            name: name.clone(),
+                            left,
+                            right,
+                        },
+                    )?;
+                    left = right;
+                }
+                order[left] = left;
+            }
+            for index in (keep..order.len()).rev() {
+                let Value::Array(a) = &mut self.writable(&name, s)?.value else {
+                    unreachable!()
+                };
+                a.pop();
+                self.emit(
+                    s,
+                    Action::ArrayWrite {
+                        name: name.clone(),
+                        index,
+                        value: None,
+                    },
+                )?;
+            }
+            return Ok(());
+        }
         let char_swap = *shape == Shape::Chars && m.method == "swap";
         if !matches!(shape, Shape::Plain | Shape::Reference) && !char_swap {
             self.container_method(m, false)?;
@@ -536,20 +600,39 @@ impl Machine<'_> {
             };
             let format = fmt.value();
             let mut rest = format.as_str();
-            while let Some(i) = rest.find('{') {
+            while let Some(i) = rest.find(['{', '}']) {
                 text.push_str(&rest[..i]);
-                rest = rest[i..]
-                    .strip_prefix("{:?}")
-                    .or_else(|| rest[i..].strip_prefix("{}"))
-                    .ok_or_else(|| {
+                rest = &rest[i..];
+                if rest.starts_with("{{") || rest.starts_with("}}") {
+                    text.push(rest.as_bytes()[0] as char);
+                    rest = &rest[2..];
+                    continue;
+                }
+                let (field, suffix) = rest
+                    .strip_prefix('{')
+                    .and_then(|r| r.split_once('}'))
+                    .ok_or_else(|| err(m.span(), "書式文字列の波括弧が対応していません"))?;
+                rest = suffix;
+                let key = field.strip_suffix(":?").unwrap_or(field);
+                let captured;
+                let arg = if key.is_empty() {
+                    iter.next()
+                        .ok_or_else(|| err(m.span(), "println! の引数が不足しています"))?
+                } else {
+                    let mut id = syn::parse_str::<syn::Ident>(key).map_err(|_| {
                         err(
                             m.span(),
-                            "未対応の書式です。{} または {:?} を使用してください",
+                            "未対応の書式です。{}、{:?}、{変数名} を使用してください",
                         )
                     })?;
-                let arg = iter
-                    .next()
-                    .ok_or_else(|| err(m.span(), "println! の引数が不足しています"))?;
+                    id.set_span(fmt.span());
+                    captured = Expr::Path(syn::ExprPath {
+                        attrs: vec![],
+                        qself: None,
+                        path: id.into(),
+                    });
+                    &captured
+                };
                 let (value, shape) = self.eval_shaped(arg)?;
                 text.push_str(&match value {
                     Value::Text(t) => t,

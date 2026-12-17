@@ -15,6 +15,7 @@ import {
   type Format,
 } from "../editor/experiments";
 import type { CompareOptions } from "../editor/inputLab";
+import { keyOf } from "../editor/workspace";
 import { samples } from "../samples";
 import { useSession } from "../store";
 import {
@@ -31,7 +32,7 @@ import "./cases.css";
 export function Cases({ close }: { close: (replay?: boolean) => void }) {
   const s = useSession();
   const stdin = s.inputs[s.sample];
-  const key = "algovision.cases.v1." + samples[s.sample].file;
+  const key = "algovision.cases.v1." + keyOf(s, s.sample);
   const [items, setItems] = useState(() => loadCases(key, stdin));
   const [loading, loaded] = useState(true),
     [pending, saving] = useState(false);
@@ -283,7 +284,10 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
     >
       <div className="case-top">
         <strong>テストケース</strong>
-        <span>{samples[s.sample].name}</span>
+        <span>
+          {samples[s.sample]?.name ??
+            s.tabs.find((t) => t.slot === s.sample)?.name}
+        </span>
         <button
           disabled={pending}
           aria-label="テストケースを閉じる"
@@ -539,6 +543,45 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
                       ? "比較可能な更新に差がありません。出力を確認してください。\n"
                       : "詳細な差の追跡には通常判定を使用してください。\n")}
               </pre>
+              {answer?.causes && (
+                <details className="wa-trace" open>
+                  <summary>
+                    {answer.causes.missing
+                      ? "出力不足 ・ 最後に実行した条件（参考）"
+                      : "出力から原因をたどる"}
+                    　{answer.causes.rows.length} 件
+                  </summary>
+                  <small>
+                    値と分岐の依存関係を表示します。行を選ぶとその時点に移動します。
+                    {answer.causes.partial
+                      ? "履歴の一部を省略しています。"
+                      : ""}
+                  </small>
+                  <div>
+                    {answer.causes.rows.map((r, i) => (
+                      <button
+                        key={i}
+                        disabled={running || pending}
+                        onClick={() => replay(r.step)}
+                        title={r.code}
+                      >
+                        <span>
+                          {r.line} 行　#{r.step}
+                        </span>
+                        <b className={r.condition ? "branch" : ""}>{r.label}</b>
+                        <code>{r.code}</code>
+                        <span>
+                          {answer.difference?.actual.step === r.step
+                            ? "参照解と差"
+                            : r.consumers.length
+                              ? "→ #" + r.consumers.join(", #")
+                              : ""}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </details>
+              )}
               <small>
                 {mode === "exact"
                   ? "改行コードの違いと末尾の改行 1 つを無視します。"

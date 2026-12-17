@@ -261,3 +261,35 @@
   border-bottom: 0;
   background: var(--panel);
 }
+
+.wa-trace {
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  margin: 8px 0;
+}
+.wa-trace summary {
+  cursor: pointer;
+  color: var(--mint);
+}
+.wa-trace > div {
+  max-height: 175px;
+  overflow: auto;
+}
+.wa-trace button {
+  display: grid;
+  grid-template-columns: 95px 1fr 1.3fr minmax(75px, 0.65fr);
+  width: 100%;
+  font-size: 12px;
+  text-align: left;
+}
+.wa-trace button > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wa-trace b {
+  color: var(--ink);
+}
+.wa-trace .branch {
+  color: var(--yellow);
+}

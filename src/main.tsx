@@ -1,3 +1,5 @@
+import { Files } from "./editor/Files";
+import { recover } from "./editor/recovery";
 import { Catalog } from "./studio/Catalog";
 import { WatchLine } from "./explore/WatchLine";
 import { Direct } from "./studio/Direct";
@@ -9,7 +11,7 @@ import type { Target } from "./inspector/flow";
 import { Network } from "lucide-react";
 import { Explorer } from "./graph/Explorer";
 import { example } from "./graph/search";
-import { Waypoints } from "lucide-react";
+
 import { Compare } from "./comparison/Compare";
 import { Columns2 } from "lucide-react";
 import { createRoot } from "react-dom/client";
@@ -54,6 +56,7 @@ function Header({ compare }: { compare: (graph: boolean) => void }) {
     animate,
     font,
   } = useSession();
+  const { mode, tabs } = useSession();
   const [open, settings] = useState(false);
   function reset() {
     if (
@@ -75,31 +78,75 @@ function Header({ compare }: { compare: (graph: boolean) => void }) {
         </span>
         algovision
       </div>
-      <Catalog />
-      <label className="choose sample">
-        <BookOpen size={16} />
-        {samples[sample].name}
-        <ChevronDown size={15} />
-        <select
-          title="サンプルを選択"
-          aria-label="サンプル"
-          value={sample}
-          onChange={(e) => load(Number(e.target.value))}
-        >
-          {samples.map((s, i) => (
-            <option key={i} value={i}>
-              {s.name}
+      <nav className="modes" aria-label="作業モード">
+        {(["学習", "デバッグ"] as const).map((label) => (
+          <button
+            key={label}
+            aria-pressed={mode === label}
+            onClick={() => useSession.setState({ mode: label })}
+          >
+            {label}
+          </button>
+        ))}
+        <label className="choose">
+          <Columns2 size={14} />
+          比較
+          <ChevronDown size={12} />
+          <select
+            aria-label="比較"
+            disabled={busy}
+            value=""
+            onChange={(e) => compare(e.target.value === "graph")}
+          >
+            <option value="" disabled>
+              比較を選択
             </option>
-          ))}
-        </select>
-      </label>
-      <button
-        title="サンプルを初期状態に戻す"
-        disabled={source === samples[sample].source && !inputs[sample]}
-        onClick={reset}
-      >
-        <RotateCcw size={15} />
-      </button>
+            <option value="code">コード比較</option>
+            <option value="graph">グラフ比較</option>
+          </select>
+        </label>
+      </nav>
+      {mode === "学習" ? (
+        <>
+          <Catalog />
+          <label className="choose sample">
+            <BookOpen size={16} />
+            {samples[sample]?.name ?? "教材を選択"}
+            <ChevronDown size={15} />
+            <select
+              title="サンプルを選択"
+              aria-label="サンプル"
+              value={sample > scratch ? -1 : sample}
+              onChange={(e) => load(Number(e.target.value))}
+            >
+              {sample > scratch && (
+                <option disabled value={-1}>
+                  教材を選択
+                </option>
+              )}
+              {samples.map((s, i) => (
+                <option key={i} value={i}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            title="サンプルを初期状態に戻す"
+            disabled={
+              sample > scratch ||
+              (source === samples[sample].source && !inputs[sample])
+            }
+            onClick={reset}
+          >
+            <RotateCcw size={15} />
+          </button>
+        </>
+      ) : (
+        <span className="debug-file">
+          {samples[sample]?.file ?? tabs.find((t) => t.slot === sample)?.name}
+        </span>
+      )}
       <button
         className="scratch-button"
         onClick={() => load(scratch)}
@@ -111,22 +158,6 @@ function Header({ compare }: { compare: (graph: boolean) => void }) {
       </button>
       <span className="spacer" />
       <Studio />
-      <button
-        className="compare-start"
-        disabled={busy}
-        onClick={() => compare(false)}
-      >
-        <Columns2 size={16} />
-        コード比較
-      </button>
-      <button
-        className="compare-start"
-        disabled={busy}
-        onClick={() => compare(true)}
-      >
-        <Waypoints size={16} />
-        グラフ比較
-      </button>
       <label
         className="preview-control"
         title="編集後 0.75 秒でコードを評価し、途中の状態を表示"
@@ -238,7 +269,7 @@ function App() {
     [upper, height] = useState(0.8),
     [chart, chartHeight] = useState(0.735);
   useEffect(() => {
-    void useSession.getState().run(true);
+    if (useSession.getState().auto) void useSession.getState().run(true);
     function handle(e: KeyboardEvent) {
       if (
         useSession.getState().comparing ||
@@ -331,11 +362,14 @@ function App() {
           style={{ gridTemplateColumns: left * 100 + "% 1px minmax(0,1fr)" }}
         >
           <section className="source">
+            <Files />
             <div className="tabs">
               <div className="tab active filename">
                 <Code2 size={17} />
-                {samples[sample].file}
-                {source !== samples[sample].source ? " •" : ""}
+                {samples[sample]?.file ?? "Rust"}
+                {samples[sample] && source !== samples[sample].source
+                  ? " •"
+                  : ""}
               </div>
               <span className="spacer" />
               <button
@@ -371,7 +405,11 @@ function App() {
               </button>
             </div>
             <WatchLine vars={state.vars} />
-            <CodeEditor line={event?.line} onCursor={position} />
+            <CodeEditor
+              key={"code-" + sample}
+              line={event?.line}
+              onCursor={position}
+            />
             <Stdin key={sample} />
           </section>
           <Divider
@@ -437,4 +475,6 @@ function App() {
     </main>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+void recover().then(() =>
+  createRoot(document.getElementById("root")!).render(<App />),
+);

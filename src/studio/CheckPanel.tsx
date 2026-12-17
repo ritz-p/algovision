@@ -5,7 +5,7 @@ import { checks, rules, type Rule } from "./checks";
 
 export function CheckPanel({ done }: { done: () => void }) {
   const { sample, history, source, seek } = useSession();
-  const file = samples[sample].file.replace(/\.rs$/, "") as Rule;
+  const file = (samples[sample]?.file ?? "").replace(/\.rs$/, "") as Rule;
   const [mode, set] = useState<Rule>(rules[file] ? file : "bubble_sort");
   const arrays = useMemo(
     () =>

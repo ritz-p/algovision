@@ -1,3 +1,4 @@
+import { causes } from "./causes";
 import type { Event } from "../playback/types";
 import { execute } from "../engine";
 import { divergence, type Difference } from "./divergence";
@@ -18,6 +19,7 @@ export const newCase = (i: number, stdin = ""): TestCase => ({
   judge: false,
 });
 export type Result = {
+  causes?: ReturnType<typeof causes>;
   difference?: Difference;
   status: "AC" | "WA" | "RE" | "未判定";
   actual: string;
@@ -188,6 +190,12 @@ export async function runCases(
               result.missing = true;
               result.step = trace.Ok.length;
             }
+            result.causes = causes(
+              trace.Ok,
+              result.step,
+              source,
+              result.missing,
+            );
           }
         }
       }

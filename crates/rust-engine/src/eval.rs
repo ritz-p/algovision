@@ -282,8 +282,29 @@ impl Machine<'_> {
                 if !calls::integer_type(&c.ty) {
                     return Err(err(s, "as の変換先には整数型を指定してください"));
                 }
-                let flag = boolean(self.eval(&c.expr)?, c.expr.span())?;
-                Ok(Value::Int(i64::from(flag)))
+                let v = match self.eval(&c.expr)? {
+                    Value::Bool(flag) => return Ok(Value::Int(i64::from(flag))),
+                    Value::Int(v) => v,
+                    _ => return Err(err(s, "整数または bool が必要です")),
+                };
+                let syn::Type::Path(path) = &*c.ty else {
+                    unreachable!()
+                };
+                let n = match path.path.get_ident().unwrap().to_string().as_str() {
+                    "i8" => i128::from(v as i8),
+                    "i16" => i128::from(v as i16),
+                    "i32" => i128::from(v as i32),
+                    "i64" | "isize" => i128::from(v),
+                    "u8" => i128::from(v as u8),
+                    "u16" => i128::from(v as u16),
+                    "u32" => i128::from(v as u32),
+                    "u64" | "usize" => i128::from(v as u64),
+                    _ => unreachable!(),
+                };
+                if n.abs() > i128::from(MAX_INT) {
+                    return Err(err(s, "整数の範囲超過です"));
+                }
+                Ok(Value::Int(n as i64))
             }
             Expr::MethodCall(m)
                 if m.method == "collect"
@@ -361,6 +382,27 @@ impl Machine<'_> {
                 self.call(&call)?
                     .ok_or_else(|| err(s, "戻り値がありません"))
             }
+            Expr::MethodCall(m) if m.method == "abs" && m.args.is_empty() => {
+                Ok(Value::Int(self.integer(&m.receiver)?.abs()))
+            }
+            Expr::MethodCall(m)
+                if (m.method == "abs_diff" || m.method == "pow") && m.args.len() == 1 =>
+            {
+                let a = self.integer(&m.receiver)?;
+                let b = self.integer(&m.args[0])?;
+                let value = if m.method == "pow" {
+                    a.checked_pow(
+                        u32::try_from(b)
+                            .map_err(|_| err(s, "指数は u32 の範囲で指定してください"))?,
+                    )
+                } else {
+                    Some((a - b).abs())
+                };
+                value
+                    .filter(|v| v.unsigned_abs() <= MAX_INT as u64)
+                    .map(Value::Int)
+                    .ok_or_else(|| err(s, "整数の範囲超過です"))
+            }
             Expr::MethodCall(m)
                 if (m.method == "min" || m.method == "max") && m.args.len() == 1 =>
             {
@@ -381,6 +423,44 @@ impl Machine<'_> {
                     self.pending.choice = Some([first, last, if take_left { first } else { last }]);
                 }
                 Ok(Value::Int(if take_left { left } else { right }))
+            }
+            Expr::MethodCall(m) if m.method == "join" && m.args.len() == 1 => {
+                let Expr::MethodCall(iter) = &*m.receiver else {
+                    return Err(err(s, "配列.iter().join(区切り文字) を使用してください"));
+                };
+                if iter.method != "iter" || !iter.args.is_empty() {
+                    return Err(err(s, "join は iter() に対応しています"));
+                }
+                let name = ident(&iter.receiver)?;
+                let separator = self.text_value(&m.args[0])?;
+                let chars = match self.variable(&name, s)?.shape {
+                    Shape::Chars => true,
+                    Shape::Plain | Shape::Reference => false,
+                    _ => return Err(err(s, "一次元の整数配列か文字配列が必要です")),
+                };
+                let mut text = String::new();
+                for i in 0..self.array(&name, s)?.len() {
+                    if i > 0 {
+                        text.push_str(&separator)
+                    }
+                    let v = self.array(&name, s)?[i];
+                    if chars {
+                        text.push(char::from_u32(v as u32).ok_or_else(|| err(s, "不正な文字です"))?)
+                    } else {
+                        text.push_str(&v.to_string());
+                    }
+                    if text.len()
+                        > if self.profile.is_some() {
+                            1024 * 1024
+                        } else {
+                            32768
+                        }
+                    {
+                        return Err(err(s, "連結結果が長すぎます"));
+                    }
+                    self.note(&name, Some(i));
+                }
+                Ok(Value::Text(text))
             }
             Expr::MethodCall(m) if m.method == "trim" && m.args.is_empty() => {
                 Ok(Value::Text(self.text_value(&m.receiver)?.trim().to_owned()))

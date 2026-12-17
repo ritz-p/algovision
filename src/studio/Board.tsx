@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { useMemo, useState, useRef } from "react";
 import { useSession } from "../store";
-import { samples } from "../samples";
+import { keyOf } from "../editor/workspace";
 import {
   modes,
   type Mode,
@@ -44,7 +44,7 @@ export function decode(raw: string | null): Layout {
   return empty;
 }
 function key(id: number) {
-  return "algovision.layout.1." + samples[id].file;
+  return "algovision.layout.1." + keyOf(useSession.getState(), id);
 }
 const useLayout = create<{ settings: Record<number, Layout> }>(() => ({
   settings: {},

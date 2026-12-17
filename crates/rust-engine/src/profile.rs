@@ -81,6 +81,7 @@ pub struct Load {
     pub steps: usize,
 }
 pub(super) struct Recorder {
+    pub(super) field_labels: HashMap<String, String>,
     stride: usize,
     start: Instant,
     config: Config,
@@ -148,6 +149,7 @@ impl Recorder {
         vars.sort_by(|a, b| a.0.cmp(b.0));
         let mut seen = std::collections::HashSet::new();
         for (name, v, id) in vars {
+            let name = self.field_labels.get(name).unwrap_or(name);
             let name = if seen.insert(name) {
                 name.clone()
             } else {
@@ -251,6 +253,7 @@ impl Recorder {
             }
             _ => return Ok(()),
         };
+        let name = self.field_labels.get(name).unwrap_or(name);
         if (!cfg.variable.is_empty() && cfg.variable != *name)
             || (!cfg.function.is_empty()
                 && cfg.function != self.stack.last().map_or("main", String::as_str))
@@ -293,6 +296,7 @@ pub fn run_profile(src: &str, stdin: &str, config: Config) -> Result<Report> {
         ));
     }
     let mut p = Some(Recorder {
+        field_labels: HashMap::new(),
         stride: 256,
         start: Instant::now(),
         config,

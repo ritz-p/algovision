@@ -24,6 +24,93 @@ fn vector_record_methods_preserve_length_changes() {
     }
 }
 #[test]
+fn vector_field_names_do_not_capture_user_bindings() {
+    let source = r#"struct S { data: Vec<i32> }
+    impl S {
+        fn add(&mut self, self__data: i32) { self.data.push(self__data); }
+    }
+    fn main() {
+        let s__data = vec![9];
+        let mut s = S { data: vec![1] };
+        s.add(2);
+        println!("{:?} {:?}", s__data, s.data);
+        {
+            let s = S { data: vec![3] };
+            println!("{:?} {:?}", s__data, s.data);
+        }
+        println!("{:?}", s.data);
+    }"#;
+    verify(source, "", "[9] [1, 2]\n[9] [3]\n[1, 2]");
+    let events = rust_engine::execute(source).unwrap();
+    assert!(events
+        .iter()
+        .any(|e| matches!(&e.action, Action::ArrayCreated {name,..} if name == "s.data")));
+    assert!(events
+        .iter()
+        .any(|e| matches!(&e.action, Action::ArrayCreated {name,..} if name == "s__data")));
+    let report = run_profile(
+        source,
+        "",
+        Config {
+            light: true,
+            variable: "s.data".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(report
+        .arrays
+        .iter()
+        .any(|a| a.name == "s.data" && a.data == [1, 2]));
+    assert!(report
+        .arrays
+        .iter()
+        .any(|a| a.name == "s__data" && a.data == [9]));
+    assert!(!report.changes.is_empty());
+    assert!(report.changes.iter().all(|change| change.2 == "s.data"));
+}
+#[test]
+fn record_names_reserve_later_bindings_and_macro_inputs() {
+    verify(
+        r#"struct S { data: Vec<i32> }
+        fn main() {
+            let s = S { data: vec![1] };
+            let __av_record_1 = 7;
+            input! { s__data: usize }
+            println!("{} {} {:?}", __av_record_1, s__data, s.data);
+        }"#,
+        "9",
+        "7 9 [1]",
+    );
+}
+#[test]
+fn vector_record_methods_respect_pattern_scopes() {
+    verify(
+        r#"use std::collections::BinaryHeap;
+        struct S { data: Vec<i32> }
+        impl S {
+            fn min(&self, x: i32) -> i32 { self.data[0].min(x) }
+        }
+        fn main() {
+            let s = S { data: vec![100] };
+            for s in 1..s.min(3) { println!("{}", s.min(5)); }
+            let values = [1,2];
+            let total = values.iter().map(|&s| s.min(5)).sum::<i32>();
+            println!("{}", total);
+            if let Some(s) = Some(3) { println!("{}", s.min(5)); }
+            let mut heap = BinaryHeap::new();
+            heap.push(2);
+            while let Some(s) = heap.pop() { println!("{}", s.min(5)); }
+            { let (s,x) = (1,5); println!("{}", s.min(x)); }
+            { input! { s: usize } println!("{}", s.min(5)); }
+            let m = match Some(4) { Some(s) => s.min(5), _ => 0 };
+            println!("{} {}", m, s.min(5));
+        }"#,
+        "2",
+        "1\n2\n3\n3\n2\n1\n2\n4 5",
+    );
+}
+#[test]
 fn vector_record_methods_clone_owned_snapshots() {
     verify(
         r#"struct S { data: Vec<i32> }

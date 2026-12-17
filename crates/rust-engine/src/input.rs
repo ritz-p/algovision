@@ -163,9 +163,9 @@ pub fn scalar(word: &str, ty: &str, s: Span) -> Result<Value> {
     }
     Ok(Value::Int(value))
 }
-struct Field {
+pub(super) struct Field {
     mutable: bool,
-    name: syn::Ident,
+    pub(super) name: syn::Ident,
     ty: Type,
 }
 impl Parse for Field {
@@ -180,12 +180,12 @@ impl Parse for Field {
         })
     }
 }
+pub(super) fn fields(m: &syn::Macro) -> syn::Result<Punctuated<Field, Token![,]>> {
+    m.parse_body_with(Punctuated::<Field, Token![,]>::parse_terminated)
+}
 impl Machine<'_> {
     pub fn input_macro(&mut self, m: &syn::Macro) -> Result<()> {
-        let fields = m
-            .parse_body_with(Punctuated::<Field, Token![,]>::parse_terminated)
-            .map_err(syntax)?;
-        for f in fields {
+        for f in fields(m).map_err(syntax)? {
             self.pending = Inputs::default();
             let s = f.name.span();
             let ty = &f.ty;

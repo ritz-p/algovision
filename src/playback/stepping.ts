@@ -36,7 +36,9 @@ export function editable(vars: Variable[]) {
     (v, i) =>
       !v.movedTo &&
       vars.findLastIndex((x) => x.name === v.name) === i &&
-      (typeof v.value === "number" ||
+      (v.type === "int" ||
+        v.type === "f64" ||
+        typeof v.value === "number" ||
         typeof v.value === "boolean" ||
         (Array.isArray(v.value) &&
           v.value.length > 0 &&

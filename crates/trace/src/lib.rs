@@ -3,35 +3,65 @@ use serde::Serialize;
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Value {
-    Int(i64),
+    #[serde(serialize_with = "integer")]
+    Int(i128),
+    #[serde(serialize_with = "display_variant")]
+    Float(f64),
     Bool(bool),
     #[serde(serialize_with = "display_variant")]
     Text(String),
     #[serde(serialize_with = "display_variant")]
     Character(char),
     #[serde(serialize_with = "display_variant")]
-    Optional(Option<i64>),
+    Optional(Option<i128>),
     #[serde(serialize_with = "display_tuple")]
-    SomeTuple(Vec<i64>),
+    SomeTuple(Vec<i128>),
     #[serde(serialize_with = "display_variant")]
-    Outcome(Result<i64, i64>),
-    Array(Vec<i64>),
+    Outcome(Result<i128, i128>),
+    #[serde(serialize_with = "integers")]
+    Array(Vec<i128>),
     Matrix {
-        data: Vec<i64>,
+        #[serde(serialize_with = "integers")]
+        data: Vec<i128>,
         cols: usize,
     },
 }
 
-pub fn some_tuple_label(row: &[i64]) -> String {
+// Keep the original JSON number format in the safe range. Outside it,
+// a decimal string survives JSON.parse and replay without rounding.
+struct Exact(i128);
+impl Serialize for Exact {
+    fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        integer(&self.0, out)
+    }
+}
+fn integer<S: serde::Serializer>(n: &i128, out: S) -> Result<S::Ok, S::Error> {
+    if n.unsigned_abs() <= 9_007_199_254_740_991 {
+        out.serialize_i64(*n as i64)
+    } else {
+        out.collect_str(n)
+    }
+}
+pub fn integers<S: serde::Serializer>(values: &[i128], out: S) -> Result<S::Ok, S::Error> {
+    out.collect_seq(values.iter().copied().map(Exact))
+}
+fn operands<S: serde::Serializer>(values: &Option<[i128; 2]>, out: S) -> Result<S::Ok, S::Error> {
+    values.map(|pair| pair.map(Exact)).serialize(out)
+}
+fn optional_integer<S: serde::Serializer>(n: &Option<i128>, out: S) -> Result<S::Ok, S::Error> {
+    n.map(Exact).serialize(out)
+}
+
+pub fn some_tuple_label(row: &[i128]) -> String {
     format!(
         "Some(({}))",
         row.iter()
-            .map(i64::to_string)
+            .map(i128::to_string)
             .collect::<Vec<_>>()
             .join(", ")
     )
 }
-fn display_tuple<S: serde::Serializer>(row: &[i64], out: S) -> Result<S::Ok, S::Error> {
+fn display_tuple<S: serde::Serializer>(row: &[i128], out: S) -> Result<S::Ok, S::Error> {
     out.serialize_str(&some_tuple_label(row))
 }
 fn display_variant<T: std::fmt::Debug, S: serde::Serializer>(
@@ -113,7 +143,8 @@ pub struct Inputs {
     pub operator: Option<&'static str>,
     /// Evaluated operands of the outermost arithmetic operation.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub operands: Option<[i64; 2]>,
+    #[serde(serialize_with = "operands")]
+    pub operands: Option<[i128; 2]>,
     pub partial: bool,
 }
 #[derive(Debug, Default, Serialize)]
@@ -184,17 +215,20 @@ pub enum Action {
     ArrayRead {
         name: String,
         index: usize,
-        value: i64,
+        #[serde(serialize_with = "integer")]
+        value: i128,
     },
     ArrayWrite {
         name: String,
         index: usize,
-        value: Option<i64>,
+        #[serde(serialize_with = "optional_integer")]
+        value: Option<i128>,
     },
     ArrayRemove {
         name: String,
         index: usize,
-        value: i64,
+        #[serde(serialize_with = "integer")]
+        value: i128,
     },
     ArraySwap {
         name: String,

@@ -160,9 +160,16 @@ function Experiment({ close }: { close: () => void }) {
         : text === "false"
           ? false
           : undefined
-      : /^-?\d+$/.test(text) && Number.isSafeInteger(Number(text))
-        ? Number(text)
-        : undefined;
+      : v?.type === "f64"
+        ? /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text) &&
+          Number.isFinite(Number(text))
+          ? text
+          : undefined
+        : /^-?\d{1,20}$/.test(text)
+          ? Number.isSafeInteger(Number(text))
+            ? Number(text)
+            : text
+          : undefined;
   function reset() {
     set(undefined);
     notify("");
@@ -288,7 +295,13 @@ function Experiment({ close }: { close: () => void }) {
           <input
             aria-label="変更後の値"
             disabled={busy}
-            placeholder={typeof old === "boolean" ? "true / false" : "整数"}
+            placeholder={
+              typeof old === "boolean"
+                ? "true / false"
+                : v.type === "f64"
+                  ? "小数"
+                  : "整数"
+            }
             value={text}
             onChange={(e) => {
               reset();

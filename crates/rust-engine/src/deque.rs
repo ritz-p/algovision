@@ -102,7 +102,7 @@ impl Machine<'_> {
     pub(super) fn push_tuple(
         &mut self,
         name: String,
-        row: Vec<i64>,
+        row: Vec<i128>,
         front: bool,
         s: Span,
     ) -> Result<()> {
@@ -138,7 +138,7 @@ impl Machine<'_> {
         self.emit(s, Action::VariableChanged { name, value })
     }
 
-    pub(super) fn sequence_tuple(&mut self, name: &str, row: usize, s: Span) -> Result<Vec<i64>> {
+    pub(super) fn sequence_tuple(&mut self, name: &str, row: usize, s: Span) -> Result<Vec<i128>> {
         let width = self
             .variable(name, s)?
             .shape
@@ -200,7 +200,7 @@ impl Machine<'_> {
     pub(super) fn pair_body(
         &mut self,
         pat: &Pat,
-        values: Vec<i64>,
+        values: Vec<i128>,
         body: &syn::Block,
     ) -> Result<()> {
         self.tuple_body(pat, values, body, None)
@@ -209,7 +209,7 @@ impl Machine<'_> {
     pub(super) fn tuple_body(
         &mut self,
         pat: &Pat,
-        values: Vec<i64>,
+        values: Vec<i128>,
         body: &syn::Block,
         ordinal: Option<usize>,
     ) -> Result<()> {
@@ -231,7 +231,7 @@ impl Machine<'_> {
                             name,
                             Variable {
                                 shape: Shape::Plain,
-                                value: Value::Int(index as i64),
+                                value: Value::Int(index as i128),
                                 mutable,
                                 fixed: false,
                             },

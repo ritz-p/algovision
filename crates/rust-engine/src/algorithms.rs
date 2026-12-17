@@ -17,7 +17,7 @@ fn inner(e: &Expr) -> &Expr {
 }
 
 impl Machine<'_> {
-    fn bind_row(&mut self, pat: &Pat, row: &[i64]) -> Result<()> {
+    fn bind_row(&mut self, pat: &Pat, row: &[i128]) -> Result<()> {
         let p = if let Pat::Reference(r) = pat {
             &*r.pat
         } else {
@@ -80,7 +80,7 @@ impl Machine<'_> {
         }
         Err(err(e.span(), "比較には a.cmp(b) を使用してください"))
     }
-    fn row_key(&mut self, e: &Expr) -> Result<Vec<i64>> {
+    fn row_key(&mut self, e: &Expr) -> Result<Vec<i128>> {
         let mut keys = vec![];
         if let Expr::Tuple(t) = e {
             for part in &t.elems {
@@ -102,7 +102,7 @@ impl Machine<'_> {
         }
         Ok(keys)
     }
-    fn sort_inputs(&mut self, name: &str, row: &[i64], i: usize, s: Span) -> Result<Inputs> {
+    fn sort_inputs(&mut self, name: &str, row: &[i128], i: usize, s: Span) -> Result<Inputs> {
         self.pending = Inputs::default();
         let mut cells = Vec::new();
         for (k, &value) in row.iter().enumerate() {
@@ -142,7 +142,7 @@ impl Machine<'_> {
             }
             _ => return Err(err(s, "整数またはタプルの配列が必要です")),
         };
-        let rows: Vec<_> = data.chunks(width).map(<[i64]>::to_vec).collect();
+        let rows: Vec<_> = data.chunks(width).map(<[i128]>::to_vec).collect();
         let mut order = Vec::with_capacity(rows.len());
         if keys {
             let mut decorated = Vec::new();
@@ -279,13 +279,13 @@ impl Machine<'_> {
             match cmp {
                 Ordering::Less => lo = mid + 1,
                 Ordering::Greater => hi = mid,
-                Ordering::Equal => return Ok(Value::Outcome(Ok(mid as i64))),
+                Ordering::Equal => return Ok(Value::Outcome(Ok(mid as i128))),
             }
         }
         Ok(if partition {
-            Value::Int(lo as i64)
+            Value::Int(lo as i128)
         } else {
-            Value::Outcome(Err(lo as i64))
+            Value::Outcome(Err(lo as i128))
         })
     }
 
@@ -293,7 +293,7 @@ impl Machine<'_> {
         &mut self,
         m: &ExprMethodCall,
         f: Option<&syn::ExprForLoop>,
-    ) -> Result<i64> {
+    ) -> Result<i128> {
         let s = m.span();
         let mut base = &*m.receiver;
         while let Expr::Paren(p) = base {

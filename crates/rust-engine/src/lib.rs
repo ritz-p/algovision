@@ -44,7 +44,9 @@ pub const MAX_SOURCE: usize = 32768;
 const MAX_ARRAY: usize = 1024;
 const MAX_EVENTS: usize = 60000;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
-const MAX_INT: i64 = 9007199254740991;
+const MAX_INT: i128 = u64::MAX as i128;
+const MIN_INT: i128 = i64::MIN as i128;
+mod numeric;
 type Result<T> = std::result::Result<T, Diagnostic>;
 fn location(s: Span) -> Location {
     Location {
@@ -314,7 +316,7 @@ impl Machine<'_> {
         }
         Ok(v)
     }
-    fn array(&self, n: &str, s: Span) -> Result<&Vec<i64>> {
+    fn array(&self, n: &str, s: Span) -> Result<&Vec<i128>> {
         match &self.variable(n, s)?.value {
             Value::Array(a) => Ok(a),
             _ => Err(err(s, "整数配列が必要です")),
@@ -518,7 +520,7 @@ mod tests {
     }
     #[test]
     fn checked_math() {
-        for expr in ["1 / 0", "9007199254740991 + 1", "true + 1", "-1 % 0"] {
+        for expr in ["1 / 0", "18446744073709551615 + 1", "true + 1", "-1 % 0"] {
             assert!(execute(&format!("fn main(){{let a={expr};}}")).is_err())
         }
     }

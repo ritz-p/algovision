@@ -49,9 +49,9 @@ impl Facts<'_> {
     }
 
     // A rectangular list of neighbors may use -1 to fill unused slots.
-    pub fn neighbors(&self, matrix: &str, data: &[i64], cols: usize) -> Option<ViewHint> {
+    pub fn neighbors(&self, matrix: &str, data: &[i128], cols: usize) -> Option<ViewHint> {
         let rows = data.len() / cols;
-        if rows > 64 || data.iter().any(|&id| id < -1 || id >= rows as i64) {
+        if rows > 64 || data.iter().any(|&id| id < -1 || id >= rows as i128) {
             return None;
         }
         for (v, e) in &self.defs {

@@ -349,6 +349,8 @@ export function duration(event: Event | undefined, speed: number) {
   return ms / speed;
 }
 function variantType(v: string) {
+  if (/^-?\d+$/.test(v)) return "int";
+  if (/^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(v)) return "f64";
   if (v.startsWith('"')) return "String";
   if (v.startsWith("'")) return "char";
   return /^(Some|None)/.test(v) ? "Option<int>" : "Result<int,int>";

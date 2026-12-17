@@ -35,7 +35,8 @@ pub struct Snapshot {
     pub name: String,
     pub cols: usize,
     pub chars: bool,
-    pub data: Vec<i64>,
+    #[serde(serialize_with = "algovision_trace::integers")]
+    pub data: Vec<i128>,
 }
 // Step, source line, binding name, operation, index, scalar or second swap index.
 type Change = (usize, usize, String, &'static str, Option<usize>, String);
@@ -278,6 +279,7 @@ fn scalar(v: &Value) -> String {
         Value::Text(t) => format!("{} B", t.len()),
         Value::Array(a) | Value::Matrix { data: a, .. } => format!("{} 要素", a.len()),
         Value::Int(x) => x.to_string(),
+        Value::Float(x) => format!("{x:?}"),
         Value::Bool(x) => x.to_string(),
         Value::Character(c) => c.to_string(),
         Value::Outcome(o) => format!("{o:?}"),

@@ -21,7 +21,7 @@ impl Machine<'_> {
         let op = m.method.to_string();
         self.note(n, None);
         if op == "len" && m.args.is_empty() && !unwrap {
-            return Ok(Some(Value::Int(self.array(n, s)?.len() as i64)));
+            return Ok(Some(Value::Int(self.array(n, s)?.len() as i128)));
         }
         if shape == Shape::Heap && op == "peek" && unwrap && m.args.is_empty() {
             let value = *self
@@ -96,13 +96,13 @@ impl Machine<'_> {
         )?;
         Ok(result)
     }
-    pub(super) fn unpack(&mut self, t: &syn::PatTuple, values: &[i64]) -> Result<()> {
+    pub(super) fn unpack(&mut self, t: &syn::PatTuple, values: &[i128]) -> Result<()> {
         self.unpack_items(t, values, false)
     }
     pub(super) fn unpack_items(
         &mut self,
         t: &syn::PatTuple,
-        values: &[i64],
+        values: &[i128],
         borrowed: bool,
     ) -> Result<()> {
         if t.elems.len() != values.len() {
@@ -269,7 +269,7 @@ impl Machine<'_> {
             borrowed: borrowed && !copied,
         })
     }
-    pub(super) fn iter_read(&mut self, n: &str, index: usize, s: Span) -> Result<i64> {
+    pub(super) fn iter_read(&mut self, n: &str, index: usize, s: Span) -> Result<i128> {
         let value = *self
             .array(n, s)?
             .get(index)
@@ -284,7 +284,7 @@ impl Machine<'_> {
         )?;
         Ok(value)
     }
-    pub(super) fn tuple_row(&mut self, name: &str, row: usize, s: Span) -> Result<Vec<i64>> {
+    pub(super) fn tuple_row(&mut self, name: &str, row: usize, s: Span) -> Result<Vec<i128>> {
         let Value::Matrix { data, cols } = &self.variable(name, s)?.value else {
             return Err(err(s, "タプル配列が必要です"));
         };
@@ -449,7 +449,7 @@ impl Machine<'_> {
                 }
                 self.scoped(
                     &f.body,
-                    Some((&f.pat, v, indexed.then_some(j as i64))),
+                    Some((&f.pat, v, indexed.then_some(j as i128))),
                     false,
                 )?;
             }
@@ -468,15 +468,15 @@ impl Machine<'_> {
         } = self.iteration(&m.receiver, m.method == "count")?;
         self.note(&name, None);
         if m.method == "count" {
-            return Ok(Value::Int(indices.len() as i64));
+            return Ok(Value::Int(indices.len() as i128));
         }
         if indexed {
             return Err(err(m.span(), "タプルの合計は未対応です"));
         }
-        let mut sum = 0i64;
+        let mut sum = 0i128;
         for i in indices {
             sum += self.iter_read(&name, i, m.span())?;
-            if sum.unsigned_abs() > MAX_INT as u64 {
+            if !(MIN_INT..=MAX_INT).contains(&sum) {
                 return Err(err(m.span(), "合計が整数の範囲を超えました"));
             }
         }

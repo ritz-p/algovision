@@ -5,7 +5,7 @@ export type Change = {
   scope: number;
   name: string;
   index?: number;
-  value: number | boolean;
+  value: number | boolean | string;
 };
 export async function execute(
   source: string,

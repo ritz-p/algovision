@@ -383,9 +383,15 @@ export function recentReads(
   }
   return read;
 }
+// Distances outside the safe JSON number range are decimal strings on the wire.
+export function distanceSum(g: number | string, h: number | string) {
+  return (BigInt(g) + BigInt(h)).toString();
+}
 export function knownDistance(info: Overlay, i: number) {
+  const value: unknown = info.distance[i];
+  const valid =
+    typeof value === "string" ? /^-?\d+$/.test(value) : Number.isFinite(value);
   return (
-    Number.isFinite(info.distance[i]) &&
-    (info.reached.length ? !!info.reached[i] : info.distance[i] >= 0)
+    valid && (info.reached.length ? !!info.reached[i] : info.distance[i] >= 0)
   );
 }

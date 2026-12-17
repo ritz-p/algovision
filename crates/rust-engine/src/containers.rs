@@ -374,13 +374,13 @@ impl Machine<'_> {
         }
         Err(err(s, "構造体のフィールドが見つかりません"))
     }
-    pub fn map_key(&mut self, e: &Expr) -> Result<i64> {
+    pub fn map_key(&mut self, e: &Expr) -> Result<i128> {
         if let Expr::Reference(r) = e {
             return self.integer(&r.expr);
         }
         Err(err(e.span(), "キーを &key の形で指定してください"))
     }
-    pub fn map_index(&self, name: &str, k: i64, s: Span) -> Result<Option<usize>> {
+    pub fn map_index(&self, name: &str, k: i128, s: Span) -> Result<Option<usize>> {
         Ok(self
             .array(name, s)?
             .as_chunks::<2>()
@@ -432,7 +432,7 @@ impl Machine<'_> {
         }
         if matches!(shape, Shape::Map | Shape::OrderedMap) {
             if op == "len" && args.is_empty() {
-                return Ok(Some(Value::Int((self.array(&name, s)?.len() / 2) as i64)));
+                return Ok(Some(Value::Int((self.array(&name, s)?.len() / 2) as i128)));
             }
             if op == "insert" && args.len() == 2 && !unwrap {
                 let k = self.integer(&args[0])?;

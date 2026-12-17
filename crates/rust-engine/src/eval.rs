@@ -9,7 +9,7 @@ pub fn args(m: &syn::Macro) -> Result<Vec<Expr>> {
         .into_iter()
         .collect())
 }
-pub fn int(v: Value, s: Span) -> Result<i64> {
+pub fn int(v: Value, s: Span) -> Result<i128> {
     if let Value::Int(i) = v {
         Ok(i)
     } else {
@@ -43,7 +43,7 @@ fn boolean(v: Value, s: Span) -> Result<bool> {
         Err(err(s, "bool が必要です"))
     }
 }
-pub fn math(op: &B, a: i64, b: i64, s: Span) -> Result<i64> {
+pub fn math(op: &B, a: i128, b: i128, s: Span) -> Result<i128> {
     let x = match op {
         B::Add(_) | B::AddAssign(_) => a.checked_add(b),
         B::Sub(_) | B::SubAssign(_) => a.checked_sub(b),
@@ -53,18 +53,18 @@ pub fn math(op: &B, a: i64, b: i64, s: Span) -> Result<i64> {
         B::BitAnd(_) | B::BitAndAssign(_) => Some(a & b),
         B::BitOr(_) | B::BitOrAssign(_) => Some(a | b),
         B::BitXor(_) | B::BitXorAssign(_) => Some(a ^ b),
-        B::Shl(_) | B::ShlAssign(_) if (0..64).contains(&b) => i64::try_from((a as i128) << b).ok(),
+        B::Shl(_) | B::ShlAssign(_) if (0..64).contains(&b) => Some(a << b),
         B::Shr(_) | B::ShrAssign(_) if (0..64).contains(&b) => Some(a >> b),
         B::Shr(_) | B::ShrAssign(_) | B::Shl(_) | B::ShlAssign(_) => {
             return Err(err(s, "シフト数は 0 ～ 63 で指定してください"))
         }
         _ => return Err(err(s, "未対応の演算子です")),
     };
-    x.filter(|i| i.unsigned_abs() <= MAX_INT as u64)
+    x.filter(|i| (MIN_INT..=MAX_INT).contains(i))
         .ok_or_else(|| err(s, "ゼロ除算または整数の範囲超過です"))
 }
 impl Machine<'_> {
-    pub fn integer(&mut self, e: &Expr) -> Result<i64> {
+    pub fn integer(&mut self, e: &Expr) -> Result<i128> {
         int(self.eval(e)?, e.span())
     }
     pub fn index(&mut self, e: &Expr) -> Result<usize> {
@@ -128,12 +128,21 @@ impl Machine<'_> {
             _ => (),
         }
         let (rhs, right) = self.operand(&b.right)?;
+        if let (Value::Float(a), Value::Float(c)) = (&lhs, &rhs) {
+            if !comparison {
+                return numeric::float_math(&b.op, *a, *c, s);
+            }
+        }
         let (a, c) = match (&lhs, &rhs) {
-            (Value::Character(a), Value::Character(c)) if comparison => (*a as i64, *c as i64),
-            (Value::Text(a), Value::Text(c)) if comparison => (a.cmp(c) as i64, 0),
+            (Value::Float(a), Value::Float(c)) if comparison => (
+                a.partial_cmp(c).ok_or_else(|| err(s, "比較できません"))? as i128,
+                0,
+            ),
+            (Value::Character(a), Value::Character(c)) if comparison => (*a as i128, *c as i128),
+            (Value::Text(a), Value::Text(c)) if comparison => (a.cmp(c) as i128, 0),
             (Value::Int(a), Value::Int(c)) => (*a, *c),
             (Value::Bool(a), Value::Bool(c)) if matches!(b.op, B::Eq(_) | B::Ne(_)) => {
-                (*a as i64, *c as i64)
+                (*a as i128, *c as i128)
             }
             _ => return Err(err(s, "演算できない型の組み合わせです")),
         };
@@ -331,6 +340,21 @@ impl Machine<'_> {
                 }
                 _ => (),
             }
+            if matches!(
+                m.method.to_string().as_str(),
+                "sqrt"
+                    | "round"
+                    | "ceil"
+                    | "floor"
+                    | "sin"
+                    | "cos"
+                    | "tan"
+                    | "powi"
+                    | "powf"
+                    | "hypot"
+            ) {
+                return self.float_method(m);
+            }
             if let Some(value) = self.io_value(m, hint)? {
                 return Ok(value);
             }
@@ -338,13 +362,24 @@ impl Machine<'_> {
         let s = e.span();
         match e {
             Expr::If(branch) => self.if_value(branch, hint, shape),
+            Expr::Path(p) if p.path.segments.len() == 2 && numeric::constant(&p.path).is_some() => {
+                Ok(Value::Int(numeric::constant(&p.path).unwrap()))
+            }
+            Expr::Cast(c) if matches!(&*c.ty,syn::Type::Path(p) if p.path.is_ident("f64")) => {
+                match self.eval(&c.expr)? {
+                    Value::Int(x) => numeric::float(x as f64, s),
+                    v @ Value::Float(_) => Ok(v),
+                    _ => Err(err(s, "数値が必要です")),
+                }
+            }
             Expr::Cast(c) => {
                 if !calls::integer_type(&c.ty) {
                     return Err(err(s, "as の変換先には整数型を指定してください"));
                 }
                 let v = match self.eval(&c.expr)? {
-                    Value::Bool(flag) => return Ok(Value::Int(i64::from(flag))),
+                    Value::Bool(flag) => return Ok(Value::Int(i128::from(flag))),
                     Value::Int(v) => v,
+                    Value::Float(f) => return numeric::cast_float(f, &c.ty, s),
                     _ => return Err(err(s, "整数または bool が必要です")),
                 };
                 let syn::Type::Path(path) = &*c.ty else {
@@ -354,17 +389,17 @@ impl Machine<'_> {
                     "i8" => i128::from(v as i8),
                     "i16" => i128::from(v as i16),
                     "i32" => i128::from(v as i32),
-                    "i64" | "isize" => i128::from(v),
+                    "i64" | "isize" => i128::from(v as i64),
                     "u8" => i128::from(v as u8),
                     "u16" => i128::from(v as u16),
                     "u32" => i128::from(v as u32),
                     "u64" | "usize" => i128::from(v as u64),
                     _ => unreachable!(),
                 };
-                if n.abs() > i128::from(MAX_INT) {
+                if !(MIN_INT..=MAX_INT).contains(&n) {
                     return Err(err(s, "整数の範囲超過です"));
                 }
-                Ok(Value::Int(n as i64))
+                Ok(Value::Int(n))
             }
             Expr::MethodCall(m)
                 if m.method == "collect"
@@ -382,10 +417,10 @@ impl Machine<'_> {
                     }
                 }
                 let text = self.chars(c)?;
-                let data: Vec<i64> = text
+                let data: Vec<i128> = text
                     .chars()
                     .take(self.array_limit() + 1)
-                    .map(|c| c as i64)
+                    .map(|c| c as i128)
                     .collect();
                 if data.len() > self.array_limit() {
                     return Err(err(
@@ -399,13 +434,17 @@ impl Machine<'_> {
                 Ok(Value::Array(data))
             }
             Expr::Lit(l) => match &l.lit {
+                Lit::Float(f) => numeric::float(f.base10_parse().map_err(syntax)?, s),
+                Lit::Int(i) if i.suffix() == "f64" => {
+                    numeric::float(i.base10_parse().map_err(syntax)?, s)
+                }
                 Lit::Int(i) => i
-                    .base10_parse::<i64>()
+                    .base10_parse::<i128>()
                     .ok()
                     .filter(|v| *v <= MAX_INT)
                     .map(Value::Int)
                     .ok_or_else(|| err(s, "整数の範囲超過です")),
-                Lit::Byte(b) => Ok(Value::Int(i64::from(b.value()))),
+                Lit::Byte(b) => Ok(Value::Int(i128::from(b.value()))),
                 Lit::Char(c) => Ok(Value::Character(c.value())),
                 Lit::Str(t) => Ok(Value::Text(t.value())),
                 Lit::Bool(b) => Ok(Value::Bool(b.value)),
@@ -438,7 +477,10 @@ impl Machine<'_> {
                 }
             }
             Expr::MethodCall(m) if m.method == "abs" && m.args.is_empty() => {
-                Ok(Value::Int(self.integer(&m.receiver)?.abs()))
+                match self.eval(&m.receiver)? {
+                    Value::Float(f) => numeric::float(f.abs(), s),
+                    v => Ok(Value::Int(int(v, s)?.abs())),
+                }
             }
             Expr::MethodCall(m)
                 if (m.method == "abs_diff" || m.method == "pow") && m.args.len() == 1 =>
@@ -454,7 +496,7 @@ impl Machine<'_> {
                     Some((a - b).abs())
                 };
                 value
-                    .filter(|v| v.unsigned_abs() <= MAX_INT as u64)
+                    .filter(|v| (MIN_INT..=MAX_INT).contains(v))
                     .map(Value::Int)
                     .ok_or_else(|| err(s, "整数の範囲超過です"))
             }
@@ -579,7 +621,7 @@ impl Machine<'_> {
                 let Expr::MethodCall(c) = &*m.receiver else {
                     unreachable!()
                 };
-                Ok(Value::Int(self.chars(c)?.chars().count() as i64))
+                Ok(Value::Int(self.chars(c)?.chars().count() as i128))
             }
             Expr::MethodCall(m)
                 if m.method == "collect"
@@ -622,7 +664,10 @@ impl Machine<'_> {
                     }
                     _ => Err(err(s, "参照引数が必要です")),
                 },
-                syn::UnOp::Neg(_) => Ok(Value::Int(-self.integer(&u.expr)?)),
+                syn::UnOp::Neg(_) => match self.eval(&u.expr)? {
+                    Value::Float(f) => numeric::float(-f, s),
+                    v => math(&B::Sub(Default::default()), 0, int(v, s)?, s).map(Value::Int),
+                },
                 syn::UnOp::Not(_) => Ok(Value::Bool(!boolean(self.eval(&u.expr)?, s)?)),
                 _ => Err(err(s, "未対応の単項演算です")),
             },

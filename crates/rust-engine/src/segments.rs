@@ -24,7 +24,7 @@ pub(super) fn bounds(offsets: &[usize], row: usize, s: Span) -> Result<Range<usi
     }
     Ok(offsets[row]..offsets[row + 1])
 }
-pub(super) fn text(data: &[i64]) -> String {
+pub(super) fn text(data: &[i128]) -> String {
     data.iter()
         .filter_map(|&n| char::from_u32(n as u32))
         .collect()
@@ -174,7 +174,7 @@ impl Machine<'_> {
             _ => Value::Array(values),
         })
     }
-    pub(super) fn segment_debug(shape: &Shape, data: &[i64]) -> Option<String> {
+    pub(super) fn segment_debug(shape: &Shape, data: &[i128]) -> Option<String> {
         if *shape == Shape::Chars {
             return Some(format!("{:?}", text(data).chars().collect::<Vec<_>>()));
         }

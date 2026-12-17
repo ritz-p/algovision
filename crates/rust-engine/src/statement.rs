@@ -7,7 +7,9 @@ impl Machine<'_> {
         let (name, mutable) = binding(pat)?;
         let fixed = match expr {
             Expr::Array(_) | Expr::Repeat(_) => true,
-            Expr::Path(p) if p.path.is_ident("None") => false,
+            Expr::Path(p) if p.path.is_ident("None") || numeric::constant(&p.path).is_some() => {
+                false
+            }
             Expr::MethodCall(m) if m.method == "clone" => {
                 self.variable(&ident(clone_source(&m.receiver))?, s)?.fixed
             }
@@ -154,7 +156,7 @@ impl Machine<'_> {
     pub(super) fn scoped(
         &mut self,
         b: &syn::Block,
-        counter: Option<(&Pat, i64, Option<i64>)>,
+        counter: Option<(&Pat, i128, Option<i128>)>,
         tail: bool,
     ) -> Result<()> {
         self.sequence += 1;
@@ -241,7 +243,7 @@ impl Machine<'_> {
                 self.pending = flow::expression(&f.expr);
                 let first = self.integer(from)?;
                 let end = self.integer(to)?
-                    + i64::from(matches!(range.limits, syn::RangeLimits::Closed(_)));
+                    + i128::from(matches!(range.limits, syn::RangeLimits::Closed(_)));
                 self.emit(s, Action::LoopStarted { depth: 1 })?;
                 let range_inputs = self.pending.clone();
                 for i in first..end {
@@ -431,7 +433,7 @@ impl Machine<'_> {
                             )
                         ) =>
                     {
-                        i64::from(b)
+                        i128::from(b)
                     }
                     _ => return Err(err(s, "bool の要素には真偽値が必要です")),
                 },
@@ -439,7 +441,7 @@ impl Machine<'_> {
                     return Err(err(s, "HashMap の更新は insert を使用してください"))
                 }
                 Shape::Chars | Shape::Segments(RowKind::Chars, _) => match value {
-                    Value::Character(c) if op.is_none() => c as i64,
+                    Value::Character(c) if op.is_none() => c as i128,
                     _ => return Err(err(s, "Chars の要素には文字を代入してください")),
                 },
                 _ => int(value, s)?,
@@ -494,7 +496,11 @@ impl Machine<'_> {
             if op.is_some() {
                 self.note(&name, None);
             }
-            if let Some(op) = op {
+            if let (Some(op), Value::Float(a), Value::Float(b)) =
+                (op, &self.variable(&name, s)?.value, &value)
+            {
+                value = numeric::float_math(op, *a, *b, s)?;
+            } else if let Some(op) = op {
                 let a = int(self.variable(&name, s)?.value.clone(), s)?;
                 let b = int(value, s)?;
                 value = Value::Int(math(op, a, b, s)?);
@@ -754,6 +760,7 @@ impl Machine<'_> {
                 let (key, spec) = field.split_once(':').unwrap_or((field, ""));
                 let width = match spec {
                     "" | "?" => 0,
+                    _ if spec.starts_with('.') => 0,
                     _ if spec.starts_with('0') => spec
                         .parse::<usize>()
                         .ok()
@@ -785,6 +792,20 @@ impl Machine<'_> {
                     Value::Text(t) => t,
                     Value::Character(c) => c.to_string(),
                     Value::Int(i) => format!("{i:0width$}"),
+                    Value::Float(x) => {
+                        if let Some(p) = spec.strip_prefix('.') {
+                            let digits = p
+                                .parse::<usize>()
+                                .ok()
+                                .filter(|&n| n <= 1024)
+                                .ok_or_else(|| err(m.span(), "小数桁数は 1024 以下です"))?;
+                            format!("{x:.digits$}")
+                        } else if spec == "?" {
+                            format!("{x:?}")
+                        } else {
+                            x.to_string()
+                        }
+                    }
                     Value::Bool(b) => b.to_string(),
                     Value::SomeTuple(row) => algovision_trace::some_tuple_label(&row),
                     Value::Optional(v) => format!("{v:?}"),
@@ -826,7 +847,7 @@ impl Machine<'_> {
                                 format!(
                                     "({}{})",
                                     row.iter()
-                                        .map(i64::to_string)
+                                        .map(i128::to_string)
                                         .collect::<Vec<_>>()
                                         .join(", "),
                                     if cols == 1 { "," } else { "" }
@@ -880,11 +901,11 @@ impl Machine<'_> {
     }
 }
 
-fn tuple_text(row: &[i64]) -> String {
+fn tuple_text(row: &[i128]) -> String {
     format!(
         "({})",
         row.iter()
-            .map(i64::to_string)
+            .map(i128::to_string)
             .collect::<Vec<_>>()
             .join(", ")
     )

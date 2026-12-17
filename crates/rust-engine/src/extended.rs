@@ -18,7 +18,7 @@ impl Machine<'_> {
             return Err(err(s, "引数 1 個のクロージャを指定してください"));
         }
         let op = m.method.to_string();
-        let invoke = |vm: &mut Self, x: i64| -> Result<Value> {
+        let invoke = |vm: &mut Self, x: i128| -> Result<Value> {
             vm.push_binding(&c.inputs[0], Value::Int(x))?;
             let value = vm.eval(&c.body)?;
             vm.leave_binding(c.body.span())?;
@@ -411,7 +411,7 @@ impl Machine<'_> {
         }
         let mut data = Vec::new();
         let mut cells = vec![];
-        let mut total = 0i64;
+        let mut total = 0i128;
         let mut outer = std::mem::take(&mut self.pending);
         let mut stop = false;
         for i in indices {
@@ -527,8 +527,8 @@ impl Machine<'_> {
                         };
                         let begin = self.integer(lo)?;
                         let end = self.integer(hi)?
-                            + i64::from(matches!(r.limits, syn::RangeLimits::Closed(_)));
-                        if end - begin > self.array_limit() as i64 {
+                            + i128::from(matches!(r.limits, syn::RangeLimits::Closed(_)));
+                        if end - begin > self.array_limit() as i128 {
                             return Err(err(s, "flat_map の要素数が上限を超えました"));
                         }
                         (begin..end).collect()
@@ -579,7 +579,7 @@ impl Machine<'_> {
                 }
                 if m.method == "sum" {
                     total += x;
-                    if total.unsigned_abs() > MAX_INT as u64 {
+                    if !(MIN_INT..=MAX_INT).contains(&total) {
                         return Err(err(s, "合計の範囲超過です"));
                     }
                 }
@@ -598,9 +598,9 @@ impl Machine<'_> {
             Ok(Value::Optional(data.into_iter().max()))
         } else if m.method == "product" {
             data.into_iter()
-                .try_fold(1i64, |a, b| {
+                .try_fold(1i128, |a, b| {
                     a.checked_mul(b)
-                        .filter(|n| n.unsigned_abs() <= MAX_INT as u64)
+                        .filter(|n| (MIN_INT..=MAX_INT).contains(n))
                         .ok_or_else(|| err(s, "積の範囲超過です"))
                 })
                 .map(Value::Int)
@@ -610,7 +610,7 @@ impl Machine<'_> {
             self.pending.cells = cells;
             Ok(Value::Array(data))
         } else if m.method == "count" {
-            Ok(Value::Int(data.len() as i64))
+            Ok(Value::Int(data.len() as i128))
         } else {
             Ok(Value::Int(total))
         }

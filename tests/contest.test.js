@@ -396,3 +396,15 @@ it("3 要素のキューから Vec へ移すときもタプル境界を保持す
   expect(previousText(vars.find((v) => v.name === "q"))).toBe("[(1, 2, 3)]");
   expect(variableText(vars.find((v) => v.name === "v"))).toBe("[(4, 2)]");
 });
+
+it("大きな整数と小数を丸めず履歴に残す", () => {
+  const events = trace(
+    'fn main(){let inf=usize::MAX; let mut a=vec![inf;2];a[0]=inf-1;let f=0.25;println!("{f:.2}");}',
+  );
+  const vars = new History(events).at(events.length).vars;
+  const v = vars.find((v) => v.name === "a");
+  expect(variableText(v)).toBe("[18446744073709551614, 18446744073709551615]");
+  expect(previousText(v)).toBe("[18446744073709551615, 18446744073709551615]");
+  expect(vars.find((v) => v.name === "inf").type).toBe("int");
+  expect(vars.find((v) => v.name === "f").type).toBe("f64");
+});

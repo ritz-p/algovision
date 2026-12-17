@@ -1,5 +1,5 @@
 import type { Event } from "../playback/types";
-import { knownDistance, type Overlay } from "./model";
+import { distanceSum, knownDistance, type Overlay } from "./model";
 
 export function CostStrip({ info, event }: { info: Overlay; event?: Event }) {
   const write =
@@ -28,7 +28,7 @@ export function CostStrip({ info, event }: { info: Overlay; event?: Event }) {
             推定 h <b>{h}</b>
           </span>
           <span title="候補を選ぶ評価値 g + h">
-            評価 f <b>{show ? g + h : "∞"}</b>
+            評価 f <b>{show ? distanceSum(g, h) : "∞"}</b>
           </span>
         </>
       )}

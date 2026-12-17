@@ -46,7 +46,7 @@ impl Machine<'_> {
             right,
         }))
     }
-    pub(super) fn pair_read(&mut self, p: &Pairs, j: usize, s: Span) -> Result<[i64; 2]> {
+    pub(super) fn pair_read(&mut self, p: &Pairs, j: usize, s: Span) -> Result<[i128; 2]> {
         let x = self.iter_read(&p.left, p.indices[j], s)?;
         let first = std::mem::take(&mut self.pending.inputs);
         if let Some((name, indices)) = &p.right {
@@ -55,7 +55,7 @@ impl Machine<'_> {
             Ok([x, y])
         } else {
             self.pending.cells = vec![vec![], first];
-            Ok([j as i64, x])
+            Ok([j as i128, x])
         }
     }
     pub(super) fn pair_loop(&mut self, f: &syn::ExprForLoop, p: Pairs) -> Result<()> {
@@ -85,7 +85,7 @@ impl Machine<'_> {
         self.pending.cells = cells;
         Ok(Value::Matrix { data, cols: 2 })
     }
-    pub(super) fn push_pair(&mut self, pat: &Pat, pair: [i64; 2]) -> Result<()> {
+    pub(super) fn push_pair(&mut self, pat: &Pat, pair: [i128; 2]) -> Result<()> {
         let Pat::Tuple(t) = pat else {
             return Err(err(pat.span(), "ペアには (a, b) を指定してください"));
         };

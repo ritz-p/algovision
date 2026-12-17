@@ -11,7 +11,13 @@ pub(super) struct OrderedItems {
 }
 
 impl Machine<'_> {
-    pub(super) fn put_map(&mut self, name: String, key: i64, value: i64, s: Span) -> Result<usize> {
+    pub(super) fn put_map(
+        &mut self,
+        name: String,
+        key: i128,
+        value: i128,
+        s: Span,
+    ) -> Result<usize> {
         let old = self.map_index(&name, key, s)?;
         let var = self.writable(&name, s)?;
         let Value::Array(a) = &mut var.value else {
@@ -156,7 +162,7 @@ impl Machine<'_> {
         name: &str,
         range: Range<usize>,
         s: Span,
-    ) -> Result<Vec<i64>> {
+    ) -> Result<Vec<i128>> {
         let mut row = Vec::with_capacity(range.len());
         let mut cells = Vec::new();
         for index in range {

@@ -66,7 +66,7 @@ export function unsupported(source: string) {
       /\b(?:async|await|unsafe|trait|extern)\b/g,
       "この構文は Rust サブセットの対象外です",
     ],
-    [/\b(?:f32|f64|i128|u128)\b/g, "この数値型には対応していません"],
+    [/\b(?:f32|i128|u128)\b/g, "この数値型には対応していません"],
     [
       /\b(?:todo|unimplemented|dbg|eprintln|format)\s*!/g,
       "未対応のマクロです。出力には println! を使えます",

@@ -223,7 +223,7 @@ impl Machine<'_> {
                 let v = self.variable(&ident(&plane.expr)?, s)?;
                 if let (Shape::Cube(h, w), Value::Matrix { data, cols }) = (&v.shape, &v.value) {
                     if d < data.len() / cols && r < *h {
-                        return Ok(Value::Int(*w as i64));
+                        return Ok(Value::Int(*w as i128));
                     }
                 }
                 return Err(err(s, "三次元配列の行が見つかりません"));
@@ -240,7 +240,7 @@ impl Machine<'_> {
                 } else {
                     range.len()
                 };
-                return Ok(Value::Int(len as i64));
+                return Ok(Value::Int(len as i128));
             }
             match &var.value {
                 Value::Matrix { data, cols } if r < data.len() / cols => {
@@ -256,7 +256,7 @@ impl Machine<'_> {
             self.note(&ident(e)?, None);
             let var = self.variable(&ident(e)?, s)?;
             if let Shape::Segments(_, offsets) = &var.shape {
-                return Ok(Value::Int((offsets.len() - 1) as i64));
+                return Ok(Value::Int((offsets.len() - 1) as i128));
             }
             match &var.value {
                 Value::Text(t) => t.len(),
@@ -265,7 +265,7 @@ impl Machine<'_> {
                 _ => return Err(err(s, "配列が必要です")),
             }
         };
-        Ok(Value::Int(n as i64))
+        Ok(Value::Int(n as i128))
     }
     pub fn remove(&mut self, m: &syn::ExprMethodCall) -> Result<Value> {
         let s = m.span();

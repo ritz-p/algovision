@@ -13,7 +13,7 @@ impl Machine<'_> {
         let s = m.span();
         self.note(name, None);
         if m.method == "len" && m.args.is_empty() {
-            return Ok(Some(Value::Int((self.array(name, s)?.len() / 2) as i64)));
+            return Ok(Some(Value::Int((self.array(name, s)?.len() / 2) as i128)));
         }
         let insert = if m.method == "push" && !unwrap {
             let [Expr::Call(c)] = m.args.iter().collect::<Vec<_>>()[..] else {
@@ -75,7 +75,7 @@ impl Machine<'_> {
         )?;
         Ok(result)
     }
-    pub(super) fn edge_pair(&mut self, e: &Expr) -> Result<(i64, i64)> {
+    pub(super) fn edge_pair(&mut self, e: &Expr) -> Result<(i128, i128)> {
         if let Expr::Tuple(t) = e {
             if t.elems.len() == 2 {
                 return Ok((self.integer(&t.elems[0])?, self.integer(&t.elems[1])?));

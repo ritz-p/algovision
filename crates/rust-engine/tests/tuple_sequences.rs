@@ -44,3 +44,15 @@ fn tuple_width_is_stable() {
         .is_err());
     }
 }
+
+#[test]
+fn option_changes_and_index_match() {
+    let src = r#"fn main(){let mut a=Some((1,2));a=None; if a.is_none(){a=Some((2,3));}
+let mut v=Vec::new();v.push(a.unwrap());match v[0]{(x,y)=>println!("{x} {y}")}}"#;
+    assert_eq!(
+        rust_engine::run_profile(src, "", Default::default())
+            .unwrap()
+            .output,
+        "2 3\n"
+    );
+}

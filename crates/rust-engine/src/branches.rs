@@ -91,7 +91,7 @@ impl Machine<'_> {
         tail: Option<bool>,
     ) -> Result<Option<Value>> {
         let tuple = matches!(&*m.expr, Expr::Tuple(_))
-            || matches!(&*m.expr,Expr::Index(i) if ident(&i.expr).is_ok_and(|name|self.variable(&name,m.span()).is_ok_and(|v|v.shape==Shape::Tuples)))
+            || matches!(&*m.expr,Expr::Index(i) if ident(&i.expr).is_ok_and(|name|self.variable(&name,m.span()).is_ok_and(|v|v.shape==Shape::Tuples||v.shape.tuple_width().is_some())))
             || ident(&m.expr).is_ok_and(|name| {
                 self.variable(&name, m.span())
                     .is_ok_and(|v| matches!(v.shape, Shape::Tuple(_)))

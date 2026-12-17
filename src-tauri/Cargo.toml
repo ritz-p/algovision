@@ -10,4 +10,5 @@ serde_json.workspace = true
 rust-engine = { path = "../crates/rust-engine" }
 
 [features]
+ui-test = []
 custom-protocol = ["tauri/custom-protocol"]

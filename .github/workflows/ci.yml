@@ -69,7 +69,7 @@ jobs:
             windows-msvc-${{ hashFiles('Cargo.lock') }}-
       - run: npm ci
       - run: npm run build
-      - run: cargo build --locked --release -p algovision --features custom-protocol
+      - run: cargo build --locked --release -p algovision --features custom-protocol,ui-test
       - uses: actions/cache/save@v4
         if: steps.rust-cache.outputs.cache-hit != 'true'
         with:

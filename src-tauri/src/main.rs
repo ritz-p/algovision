@@ -1,4 +1,7 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(
+    not(any(debug_assertions, feature = "ui-test")),
+    windows_subsystem = "windows"
+)]
 
 mod compiler;
 mod worker;
@@ -68,6 +71,13 @@ fn cancel() {
     GENERATION.fetch_add(1, Ordering::SeqCst);
 }
 
+#[cfg(feature = "ui-test")]
+#[tauri::command]
+fn ui_test_result(success: bool, detail: String) {
+    println!("WebView2: {detail}");
+    std::process::exit(if success { 0 } else { 1 });
+}
+
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--change") {
         if worker::change().is_err() {
@@ -87,7 +97,30 @@ fn main() {
         }
         return;
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(feature = "ui-test")]
+    if std::env::args().nth(1).as_deref() == Some("--ui-test") {
+        assert!(std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_some());
+        builder
+            .on_page_load(|webview, payload| {
+                if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                    webview
+                        .eval(include_str!("../../scripts/webview-test.js"))
+                        .unwrap();
+                }
+            })
+            .invoke_handler(tauri::generate_handler![
+                execute,
+                profile,
+                compile_wasi,
+                cancel,
+                ui_test_result
+            ])
+            .run(tauri::generate_context!())
+            .expect("test WebView2");
+        std::process::exit(1);
+    }
+    builder
         .invoke_handler(tauri::generate_handler![
             execute,
             profile,

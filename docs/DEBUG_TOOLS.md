@@ -54,8 +54,8 @@ GitHub Actions が PR と main への push で実行します。ローカルで�
 ```powershell
 npm ci
 npm run build
-cargo build --locked --release -p algovision --features custom-protocol
+cargo build --locked --release -p algovision --features custom-protocol,ui-test
 npm run test:windows
 ```
 
-任意のビルドを試す場合は `npm run test:windows -- .\algovision.exe` とします。テスト専用の一時プロファイルを使い、WebView2 にローカル接続して実際の画面と Rust 実行器を検査します。使用する Rust コードと入出力はテスト内で作成します。
+`ui-test` を有効にした別のビルドを試す場合は `npm run test:windows -- .\algovision.exe` とします。テスト専用の一時プロファイルを使い、WebView2 内から実際の画面を操作して Rust 実行器の出力を検査します。使用する Rust コードと入出力はテスト内で作成します。通常の配布ビルドでは `ui-test` を指定しません。

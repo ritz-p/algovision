@@ -160,3 +160,24 @@ for p in s{println!("{}",p.0);}
         assert!(execute(&src).is_err());
     }
 }
+
+#[test]
+fn empty_queries_infer_the_tuple_width_without_insertion() {
+    for query in [
+        "s.contains(&(1,2))",
+        "s.get(&(1,2))",
+        "s.remove(&(1,2))",
+        "s.range((1,2)..).next()",
+        "s.range(..(1,2)).next_back()",
+    ] {
+        let body = format!(
+            r#"let mut s=BTreeSet::new();let missing={query};println!("{{:?}}",s.pop_first().unwrap_or_default());"#
+        );
+        assert_eq!(run(&body), ["(0, 0)"], "{query}");
+    }
+    assert_eq!(
+        run(r#"let s=BTreeSet::new();println!("{}",s.contains(&(1,2)));"#),
+        ["false"]
+    );
+    assert!(execute("use std::collections::BTreeSet;fn main(){let mut s=BTreeSet::new();s.contains(&(1,2));s.insert(3);}").is_err());
+}

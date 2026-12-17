@@ -300,6 +300,9 @@ impl Machine<'_> {
                     }) =>
                 {
                     let name = ident(&m.receiver)?;
+                    let result = self
+                        .container_method(m, false)?
+                        .ok_or_else(|| err(m.span(), "集合の要素が必要です"))?;
                     if let (Some(out), Shape::OrderedSet(w)) =
                         (shape, &self.variable(&name, m.span())?.shape)
                     {
@@ -313,9 +316,7 @@ impl Machine<'_> {
                             *out = Shape::RefOption
                         }
                     }
-                    return self
-                        .container_method(m, false)?
-                        .ok_or_else(|| err(m.span(), "集合の要素が必要です"));
+                    return Ok(result);
                 }
                 "or_insert" | "or_default" => {
                     let (name, index) = self.entry_slot(m)?;

@@ -98,6 +98,24 @@ impl Machine<'_> {
         Ok((Value::Array(values), Shape::OrderedSet(width)))
     }
 
+    // A lookup constrains the element type even on a miss. This updates
+    // interpreter metadata only, so it also works for immutable bindings.
+    pub(super) fn infer_set_width(&mut self, name: &str, width: usize, s: Span) -> Result<()> {
+        match self.variable(name, s)?.shape {
+            Shape::OrderedSet(0) => {
+                let var = self.frames[self.base..]
+                    .iter_mut()
+                    .rev()
+                    .find_map(|f| f.vars.get_mut(name))
+                    .unwrap();
+                var.shape = Shape::OrderedSet(width);
+                Ok(())
+            }
+            Shape::OrderedSet(w) if w == width => Ok(()),
+            _ => Err(err(s, "BTreeSet のキーの型が一致しません")),
+        }
+    }
+
     pub(super) fn set_method(
         &mut self,
         m: &syn::ExprMethodCall,
@@ -127,6 +145,7 @@ impl Machine<'_> {
             {
                 let pair = self.address_inputs(|vm| vm.set_key(&m.args[0], width))?;
                 width = pair.0.len();
+                self.infer_set_width(name, width, s)?;
                 pair
             }
             _ => return Err(invalid()),
@@ -140,9 +159,6 @@ impl Machine<'_> {
                 0
             }
         } else {
-            if !matches!(self.variable(name,s)?.shape,Shape::OrderedSet(w) if w==0||w==width) {
-                return Err(invalid());
-            }
             data.chunks_exact(width)
                 .take_while(|x| *x < row.as_slice())
                 .count()

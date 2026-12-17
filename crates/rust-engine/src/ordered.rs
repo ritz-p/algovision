@@ -108,9 +108,9 @@ impl Machine<'_> {
         let s = e.span();
         let shape = &self.variable(&name, s)?.shape;
         let map = matches!(shape, Shape::OrderedMap | Shape::Map);
-        let width = match shape {
+        let mut width = match shape {
             Shape::OrderedMap | Shape::Map => 2,
-            Shape::OrderedSet(w) => (*w).max(1),
+            Shape::OrderedSet(w) => *w,
             Shape::Set => 1,
             _ => return Ok(None),
         };
@@ -119,7 +119,7 @@ impl Machine<'_> {
         {
             return Err(err(s, "コレクションの種類を確認してください"));
         }
-        let key_width = if map { 1 } else { width };
+        let mut key_width = if map { 1 } else { width };
         let (mut lo, mut hi, mut inclusive) = (None, None, false);
         if let Some(r) = range {
             let Expr::Range(r) = r else {
@@ -130,6 +130,9 @@ impl Machine<'_> {
                 .as_deref()
                 .map(|v| self.set_key(v, key_width))
                 .transpose()?;
+            if let Some(start) = &lo {
+                key_width = start.len();
+            }
             hi = r
                 .end
                 .as_deref()
@@ -138,6 +141,16 @@ impl Machine<'_> {
             inclusive = matches!(r.limits, syn::RangeLimits::Closed(_));
             if matches!((&lo,&hi),(Some(a),Some(b)) if a>b) {
                 return Err(err(s, "範囲の始点が終点を超えています"));
+            }
+        }
+        if width == 0 {
+            if let Some(key) = lo.as_ref().or(hi.as_ref()) {
+                width = key.len();
+                key_width = width;
+                self.infer_set_width(&name, width, s)?;
+            } else {
+                // An empty, still unconstrained set has no rows to read.
+                width = 1;
             }
         }
         self.note(&name, None);

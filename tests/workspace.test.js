@@ -59,7 +59,7 @@ it("外部変更時は書き込みを開始しない。保存時は BOM と CRLF
 });
 it("未対応構文の警告はコメント・文字列を無視し UTF-16 位置を維持する", () => {
   const src =
-    '/* unsafe /* async */ */ let s=r#"f64 🐈"#; // dbg!\nlet a: f32=0.0; let b: f64=0.0; a.sort_by(f); print!("ok");';
+    '/* unsafe /* async */ */ let s=r#"f64 🐈"#; // dbg!\nlet a: f32=0.0; let b: f64=0.0; a.sort_by(f); print!("ok"); let t=format!("{a:?}");';
   expect(
     unsupported(src).map((w) => src.slice(w.offset, w.offset + w.length)),
   ).toEqual(["f32"]);

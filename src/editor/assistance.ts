@@ -68,7 +68,7 @@ export function unsupported(source: string) {
     ],
     [/\b(?:f32|i128|u128)\b/g, "この数値型には対応していません"],
     [
-      /\b(?:todo|unimplemented|dbg|eprintln|format)\s*!/g,
+      /\b(?:todo|unimplemented|dbg|eprintln)\s*!/g,
       "未対応のマクロです。出力には println! を使えます",
     ],
   ];
@@ -119,6 +119,7 @@ export const snippets = [
     "標準入力から配列を読む",
   ],
   ["println", 'println!("{}", ${1:ans});', "値を出力"],
+  ["format", 'format!("{}", ${1:ans})', "書式付き文字列を作成"],
   ["vec", "vec![${1:0}; ${2:n}]", "同じ値で初期化"],
   ["for", "for ${1:i} in 0..${2:n} {\n    $0\n}", "範囲を反復"],
   ["if", "if ${1:条件} {\n    $0\n}", "条件分岐"],

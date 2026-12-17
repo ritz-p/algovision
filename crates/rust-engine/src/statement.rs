@@ -731,7 +731,26 @@ impl Machine<'_> {
         self.emit(s, action)
     }
     fn print(&mut self, m: &syn::Macro) -> Result<()> {
+        let text = self.format_text(m)?;
+        self.emit_event(
+            m.span(),
+            Action::Output { text },
+            None,
+            m.path.is_ident("print"),
+        )
+    }
+
+    pub(super) fn format_text(&mut self, m: &syn::Macro) -> Result<String> {
         let params = args(m)?;
+        let building = m.path.is_ident("format");
+        let limit = if !building && self.profile.is_some() {
+            1024 * 1024
+        } else {
+            MAX_SOURCE
+        };
+        if building && params.is_empty() {
+            return Err(err(m.span(), "format! には書式文字列が必要です"));
+        }
         let mut iter = params.iter();
         let mut text = String::new();
         if let Some(expr) = iter.next() {
@@ -740,7 +759,7 @@ impl Machine<'_> {
                 ..
             }) = expr
             else {
-                return Err(err(expr.span(), "println! の先頭に書式文字列が必要です"));
+                return Err(err(expr.span(), "書式マクロの先頭に書式文字列が必要です"));
             };
             let format = fmt.value();
             let mut rest = format.as_str();
@@ -771,7 +790,7 @@ impl Machine<'_> {
                 let captured;
                 let arg = if key.is_empty() {
                     iter.next()
-                        .ok_or_else(|| err(m.span(), "println! の引数が不足しています"))?
+                        .ok_or_else(|| err(m.span(), "書式マクロの引数が不足しています"))?
                 } else {
                     let mut id = syn::parse_str::<syn::Ident>(key).map_err(|_| {
                         err(
@@ -789,6 +808,8 @@ impl Machine<'_> {
                 };
                 let (value, shape) = self.eval_shaped(arg)?;
                 text.push_str(&match value {
+                    Value::Text(t) if spec == "?" => format!("{t:?}"),
+                    Value::Character(c) if spec == "?" => format!("{c:?}"),
                     Value::Text(t) => t,
                     Value::Character(c) => c.to_string(),
                     Value::Int(i) => format!("{i:0width$}"),
@@ -878,26 +899,19 @@ impl Machine<'_> {
                         format!("{:?}", data.chunks(cols).collect::<Vec<_>>())
                     }
                 });
-                let output_limit = if self.profile.is_some() {
-                    1024 * 1024
-                } else {
-                    32768
-                };
-                if text.len() > output_limit {
+                if text.len() > limit {
                     return Err(err(m.span(), "出力が長すぎます"));
                 }
             }
             text.push_str(rest);
             if iter.next().is_some() {
-                return Err(err(m.span(), "println! の引数が多すぎます"));
+                return Err(err(m.span(), "書式マクロの引数が多すぎます"));
             }
         }
-        self.emit_event(
-            m.span(),
-            Action::Output { text },
-            None,
-            m.path.is_ident("print"),
-        )
+        if text.len() > limit {
+            return Err(err(m.span(), "出力が長すぎます"));
+        }
+        Ok(text)
     }
 }
 

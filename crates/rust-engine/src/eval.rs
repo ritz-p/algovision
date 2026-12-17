@@ -273,7 +273,7 @@ impl Machine<'_> {
         &mut self,
         e: &Expr,
         hint: Option<&str>,
-        shape: Option<&mut Shape>,
+        mut shape: Option<&mut Shape>,
     ) -> Result<Value> {
         if let Expr::MethodCall(m) = e {
             match m.method.to_string().as_str() {
@@ -307,6 +307,13 @@ impl Machine<'_> {
                         } else {
                             rows.first()
                         };
+                        if row.is_some_and(|a| a.len() == 1)
+                            && !matches!(&*m.receiver,Expr::MethodCall(c) if c.method=="copied"||c.method=="into_iter")
+                        {
+                            if let Some(dest) = shape {
+                                *dest = Shape::RefOption;
+                            }
+                        }
                         return Ok(match row {
                             None => Value::Optional(None),
                             Some(a) if a.len() == 1 => Value::Optional(Some(a[0])),
@@ -585,6 +592,11 @@ impl Machine<'_> {
             Expr::Paren(p) => self.eval_into(&p.expr, hint, shape),
             Expr::Unary(u) => match u.op {
                 syn::UnOp::Deref(_) => match &*u.expr {
+                    Expr::Index(i)
+                        if self.variable(&ident(&i.expr)?, s)?.shape == Shape::RefItems =>
+                    {
+                        self.eval(&u.expr)
+                    }
                     Expr::Path(_)
                         if self.variable(&ident(&u.expr)?, s)?.shape == Shape::Reference =>
                     {
@@ -643,7 +655,7 @@ impl Machine<'_> {
                 ) && !(m.method == "unwrap"
                     && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"map"|"map_err"|"and_then"|"find"|"reduce"|"ok"|"ok_or"|"err"|"min"|"max"|"first"|"last"|"next"|"next_back"|"first_key_value"|"last_key_value"|"binary_search"|"binary_search_by"|"binary_search_by_key"))) =>
             {
-                let value = self.variant_method(m)?;
+                let value = self.variant_method(m, shape.as_deref_mut())?;
                 if let (Value::Array(row), Some(out)) = (&value, shape) {
                     *out = Shape::Tuple(row.len());
                 }
@@ -742,6 +754,11 @@ impl Machine<'_> {
                 let value = *data
                     .get(index)
                     .ok_or_else(|| err(s, format!("添字 {index} は配列の範囲外です")))?;
+                if self.variable(&name, s)?.shape == Shape::RefItems {
+                    if let Some(dest) = shape {
+                        *dest = Shape::Reference;
+                    }
+                }
                 let is_bool = self.variable(&name, s)?.shape == Shape::Bools;
                 let is_char = matches!(
                     self.variable(&name, s)?.shape,

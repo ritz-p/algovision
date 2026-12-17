@@ -16,6 +16,8 @@ pub(super) enum Shape {
     Segments(RowKind, Vec<usize>),
     Reference,
     Map,
+    RefItems,
+    RefOption,
     OrderedMap,
     OrderedSet,
     EmptyDeque,

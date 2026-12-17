@@ -10,13 +10,22 @@ impl Machine<'_> {
         }
         Ok(())
     }
-    pub(super) fn variant_method(&mut self, m: &syn::ExprMethodCall) -> Result<Value> {
+    pub(super) fn variant_method(
+        &mut self,
+        m: &syn::ExprMethodCall,
+        dest: Option<&mut Shape>,
+    ) -> Result<Value> {
         let s = m.span();
         let op = m.method.to_string();
         if m.args.len() != usize::from(op == "unwrap_or" || op == "ok_or") {
             return Err(err(s, "引数が正しくありません"));
         }
         let (v, kind) = self.eval_shaped(&m.receiver)?;
+        if kind == Shape::RefOption && op == "unwrap" {
+            if let Some(dest) = dest {
+                *dest = Shape::Reference;
+            }
+        }
         if let (Value::Optional(None), Shape::TupleOption(width)) = (&v, kind) {
             if op == "unwrap_or_default" {
                 return Ok(Value::Array(vec![0; width]));

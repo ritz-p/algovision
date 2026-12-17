@@ -37,3 +37,14 @@ fn invalid_cells_and_width() {
         assert!(execute(&format!("fn main(){{{body}}}")).is_err());
     }
 }
+
+#[test]
+fn bool_slice() {
+    let src = r#"fn main(){let a=[true,false];let b=a[..].to_vec();if b[0]{println!("{:?}",b);}}"#;
+    assert_eq!(
+        rust_engine::run_profile(src, "", Default::default())
+            .unwrap()
+            .output,
+        "[true, false]\n"
+    );
+}

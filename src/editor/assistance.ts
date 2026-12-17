@@ -68,7 +68,7 @@ export function unsupported(source: string) {
     ],
     [/\b(?:f32|f64|i128|u128)\b/g, "この数値型には対応していません"],
     [
-      /\b(?:todo|unimplemented|dbg|eprintln|format|print)\s*!/g,
+      /\b(?:todo|unimplemented|dbg|eprintln|format)\s*!/g,
       "未対応のマクロです。出力には println! を使えます",
     ],
     [

@@ -181,7 +181,7 @@ impl Machine<'_> {
         let var = self.variable(&name, s)?;
         let len = match (&var.shape, &var.value) {
             (Shape::Segments(_, offsets), _) => offsets.len() - 1,
-            (_, Value::Array(v)) => v.len(),
+            (kind, Value::Array(v)) => v.len() / kind.tuple_width().unwrap_or(1),
             (_, Value::Text(t)) => t.len(),
             _ => return Err(err(s, "配列か文字列が必要です")),
         };
@@ -210,6 +210,11 @@ impl Machine<'_> {
             let start = offsets[lo];
             *dest = Shape::Segments(*kind, offsets[lo..=hi].iter().map(|n| n - start).collect());
             start..offsets[hi]
+        } else if let Some(width) = var.shape.tuple_width() {
+            if let Some(dest) = shape {
+                *dest = Shape::TupleVec(width);
+            }
+            lo * width..hi * width
         } else {
             if var.shape == Shape::Bools {
                 if let Some(dest) = shape {
@@ -619,13 +624,13 @@ impl Machine<'_> {
         let s = row.span();
         let r = self.index(&row.index)?;
         let var = self.variable(&name, s)?;
-        if let (Shape::PairDeque, syn::Member::Unnamed(k), Value::Array(a)) =
-            (&var.shape, member, &var.value)
+        if let (Some(width), syn::Member::Unnamed(k), Value::Array(a)) =
+            (var.shape.tuple_width(), member, &var.value)
         {
-            if k.index > 1 || r >= a.len() / 2 {
+            if k.index as usize >= width || r >= a.len() / width {
                 return Err(err(s, "整数ペアの範囲外です"));
             }
-            return Ok((name, r * 2 + k.index as usize));
+            return Ok((name, r * width + k.index as usize));
         }
         let Value::Matrix { cols, data } = &var.value else {
             return Err(err(s, "構造体またはタプルの配列が必要です"));

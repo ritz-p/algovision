@@ -11,6 +11,8 @@ pub enum Value {
     Character(char),
     #[serde(serialize_with = "display_variant")]
     Optional(Option<i64>),
+    #[serde(serialize_with = "display_tuple")]
+    SomeTuple(Vec<i64>),
     #[serde(serialize_with = "display_variant")]
     Outcome(Result<i64, i64>),
     Array(Vec<i64>),
@@ -20,6 +22,18 @@ pub enum Value {
     },
 }
 
+pub fn some_tuple_label(row: &[i64]) -> String {
+    format!(
+        "Some(({}))",
+        row.iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+fn display_tuple<S: serde::Serializer>(row: &[i64], out: S) -> Result<S::Ok, S::Error> {
+    out.serialize_str(&some_tuple_label(row))
+}
 fn display_variant<T: std::fmt::Debug, S: serde::Serializer>(
     v: &T,
     out: S,

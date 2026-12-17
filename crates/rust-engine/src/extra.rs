@@ -204,7 +204,7 @@ impl Machine<'_> {
         }
         let n = ident(current)?;
         let kind = &self.variable(&n, e.span())?.shape;
-        if !(allow_pair_deque && *kind == Shape::PairDeque
+        if !(allow_pair_deque && kind.tuple_width().is_some()
             || matches!(
                 kind,
                 Shape::Plain
@@ -218,7 +218,9 @@ impl Machine<'_> {
             return Err(err(e.span(), "配列またはキューが必要です"));
         }
         let len = match &self.variable(&n, e.span())?.value {
-            Value::Array(data) if *kind == Shape::PairDeque => data.len() / 2,
+            Value::Array(data) if kind.tuple_width().is_some() => {
+                data.len() / kind.tuple_width().unwrap_or(1)
+            }
             Value::Matrix { data, cols } if self.variable(&n, e.span())?.shape == Shape::Tuples => {
                 data.len() / cols
             }
@@ -288,8 +290,11 @@ impl Machine<'_> {
         Ok(items)
     }
     pub(super) fn iterate(&mut self, f: &syn::ExprForLoop) -> Result<()> {
-        if let Some(p) = self.pairs(&f.expr)? {
-            return self.pair_loop(f, p);
+        // Let iteration resolve enumerate after it knows the element width.
+        if !matches!(&*f.expr,Expr::MethodCall(m) if m.method=="enumerate") {
+            if let Some(p) = self.pairs(&f.expr)? {
+                return self.pair_loop(f, p);
+            }
         }
         if let Some((name, row)) = self.row_iterator(&f.expr)? {
             return self.adjacency_loop(f, &name, row);
@@ -324,13 +329,13 @@ impl Machine<'_> {
         for (j, i) in indices.into_iter().enumerate() {
             self.pending = Inputs::default();
             self.emit(s, Action::LoopIteration)?;
-            if self.variable(&name, s)?.shape == Shape::PairDeque {
-                let values = self.deque_pair(&name, i, s)?;
-                self.pair_body(&f.pat, values, &f.body)?;
+            if self.variable(&name, s)?.shape.tuple_width().is_some() {
+                let values = self.sequence_tuple(&name, i, s)?;
+                self.tuple_body(&f.pat, values, &f.body, indexed.then_some(j))?;
+            } else if indexed && matches!(self.variable(&name, s)?.value, Value::Matrix { .. }) {
+                let values = self.tuple_row(&name, i, s)?;
+                self.tuple_body(&f.pat, values, &f.body, Some(j))?;
             } else if self.variable(&name, s)?.shape == Shape::Tuples {
-                if indexed {
-                    return Err(err(s, "タプル配列の enumerate は未対応です"));
-                }
                 let pattern = if let Pat::Reference(p) = &*f.pat {
                     &*p.pat
                 } else {
@@ -352,9 +357,6 @@ impl Machine<'_> {
                 self.variable(&name, s)?.value,
                 Value::Matrix { cols: 2, .. }
             ) {
-                if indexed {
-                    return Err(err(s, "ペアの反復には (a,b) が必要です"));
-                }
                 let mut pair = [0; 2];
                 let mut cells = vec![];
                 for (k, item) in pair.iter_mut().enumerate() {
@@ -377,6 +379,9 @@ impl Machine<'_> {
                 self.scoped(&f.body, Some((&f.pat, pair[1], Some(pair[0]))), false)?;
             } else {
                 let v = self.iter_read(&name, i, s)?;
+                if indexed {
+                    self.pending.cells = vec![vec![], std::mem::take(&mut self.pending.inputs)];
+                }
                 self.scoped(
                     &f.body,
                     Some((&f.pat, v, indexed.then_some(j as i64))),

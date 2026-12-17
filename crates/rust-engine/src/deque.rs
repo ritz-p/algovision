@@ -15,20 +15,37 @@ pub(super) fn kind(path: &syn::Path) -> Result<Shape> {
         Some(GenericArgument::Type(Type::Infer(_))) => Ok(Shape::EmptyDeque),
         Some(GenericArgument::Type(t)) if integer(t) => Ok(Shape::Deque),
         Some(GenericArgument::Type(Type::Tuple(t)))
-            if t.elems.len() == 2 && t.elems.iter().all(integer) =>
+            if (2..=4).contains(&t.elems.len()) && t.elems.iter().all(integer) =>
         {
-            Ok(Shape::PairDeque)
+            Ok(Shape::TupleDeque(t.elems.len()))
         }
         _ => Err(err(
             seg.span(),
-            "VecDeque は整数または整数2個のタプルに対応しています",
+            "VecDeque は整数または整数2～4個のタプルに対応しています",
         )),
     }
 }
 
 impl Shape {
+    pub(super) fn tuple_width(&self) -> Option<usize> {
+        match self {
+            Self::TupleDeque(w) | Self::TupleVec(w) => Some(*w),
+            _ => None,
+        }
+    }
+    pub(super) fn sequence_tag(&self) -> Option<&'static str> {
+        match self {
+            Self::TupleDeque(2) => Some("dequePairs"),
+            Self::TupleDeque(3) => Some("dequeTriples"),
+            Self::TupleDeque(4) => Some("dequeQuads"),
+            Self::TupleVec(2) => Some("vecPairs"),
+            Self::TupleVec(3) => Some("vecTriples"),
+            Self::TupleVec(4) => Some("vecQuads"),
+            _ => None,
+        }
+    }
     pub(super) fn is_deque(&self) -> bool {
-        matches!(self, Self::Deque | Self::EmptyDeque | Self::PairDeque)
+        matches!(self, Self::Deque | Self::EmptyDeque | Self::TupleDeque(_))
     }
 }
 impl Machine<'_> {
@@ -45,10 +62,10 @@ impl Machine<'_> {
         let Value::Array(data) = &mut var.value else {
             unreachable!()
         };
-        let mixed = || err(s, "VecDeque に整数とペアを混在できません");
+        let mixed = || err(s, "VecDeque に異なる要素型を混在できません");
         match (value, kind) {
             (Value::Int(num), Shape::Plain | Shape::Reference) => {
-                if var.shape == Shape::PairDeque {
+                if var.shape.tuple_width().is_some() {
                     return Err(mixed());
                 }
                 if data.len() >= MAX_ARRAY {
@@ -69,40 +86,70 @@ impl Machine<'_> {
                 }
                 data.insert(0, num);
             }
-            (Value::Array(pair), Shape::Tuple(2)) if pair.len() == 2 => {
-                if var.shape == Shape::Deque {
-                    return Err(mixed());
-                }
-                if data.len() + 2 > MAX_ARRAY {
-                    return Err(err(s, "整数ペアのキューは 512 組までです"));
-                }
-                var.shape = Shape::PairDeque;
-                if front {
-                    data.splice(..0, pair);
-                } else {
-                    data.extend(pair)
-                }
-            }
+            (Value::Array(row), Shape::Tuple(_)) => return self.push_tuple(name, row, front, s),
             _ => {
                 return Err(err(
                     expr.span(),
-                    "VecDeque には整数または整数2個のタプルが必要です",
+                    "VecDeque には整数または整数2～4個のタプルが必要です",
                 ))
             }
         }
-        // Both coordinates change in one event, so no checkpoint contains half a pair.
         let value = Value::Array(data.clone());
         self.note(&name, None);
         self.emit(s, Action::VariableChanged { name, value })
     }
 
-    pub(super) fn deque_pair(&mut self, name: &str, row: usize, s: Span) -> Result<Vec<i64>> {
-        if row >= self.array(name, s)?.len() / 2 {
+    pub(super) fn push_tuple(
+        &mut self,
+        name: String,
+        row: Vec<i64>,
+        front: bool,
+        s: Span,
+    ) -> Result<()> {
+        let var = self.writable(&name, s)?;
+        let width = row.len();
+        let Value::Array(data) = &mut var.value else {
+            return Err(err(s, "タプル配列が必要です"));
+        };
+        if var.fixed
+            || !(2..=4).contains(&width)
+            || !(matches!(var.shape, Shape::EmptyDeque)
+                || var.shape == Shape::Plain && data.is_empty()
+                || var.shape.tuple_width() == Some(width))
+        {
+            return Err(err(s, "要素型の異なるタプルは追加できません"));
+        }
+        if data.len() + width > MAX_ARRAY {
+            return Err(err(s, format!("タプルは {} 組までです", MAX_ARRAY / width)));
+        }
+        var.shape = if var.shape.is_deque() {
+            Shape::TupleDeque(width)
+        } else {
+            Shape::TupleVec(width)
+        };
+        if front {
+            data.splice(..0, row);
+        } else {
+            data.extend(row);
+        }
+        // Commit a whole tuple in one event to keep checkpoints consistent.
+        let value = Value::Array(data.clone());
+        self.note(&name, None);
+        self.emit(s, Action::VariableChanged { name, value })
+    }
+
+    pub(super) fn sequence_tuple(&mut self, name: &str, row: usize, s: Span) -> Result<Vec<i64>> {
+        let width = self
+            .variable(name, s)?
+            .shape
+            .tuple_width()
+            .ok_or_else(|| err(s, "タプル列が必要です"))?;
+        if row >= self.array(name, s)?.len() / width {
             return Err(err(s, "キューの添字が範囲外です"));
         }
-        let mut values = Vec::with_capacity(2);
-        let mut cells = Vec::with_capacity(2);
-        for i in [2 * row, 2 * row + 1] {
+        let mut values = Vec::with_capacity(width);
+        let mut cells = Vec::with_capacity(width);
+        for i in row * width..(row + 1) * width {
             values.push(self.iter_read(name, i, s)?);
             cells.push(vec![Origin {
                 step: self.events.len(),
@@ -113,7 +160,7 @@ impl Machine<'_> {
         Ok(values)
     }
 
-    pub(super) fn deque_pair_end(
+    pub(super) fn sequence_tuple_end(
         &mut self,
         name: String,
         front: bool,
@@ -121,7 +168,12 @@ impl Machine<'_> {
         unwrap: bool,
         s: Span,
     ) -> Result<Option<Value>> {
-        let len = self.array(&name, s)?.len() / 2;
+        let width = self
+            .variable(&name, s)?
+            .shape
+            .tuple_width()
+            .ok_or_else(|| err(s, "タプル列が必要です"))?;
+        let len = self.array(&name, s)?.len() / width;
         if len == 0 {
             return if unwrap {
                 Err(err(s, "空の VecDeque を取り出せません"))
@@ -130,12 +182,12 @@ impl Machine<'_> {
             };
         }
         let row = if front { 0 } else { len - 1 };
-        let pair = self.deque_pair(&name, row, s)?;
+        let pair = self.sequence_tuple(&name, row, s)?;
         if pop {
             let Value::Array(data) = &mut self.writable(&name, s)?.value else {
                 unreachable!()
             };
-            data.drain(row * 2..row * 2 + 2);
+            data.drain(row * width..(row + 1) * width);
             let value = Value::Array(data.clone());
             let outer = std::mem::take(&mut self.pending);
             self.note(&name, None);
@@ -151,11 +203,49 @@ impl Machine<'_> {
         values: Vec<i64>,
         body: &syn::Block,
     ) -> Result<()> {
+        self.tuple_body(pat, values, body, None)
+    }
+
+    pub(super) fn tuple_body(
+        &mut self,
+        pat: &Pat,
+        values: Vec<i64>,
+        body: &syn::Block,
+        ordinal: Option<usize>,
+    ) -> Result<()> {
         self.sequence += 1;
         self.frames.push(Frame {
             id: self.sequence,
             ..Default::default()
         });
+        let pat = if let Some(index) = ordinal {
+            match pat {
+                Pat::Wild(_) => pat,
+                Pat::Tuple(t) if t.elems.len() == 2 => {
+                    let counter = &t.elems[0];
+                    if !matches!(counter, Pat::Wild(_)) {
+                        let (name, mutable) = binding(counter)?;
+                        // The ordinal is generated by enumerate, independently of the payload cells.
+                        let payload = std::mem::take(&mut self.pending);
+                        self.declare(
+                            name,
+                            Variable {
+                                shape: Shape::Plain,
+                                value: Value::Int(index as i64),
+                                mutable,
+                                fixed: false,
+                            },
+                            counter.span(),
+                        )?;
+                        self.pending = payload;
+                    }
+                    &t.elems[1]
+                }
+                _ => return Err(err(pat.span(), "enumerate には (位置, タプル) が必要です")),
+            }
+        } else {
+            pat
+        };
         let pat = if let Pat::Reference(p) = pat {
             &*p.pat
         } else {
@@ -169,7 +259,7 @@ impl Machine<'_> {
                 self.declare(
                     name,
                     Variable {
-                        shape: Shape::Tuple(2),
+                        shape: Shape::Tuple(values.len()),
                         value: Value::Array(values),
                         mutable,
                         fixed: false,

@@ -281,6 +281,7 @@ fn scalar(v: &Value) -> String {
         Value::Bool(x) => x.to_string(),
         Value::Character(c) => c.to_string(),
         Value::Outcome(o) => format!("{o:?}"),
+        Value::SomeTuple(row) => algovision_trace::some_tuple_label(row),
         Value::Optional(o) => format!("{o:?}"),
     }
 }

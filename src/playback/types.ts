@@ -68,7 +68,13 @@ type Action =
 export type Event = Action & {
   input_span?: [number, number];
   row_offsets?: number[];
-  layout?: "bool" | "inline" | "dequePairs" | "minPairs" | "weighted" | "chars";
+  layout?:
+    | keyof typeof tupleLayouts
+    | "bool"
+    | "inline"
+    | "minPairs"
+    | "weighted"
+    | "chars";
   flow?: Flow;
   step: number;
   scope: number;
@@ -141,12 +147,30 @@ export function charsText(data: number[]) {
 }
 export const weightedRows = "Vec<Vec<(int,int)>>";
 export const pairDeque = "VecDeque<(int,int)>";
+export const tupleLayouts = {
+  dequePairs: pairDeque,
+  dequeTriples: "VecDeque<(int,int,int)>",
+  dequeQuads: "VecDeque<(int,int,int,int)>",
+  vecPairs: "Vec<(int,int)>",
+  vecTriples: "Vec<(int,int,int)>",
+  vecQuads: "Vec<(int,int,int,int)>",
+};
+export function sequenceType(layout?: Event["layout"]) {
+  return layout && Object.hasOwn(tupleLayouts, layout)
+    ? tupleLayouts[layout as keyof typeof tupleLayouts]
+    : undefined;
+}
+export function tupleWidth(type?: string) {
+  return type && Object.values(tupleLayouts).includes(type)
+    ? type.split(",").length
+    : 1;
+}
 export const minPairHeap = "ReversePair";
 // The trace stores adjacent vertex and cost cells. Display one edge per pair.
-export function edgeLabels(row: number[]) {
+export function edgeLabels(row: number[], width = 2) {
   const labels: string[] = [];
-  for (let i = 0; i < row.length; i += 2) {
-    labels.push("(" + row[i] + ", " + row[i + 1] + ")");
+  for (let i = 0; i < row.length; i += width) {
+    labels.push("(" + row.slice(i, i + width).join(", ") + ")");
   }
   return labels;
 }
@@ -172,8 +196,8 @@ export function variableText(v: Variable) {
       rows.push(row(data.slice(i, i + v.cols)));
     return "[" + rows.join(", ") + "]";
   }
-  if (v.type === pairDeque && Array.isArray(data))
-    return "[" + edgeLabels(data).join(", ") + "]";
+  if (tupleWidth(v.type) > 1 && Array.isArray(data))
+    return "[" + edgeLabels(data, tupleWidth(v.type)).join(", ") + "]";
   if (v.type === "Vec<char>" && Array.isArray(data)) return charsText(data);
   if (v.type === "Vec<Vec<char>>" && v.cols && Array.isArray(data)) {
     const rows = [];

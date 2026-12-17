@@ -1,6 +1,6 @@
 import { indexCalls } from "./calls";
 import {
-  pairDeque,
+  sequenceType,
   weightedRows,
   type Event,
   type State,
@@ -132,7 +132,7 @@ export function apply(s: State, e: Event) {
       };
       if (e.kind === "VariableChanged") {
         next.value = e.value;
-        if (e.layout === "dequePairs") next.type = pairDeque;
+        next.type = sequenceType(e.layout) ?? next.type;
         if (e.layout === "weighted") next.type = weightedRows;
         if (e.layout === "minPairs")
           next.type = "BinaryHeap<Reverse<(int,int)>>";

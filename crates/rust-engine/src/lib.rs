@@ -251,7 +251,9 @@ impl Machine<'_> {
                 }
                 _ if char_cell => Some("chars".into()),
                 Action::VariableChanged { name, .. } => match self.variable(name, s)?.shape {
-                    Shape::PairDeque => Some("dequePairs".into()),
+                    ref kind if kind.tuple_width().is_some() => {
+                        kind.sequence_tag().map(String::from)
+                    }
                     Shape::MinPairs => Some("minPairs".into()),
                     Shape::Segments(RowKind::Weighted, _) => Some("weighted".into()),
                     _ => None,

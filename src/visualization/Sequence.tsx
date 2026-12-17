@@ -1,15 +1,16 @@
 import { changes, highlights, type ViewProps } from "./model";
 import { useSession } from "../store";
-import { cellText, edgeLabels, pairDeque } from "../playback/types";
+import { cellText, edgeLabels, tupleWidth } from "../playback/types";
 import { useEffect, useRef } from "react";
 
 export function Sequence({ v, mode, event, info }: ViewProps) {
   const vertical = mode === "stack";
   const list = mode === "list";
   const { animate, playing, speed } = useSession();
-  const pairs = v.type === pairDeque;
+  const width = tupleWidth(v.type);
+  const pairs = width > 1;
   const items = pairs
-    ? edgeLabels(v.value)
+    ? edgeLabels(v.value, width)
     : v.value.map((x) => cellText(v.type, x));
   const start =
     !pairs && mode === "queue"
@@ -20,7 +21,7 @@ export function Sequence({ v, mode, event, info }: ViewProps) {
       ? { added: false, index: 0, value: v.value[start - 1] }
       : changes(v, event);
   const high = highlights(event, v.name).map((index) =>
-    pairs ? Math.floor(index / 2) : index,
+    pairs ? Math.floor(index / width) : index,
   );
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -53,7 +54,7 @@ export function Sequence({ v, mode, event, info }: ViewProps) {
           <div className="items">
             {items.slice(start).map((value, offset) => {
               const i = start + offset;
-              const cell = pairs ? i * 2 : i;
+              const cell = pairs ? i * width : i;
               return (
                 <div
                   key={v.keys?.[cell] ?? cell}

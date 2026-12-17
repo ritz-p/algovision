@@ -181,7 +181,7 @@ impl Recorder {
     pub fn stopped(&self) -> bool {
         self.report.stopped
     }
-    pub fn record(&mut self, s: Span, a: &Action) -> Result<()> {
+    pub fn record(&mut self, s: Span, a: &Action, char_cell: bool) -> Result<()> {
         let cfg = &self.config;
         let r = &mut self.report;
         if r.steps >= cfg.steps || self.start.elapsed().as_millis() >= cfg.timeout as u128 {
@@ -231,7 +231,19 @@ impl Recorder {
                 name,
                 "書込",
                 Some(*index),
-                value.map_or_else(|| "削除".into(), |x| x.to_string()),
+                value.map_or_else(
+                    || "削除".into(),
+                    |x| {
+                        if char_cell {
+                            format!(
+                                "{:?}",
+                                char::from_u32(x as u32).unwrap_or(char::REPLACEMENT_CHARACTER)
+                            )
+                        } else {
+                            x.to_string()
+                        }
+                    },
+                ),
             ),
             Action::ArrayRemove { name, index, value } => {
                 (name, "削除", Some(*index), value.to_string())

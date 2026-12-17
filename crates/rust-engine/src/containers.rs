@@ -25,8 +25,12 @@ pub(super) enum Shape {
     Tree(String),
 }
 impl Shape {
-    pub fn hint(&self, defs: &HashMap<String, Vec<String>>) -> Option<ViewHint> {
+    pub fn hint(&self, defs: &HashMap<String, Vec<String>>, value: &Value) -> Option<ViewHint> {
         let (mode, reason, kind, labels) = match self {
+            Self::Chars if matches!(value, Value::Matrix { .. }) => {
+                ("grid", "文字の二次元配列", "Vec<Vec<char>>", "".into())
+            }
+            Self::Chars => ("cells", "文字配列を一文字ずつ表示", "Vec<char>", "".into()),
             Self::Segments(kind, offsets) => (
                 "cells",
                 "入力された行の区切り",
@@ -145,6 +149,16 @@ pub fn definitions(file: &syn::File) -> Result<HashMap<String, Vec<String>>> {
 }
 impl Machine<'_> {
     pub fn initializer(&mut self, e: &Expr) -> Result<(Value, Shape)> {
+        self.initializer_with_hint(e, None)
+    }
+    pub(super) fn initializer_with_hint(
+        &mut self,
+        e: &Expr,
+        hint: Option<&str>,
+    ) -> Result<(Value, Shape)> {
+        if let Expr::Paren(p) = e {
+            return self.initializer_with_hint(&p.expr, hint);
+        }
         if let Expr::MethodCall(m) = e {
             if m.method == "unwrap"
                 && m.args.is_empty()
@@ -288,7 +302,7 @@ impl Machine<'_> {
         if matches!(e,Expr::Path(p) if p.path.is_ident("None")) {
             return Ok((Value::Optional(None), Shape::Plain));
         }
-        self.eval_shaped(e)
+        self.eval_shaped_with_hint(e, hint)
     }
     pub fn field(&self, f: &syn::ExprField) -> Result<(String, usize)> {
         let n = ident(&f.base)?;

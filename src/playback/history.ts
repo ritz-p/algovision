@@ -77,7 +77,7 @@ export function apply(s: State, e: Event) {
               : typeof value === "string"
                 ? variantType(value)
                 : "int");
-      // Parsed input can shadow its own line buffer in the same Rust scope.
+      // A new let or input! hides the old binding only in the current block.
       const old = s.vars.findIndex(
         (v) => v.scope === e.scope && v.name === e.name,
       );
@@ -88,6 +88,7 @@ export function apply(s: State, e: Event) {
         value,
         cols: matrix?.cols,
         rowOffsets:
+          !matrix &&
           e.kind === "ArrayCreated" &&
           [
             "Vec<String>",

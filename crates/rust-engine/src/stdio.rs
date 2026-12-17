@@ -17,7 +17,7 @@ fn unwrap(m: &Method) -> bool {
             && m.args.len() == 1
             && matches!(&m.args[0],Expr::Lit(l) if matches!(l.lit,syn::Lit::Str(_))))
 }
-fn type_name(t: &Type) -> Option<String> {
+pub(super) fn type_name(t: &Type) -> Option<String> {
     if let Type::Path(p) = t {
         let segment = p.path.segments.last()?;
         if segment.ident == "Vec" {
@@ -272,39 +272,6 @@ impl Machine<'_> {
             }
         }
         Ok(false)
-    }
-    // A common Rust idiom shadows the line buffer with its parsed value.
-    pub fn shadows_buffer(&self, e: &Expr, name: &str) -> bool {
-        let Some(top) = method(e) else {
-            return false;
-        };
-        if unwrap(top)
-            && self.is_line_result(&top.receiver)
-            && matches!(&*top.receiver,Expr::Path(p) if p.path.is_ident(name))
-        {
-            return true;
-        }
-        if !unwrap(top) && top.method != "collect" && !split(top) {
-            return false;
-        }
-        let mut base = e;
-        let mut parsed = false;
-        while let Some(m) = method(base) {
-            parsed |= m.method == "parse" || split(m);
-            base = &m.receiver;
-        }
-        parsed
-            && matches!(base,Expr::Path(p) if p.path.is_ident(name))
-            && self
-                .frames
-                .last()
-                .and_then(|f| f.vars.get(name))
-                .is_some_and(|v| matches!(v.value, Value::Text(_)) && v.shape == Shape::Plain)
-    }
-    pub fn io_local(&mut self, e: &Expr, p: &Pat) -> Result<Option<Value>> {
-        let Some(m) = method(e) else { return Ok(None) };
-        let Pat::Type(t) = p else { return Ok(None) };
-        self.io_value(m, type_name(&t.ty).as_deref())
     }
     fn next_word(&mut self, name: &str, s: Span, hint: Option<&str>) -> Result<Option<Value>> {
         let v = self.writable(name, s)?;

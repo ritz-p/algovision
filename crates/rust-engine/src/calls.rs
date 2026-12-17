@@ -354,7 +354,12 @@ impl Machine<'_> {
         self.calls.pop();
         self.base = caller_base;
         for (name, param) in write_back {
-            let value = frame.vars[&param].value.clone();
+            let (value, origin) = frame.hidden_refs.get(&param).cloned().unwrap_or_else(|| {
+                (
+                    frame.vars[&param].value.clone(),
+                    frame.versions.get(&param).map(|w| w.last),
+                )
+            });
             let dst = self.writable(&name, s)?;
             if dst.value != value {
                 dst.value = value.clone();
@@ -362,8 +367,8 @@ impl Machine<'_> {
                     direct_binding: true,
                     ..Default::default()
                 };
-                if let Some(writer) = frame.versions.get(&param) {
-                    self.add_origin(writer.last);
+                if let Some(origin) = origin {
+                    self.add_origin(origin);
                 }
                 self.emit(s, Action::VariableChanged { name, value })?;
             }

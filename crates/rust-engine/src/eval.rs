@@ -16,6 +16,26 @@ pub fn int(v: Value, s: Span) -> Result<i64> {
         Err(err(s, "整数が必要です"))
     }
 }
+pub(super) fn char_vec_type(ty: &syn::Type) -> bool {
+    use syn::{GenericArgument, PathArguments, Type};
+    let Type::Path(path) = ty else {
+        return matches!(ty, Type::Infer(_));
+    };
+    let Some(segment) = path.path.segments.last() else {
+        return false;
+    };
+    let PathArguments::AngleBracketed(args) = &segment.arguments else {
+        return false;
+    };
+    if segment.ident != "Vec" || args.args.len() != 1 {
+        return false;
+    }
+    match args.args.first() {
+        Some(GenericArgument::Type(Type::Infer(_))) => true,
+        Some(GenericArgument::Type(Type::Path(t))) => t.path.is_ident("char"),
+        _ => false,
+    }
+}
 fn boolean(v: Value, s: Span) -> Result<bool> {
     if let Value::Bool(i) = v {
         Ok(i)
@@ -156,9 +176,93 @@ impl Machine<'_> {
     // Bindings and debug output need the shape of the actual result. Carry it
     // through transparent wrappers without evaluating range bounds twice.
     pub(super) fn eval_shaped(&mut self, e: &Expr) -> Result<(Value, Shape)> {
+        self.eval_shaped_with_hint(e, None)
+    }
+    pub(super) fn eval_shaped_with_hint(
+        &mut self,
+        e: &Expr,
+        hint: Option<&str>,
+    ) -> Result<(Value, Shape)> {
         let mut shape = Shape::Plain;
-        let value = self.eval_into(e, None, Some(&mut shape))?;
+        let value = self.eval_into(e, hint, Some(&mut shape))?;
         Ok((value, shape))
+    }
+    fn if_value(
+        &mut self,
+        branch: &syn::ExprIf,
+        hint: Option<&str>,
+        shape: Option<&mut Shape>,
+    ) -> Result<Value> {
+        let Some((_, otherwise)) = &branch.else_branch else {
+            return Err(err(branch.span(), "値を返す if 式には else が必要です"));
+        };
+        let outer = std::mem::take(&mut self.pending);
+        let take = self.condition(&branch.cond)?;
+        let selected = self.events.len();
+        let guard = self.guard.replace(selected);
+        let block = if take {
+            Some(&branch.then_branch)
+        } else if let Expr::Block(b) = &**otherwise {
+            Some(&b.block)
+        } else {
+            None
+        };
+        let value = if let Some(b) = block {
+            let Some((syn::Stmt::Expr(tail, None), prefix)) = b.stmts.split_last() else {
+                return Err(err(b.span(), "if 式の分岐の末尾に値を指定してください"));
+            };
+            if !prefix.is_empty() {
+                self.sequence += 1;
+                self.frames.push(Frame {
+                    id: self.sequence,
+                    ..Default::default()
+                });
+                self.statements(prefix, false)?;
+                if self.control.is_some() || self.returning.is_some() {
+                    return Err(err(b.span(), "if 式の途中で制御を移す操作は未対応です"));
+                }
+            }
+            self.pending = Inputs::default();
+            self.emit(tail.span(), Action::LineExecuted)?;
+            self.pending = flow::expression(tail);
+            // Keep the same constructor semantics as a direct let binding.
+            // In scalar contexts (e.g. input parsing), retain the type hint.
+            let v = if let Some(dest) = shape {
+                let (value, selected_shape) = self.initializer_with_hint(tail, hint)?;
+                *dest = selected_shape;
+                value
+            } else {
+                self.eval_with_hint(tail, hint)?
+            };
+            // Resolve the selected binding while its local writers are still in scope.
+            if matches!(v, Value::Array(_) | Value::Matrix { .. }) {
+                if let Some(path) = flow::binding_source(tail) {
+                    self.capture_row(&ident(path)?);
+                }
+            }
+            if !prefix.is_empty() {
+                self.leave_binding(b.brace_token.span.close())?;
+            }
+            v
+        } else {
+            self.eval_into(otherwise, hint, shape)?
+        };
+        self.guard = guard;
+        // Keep dependencies from earlier operands and only the evaluated arm.
+        let inner = std::mem::replace(&mut self.pending, outer);
+        self.merge_inputs(&inner);
+        let decision = Origin {
+            step: selected,
+            ..Default::default()
+        };
+        self.add_origin(decision);
+        if matches!(value, Value::Array(_) | Value::Matrix { .. }) {
+            self.pending.cells = inner.cells;
+            for cell in &mut self.pending.cells {
+                flow::add_input(cell, &mut self.pending.partial, decision);
+            }
+        }
+        Ok(value)
     }
     fn eval_into(
         &mut self,
@@ -173,6 +277,46 @@ impl Machine<'_> {
         }
         let s = e.span();
         match e {
+            Expr::If(branch) => self.if_value(branch, hint, shape),
+            Expr::Cast(c) => {
+                if !calls::integer_type(&c.ty) {
+                    return Err(err(s, "as の変換先には整数型を指定してください"));
+                }
+                let flag = boolean(self.eval(&c.expr)?, c.expr.span())?;
+                Ok(Value::Int(i64::from(flag)))
+            }
+            Expr::MethodCall(m)
+                if m.method == "collect"
+                    && m.args.is_empty()
+                    && matches!(&*m.receiver, Expr::MethodCall(c) if c.method == "chars") =>
+            {
+                let Expr::MethodCall(c) = &*m.receiver else {
+                    unreachable!()
+                };
+                if let Some(args) = &m.turbofish {
+                    let valid = args.args.len() == 1
+                        && matches!(args.args.first(), Some(syn::GenericArgument::Type(t)) if char_vec_type(t));
+                    if !valid {
+                        return Err(err(s, "chars() の収集先には Vec<char> を指定してください"));
+                    }
+                }
+                let text = self.chars(c)?;
+                let data: Vec<i64> = text
+                    .chars()
+                    .take(self.array_limit() + 1)
+                    .map(|c| c as i64)
+                    .collect();
+                if data.len() > self.array_limit() {
+                    return Err(err(
+                        s,
+                        format!("文字配列は {} 要素までです", self.array_label()),
+                    ));
+                }
+                if let Some(out) = shape {
+                    *out = Shape::Chars;
+                }
+                Ok(Value::Array(data))
+            }
             Expr::Lit(l) => match &l.lit {
                 Lit::Int(i) => i
                     .base10_parse::<i64>()

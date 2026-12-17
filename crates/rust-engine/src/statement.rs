@@ -15,11 +15,17 @@ impl Machine<'_> {
             _ => false,
         };
         self.pending = flow::expression(expr);
-        let (value, shape) = if let Some(value) = self.io_local(expr, pat)? {
-            (value, Shape::Plain)
-        } else {
-            self.initializer(expr)?
+        let hint = match pat {
+            Pat::Type(t) => stdio::type_name(&t.ty),
+            _ => None,
         };
+        let (value, shape) = self.initializer_with_hint(expr, hint.as_deref())?;
+        if shape == Shape::Chars
+            && matches!(value, Value::Array(_))
+            && matches!(pat, Pat::Type(t) if !eval::char_vec_type(&t.ty))
+        {
+            return Err(err(s, "文字配列の型には Vec<char> を指定してください"));
+        }
         if matches!(expr, Expr::Path(_))
             && !fixed
             && shape == Shape::Plain
@@ -50,7 +56,10 @@ impl Machine<'_> {
         ))
     }
     pub fn block(&mut self, b: &syn::Block, tail: bool) -> Result<()> {
-        for (index, stmt) in b.stmts.iter().enumerate() {
+        self.statements(&b.stmts, tail)
+    }
+    pub(super) fn statements(&mut self, stmts: &[Stmt], tail: bool) -> Result<()> {
+        for (index, stmt) in stmts.iter().enumerate() {
             let s = stmt.span();
             self.pending = Inputs::default();
             self.emit(s, Action::LineExecuted)?;
@@ -81,7 +90,7 @@ impl Machine<'_> {
                             }
                             for (name, variable, span, inputs) in staged {
                                 self.pending = inputs;
-                                self.declare(name, variable, span)?;
+                                self.bind_local(name, variable, span)?;
                             }
                             continue;
                         }
@@ -111,13 +120,10 @@ impl Machine<'_> {
                         continue;
                     }
                     let (name, variable) = self.prepare_local(&l.pat, &init.expr, s)?;
-                    if self.shadows_buffer(&init.expr, &name) {
-                        self.frames.last_mut().unwrap().vars.remove(&name);
-                    }
-                    self.declare(name, variable, s)?
+                    self.bind_local(name, variable, s)?
                 }
                 Stmt::Expr(e, semi) => {
-                    self.statement(e, tail && semi.is_none() && index + 1 == b.stmts.len())?
+                    self.statement(e, tail && semi.is_none() && index + 1 == stmts.len())?
                 }
                 Stmt::Macro(m) if input::macro_path(&m.mac.path) => self.input_macro(&m.mac)?,
                 Stmt::Macro(m) if m.mac.path.is_ident("println") => self.print(&m.mac)?,
@@ -591,6 +597,13 @@ impl Machine<'_> {
                                 .map(|a| a.chunks(w).collect::<Vec<_>>())
                                 .collect::<Vec<_>>()
                         )
+                    }
+                    Value::Matrix { data, cols } if shape == Shape::Chars => {
+                        let rows = data
+                            .chunks(cols)
+                            .map(|row| segments::text(row).chars().collect::<Vec<_>>())
+                            .collect::<Vec<_>>();
+                        format!("{rows:?}")
                     }
                     Value::Matrix { data, cols } => {
                         format!("{:?}", data.chunks(cols).collect::<Vec<_>>())

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useSession } from "../store";
 import { detail } from "../playback/describe";
-import type { Event } from "../playback/types";
+import { variableText, type Event } from "../playback/types";
 export function questions(events: Event[]) {
   return events.flatMap((e) => {
     const item = (question: string, answer: string, options: string[] = []) => [
@@ -240,16 +240,7 @@ export function Quiz({ done }: { done: () => void }) {
           : source.split("\n")[q.line - 1]}
       </pre>
       <pre>
-        {before.vars
-          .map(
-            (v) =>
-              v.name +
-              " = " +
-              (Array.isArray(v.value)
-                ? "[" + v.value.join(", ") + "]"
-                : String(v.value)),
-          )
-          .join("\n")}
+        {before.vars.map((v) => v.name + " = " + variableText(v)).join("\n")}
       </pre>
       <h3>{q.question}</h3>
       {!checked &&

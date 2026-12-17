@@ -1,3 +1,4 @@
+import { cellText } from "../playback/types";
 import { detail, labels } from "../playback/describe";
 import type { History } from "../playback/history";
 import {
@@ -55,22 +56,45 @@ export function title(h: History, o: Origin): string {
       : name + " = " + format(v);
   }
   if (e.kind === "ArraySwap" && i !== undefined) {
-    const v = h.at(e.step).vars.findLast((v) => v.name === e.name)?.value;
-    if (Array.isArray(v)) return cell(e.name, i) + " = " + v[i];
+    const v = h.at(e.step).vars.findLast((v) => v.name === e.name);
+    if (v && Array.isArray(v.value))
+      return cell(e.name, i) + " = " + cellText(v.type, v.value[i]);
   }
   if (
     (e.kind === "ArrayCreated" || e.kind === "VariableChanged") &&
     i !== undefined
   ) {
-    if (Array.isArray(e.value)) return cell(e.name, i) + " = " + e.value[i];
+    if (Array.isArray(e.value))
+      return (
+        cell(e.name, i) +
+        " = " +
+        cellText(
+          e.kind === "ArrayCreated" ? (e.hint?.fields.kind ?? "") : "",
+          e.value[i],
+        )
+      );
     if (typeof e.value === "object")
-      return cell(e.name, i, e.value.cols) + " = " + e.value.data[i];
+      return (
+        cell(e.name, i, e.value.cols) +
+        " = " +
+        cellText(
+          e.kind === "ArrayCreated" ? (e.hint?.fields.kind ?? "") : "",
+          e.value.data[i],
+        )
+      );
   }
   if (e.kind === "ConditionEvaluated")
     return e.result ? "条件成立" : "条件不成立";
   if (e.kind === "ArrayWrite" || e.kind === "ArrayRead") {
     const cols = h.at(e.step).vars.findLast((v) => v.name === e.name)?.cols;
-    if (cols) return cell(e.name, e.index, cols) + " = " + e.value;
+    if (cols)
+      return (
+        cell(e.name, e.index, cols) +
+        " = " +
+        (e.layout === "chars" && e.value !== null
+          ? cellText("Vec<char>", e.value)
+          : e.value)
+      );
   }
   return detail(e) || labels[e.kind];
 }

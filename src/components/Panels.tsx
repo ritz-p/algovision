@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import {
   variableText,
+  cellText,
   previousText,
   type State,
   type Variable,
@@ -136,7 +137,7 @@ export function Variables({
                             {v.cols
                               ? Math.floor(i / v.cols) + "][" + (i % v.cols)
                               : i}
-                            ]　{n}
+                            ]　{cellText(v.type, n)}
                           </button>
                         ))}
                       </div>

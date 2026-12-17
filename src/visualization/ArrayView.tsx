@@ -19,7 +19,12 @@ import { swapPosition, useMotion } from "./motion";
 import { Structures } from "./LinkView";
 import { knownDistance } from "./model";
 import { CallTree } from "./CallTree";
-import { edgeLabels, weightedRows, type State } from "../playback/types";
+import {
+  cellText,
+  edgeLabels,
+  weightedRows,
+  type State,
+} from "../playback/types";
 import { memo, useEffect, useRef, useState } from "react";
 import {
   ChartColumn,
@@ -71,7 +76,7 @@ const Bar = memo(function Bar({
   index: number;
   name: string;
   scope: number;
-  value: number;
+  value: number | string;
   shown: number;
   cells: boolean;
   height: number;
@@ -311,7 +316,7 @@ function Plot({ v, event: currentEvent, info, mode }: ViewProps) {
                   index,
                   name: v.name,
                   scope: v.scope,
-                  value,
+                  value: cellText(v.type, value),
                   shown,
                   cells,
                   height,
@@ -408,9 +413,7 @@ function InputRows({ v, event }: ViewProps) {
                   }
                   title={v.name + "[" + row + "][" + i + "]"}
                 >
-                  {typeof n === "string" || v.type === "Vec<Vec<int>>"
-                    ? n
-                    : String.fromCodePoint(n)}
+                  {typeof n === "string" ? n : cellText(v.type, n)}
                 </span>
               ))
             )}
@@ -517,7 +520,11 @@ function summary({ v, event, info, mode }: ViewProps) {
       event.lhs + " " + event.op + " " + event.rhs + " → " + event.result,
     );
   if (event?.kind === "ArraySwap" && v.name === event.name)
-    notes.push(v.value[event.right] + " ↔ " + v.value[event.left]);
+    notes.push(
+      cellText(v.type, v.value[event.right]) +
+        " ↔ " +
+        cellText(v.type, v.value[event.left]),
+    );
   if (mode === "grid" && event?.kind === "ArrayWrite" && event.name === v.name)
     notes.push("破線は更新前の参照");
   if (mode === "grid" || mode === "heat")
@@ -587,7 +594,9 @@ export function ArrayView({
   const bound = v && !v.rowOffsets ? frame?.byName.get(v.name) : undefined;
   const mode =
     override ||
-    (v?.rowOffsets ? "cells" : bound?.mode || (v?.cols ? "grid" : "bars"));
+    (v?.rowOffsets || v?.type === "Vec<char>"
+      ? "cells"
+      : bound?.mode || (v?.cols ? "grid" : "bars"));
   const info = overlay(vars, bound);
   const algo =
     !v?.rowOffsets &&
@@ -618,7 +627,7 @@ export function ArrayView({
         (event.index % v.cols) +
         "] " +
         (event.kind === "ArrayWrite" ? "← " : "= ") +
-        event.value
+        (event.value === null ? "削除" : cellText(v.type, event.value))
       : event
         ? detail(event)
         : "";

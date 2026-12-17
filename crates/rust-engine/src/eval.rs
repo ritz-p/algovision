@@ -761,7 +761,13 @@ impl Machine<'_> {
             Expr::MethodCall(m) if m.method == "len" && m.args.is_empty() => {
                 self.length(&m.receiver)
             }
-            Expr::MethodCall(m) if m.method == "remove" => self.remove(m),
+            Expr::MethodCall(m) if m.method == "remove" => {
+                let value = self.remove(m)?;
+                if let (Some(dest), Value::Array(row)) = (shape, &value) {
+                    *dest = Shape::Tuple(row.len());
+                }
+                Ok(value)
+            }
             _ => Err(err(
                 s,
                 "未対応の式です。整数・bool・配列・len() などを使用してください",

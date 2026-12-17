@@ -395,14 +395,19 @@ impl Machine<'_> {
             }
             Expr::MethodCall(m) if m.args.is_empty() && m.method == "clone" => {
                 let name = ident(clone_source(&m.receiver))?;
-                if !matches!(
-                    self.variable(&name, s)?.shape,
+                let source = self.variable(&name, s)?;
+                let can_clone = match source.shape {
+                    // Vec fields are passed to methods by reference. A slice
+                    // is fixed and must not become an owned Vec via clone().
+                    Shape::Reference => !source.fixed && matches!(source.value, Value::Array(_)),
                     Shape::Plain
-                        | Shape::Chars
-                        | Shape::Pairs
-                        | Shape::Tuples
-                        | Shape::Segments(..)
-                ) {
+                    | Shape::Chars
+                    | Shape::Pairs
+                    | Shape::Tuples
+                    | Shape::Segments(..) => true,
+                    _ => false,
+                };
+                if !can_clone {
                     return Err(err(s, "通常の変数のみ複製できます"));
                 }
                 let v = self.eval_into(&m.receiver, None, shape)?;

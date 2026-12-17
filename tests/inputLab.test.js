@@ -130,3 +130,31 @@ it.each(
   if (source.includes("rows"))
     expect(variableText(rows)).toBe("[[7, 4], [], [1, 2, 3]]");
 });
+
+it("WA となった出力から代入・ガード・入力を逆追跡し無関係な値を除く", async () => {
+  const src = `fn main(){
+  input!{n:i64}
+  let unused=5;
+  let mut ans=0;
+  if n>1 { ans=n+3; }
+  println!("start");
+  println!("{ans}");
+ }`;
+  let result;
+  await runCases(
+    src,
+    [{ ...newCase(1, "2"), judge: true, expected: "start\n7" }],
+    () => true,
+    (_, r) => (result = r),
+    run,
+  );
+  expect(result.status).toBe("WA");
+  const rows = result.causes.rows;
+  expect(rows[0].step).toBe(result.step);
+  expect(
+    rows.some((row) => row.label.includes("ans") && row.label.includes("5")),
+  ).toBe(true);
+  expect(rows.some((row) => row.condition && row.line === 5)).toBe(true);
+  expect(rows.some((row) => row.line === 2)).toBe(true);
+  expect(rows.some((row) => row.line === 3)).toBe(false);
+});

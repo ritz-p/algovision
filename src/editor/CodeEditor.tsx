@@ -3,6 +3,10 @@ import * as monaco from "monaco-editor/esm/vs/editor/editor.api";
 import "monaco-editor/esm/vs/basic-languages/rust/rust.contribution";
 import "monaco-editor/esm/vs/editor/contrib/find/browser/findController.js";
 import "monaco-editor/esm/vs/editor/contrib/bracketMatching/browser/bracketMatching.js";
+import "monaco-editor/esm/vs/editor/contrib/suggest/browser/suggestController.js";
+import "monaco-editor/esm/vs/editor/contrib/snippet/browser/snippetController2.js";
+import "monaco-editor/esm/vs/editor/contrib/hover/browser/hoverContribution.js";
+import { bindings, snippets, unsupported } from "./assistance";
 import Worker from "monaco-editor/esm/vs/editor/editor.worker?worker";
 import { useSession } from "../store";
 
@@ -28,6 +32,98 @@ monaco.editor.defineTheme("vision", {
     "editorIndentGuide.background1": "#222b3a",
     "editorCursor.foreground": "#66dfc3",
     "editor.selectionBackground": "#2d4367",
+  },
+});
+monaco.languages.registerCompletionItemProvider("rust", {
+  triggerCharacters: ["."],
+  provideCompletionItems(model, p) {
+    const word = model.getWordUntilPosition(p);
+    const range = new monaco.Range(
+      p.lineNumber,
+      word.startColumn,
+      p.lineNumber,
+      p.column,
+    );
+    const before = model
+      .getValue()
+      .slice(0, model.getOffsetAt(p) - word.word.length);
+    const members = before.endsWith(".");
+    const choices = members
+      ? [
+          "len",
+          "sort",
+          "sort_unstable",
+          "dedup",
+          "reverse",
+          "abs",
+          "iter",
+          "clone",
+          "push",
+          "pow",
+          "abs_diff",
+        ].map((n) => [
+          n,
+          n + "(" + (["push", "pow", "abs_diff"].includes(n) ? "$1" : "") + ")",
+          "Rust サブセット",
+        ])
+      : snippets;
+    return {
+      suggestions: [
+        ...choices.map(([label, insertText, detail]) => ({
+          range,
+          label,
+          insertText,
+          detail,
+          kind: monaco.languages.CompletionItemKind.Snippet,
+          insertTextRules:
+            monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+        })),
+        ...(members
+          ? []
+          : Array.from(bindings(before), ([label, detail]) => ({
+              range,
+              label,
+              detail,
+              insertText: label,
+              kind: monaco.languages.CompletionItemKind.Variable,
+            }))),
+      ],
+    };
+  },
+});
+monaco.languages.registerHoverProvider("rust", {
+  provideHover(model, p) {
+    const word = model.getWordAtPosition(p);
+    if (!word) return;
+    const s = useSession.getState();
+    const v = s.history.at(s.step).vars.findLast((v) => v.name === word.word);
+    const prefix = model
+      .getValue()
+      .slice(0, model.getOffsetAt(p) + word.endColumn - p.column);
+    const declaration =
+      /\blet\s+(?:mut\s+)?\w+$/.test(prefix) ||
+      /^\s*:(?!:)/.test(
+        model.getLineContent(p.lineNumber).slice(word.endColumn - 1),
+      );
+    const declared = bindings(
+      declaration
+        ? prefix +
+            model
+              .getLineContent(p.lineNumber)
+              .slice(word.endColumn - 1)
+              .split(";")[0]
+        : prefix,
+    ).get(word.word);
+    const info = [
+      declared ? "宣言から推定　" + declared : "",
+      v ? "再生位置の同名変数　" + v.type : "",
+    ].filter(Boolean);
+    if (info.length)
+      return {
+        contents: info.map((value) => ({
+          value: "\u0060" + value.replaceAll("\u0060", "") + "\u0060",
+        })),
+      };
   },
 });
 let live: monaco.editor.IStandaloneCodeEditor | undefined;
@@ -75,7 +171,7 @@ export function CodeEditor({
       bracketPairColorization: { enabled: true },
       stickyScroll: { enabled: false },
       contextmenu: false,
-      quickSuggestions: false,
+      quickSuggestions: { other: true, comments: false, strings: false },
       wordBasedSuggestions: "off",
       unicodeHighlight: { nonBasicASCII: false },
     });
@@ -100,9 +196,14 @@ export function CodeEditor({
     );
     decorations.current = editor.createDecorationsCollection();
     editor.onDidChangeModelContent((e) => {
-      const moved = e.isFlush
-        ? undefined
-        : markers.current?.getRanges().map((r) => r.startLineNumber);
+      // setValue and model teardown can emit a flush while another tab is active.
+      if (
+        e.isFlush ||
+        live !== editor ||
+        useSession.getState().sample !== sample
+      )
+        return;
+      const moved = markers.current?.getRanges().map((r) => r.startLineNumber);
       edit(editor.getValue());
       if (moved?.length) {
         const { sample, breaks } = useSession.getState();
@@ -125,10 +226,11 @@ export function CodeEditor({
     );
     return () => {
       live = undefined;
-      editor.getModel()?.dispose();
+      const model = editor.getModel();
       editor.dispose();
+      model?.dispose();
     };
-  }, [edit, onCursor]);
+  }, [edit, onCursor, sample]);
   useEffect(() => {
     if (live && live.getValue() !== source) live.setValue(source);
   }, [source]);
@@ -199,5 +301,29 @@ export function CodeEditor({
     if (error && !live?.hasTextFocus())
       live?.revealLineInCenterIfOutsideViewport(error.line);
   }, [error]);
+  useEffect(() => {
+    const model = live?.getModel();
+    if (!model) return;
+    const timer = setTimeout(() => {
+      if (model.isDisposed()) return;
+      monaco.editor.setModelMarkers(
+        model,
+        "subset",
+        unsupported(source).map((w) => {
+          const p = model.getPositionAt(w.offset),
+            q = model.getPositionAt(w.offset + w.length);
+          return {
+            severity: monaco.MarkerSeverity.Warning,
+            message: w.message,
+            startLineNumber: p.lineNumber,
+            startColumn: p.column,
+            endLineNumber: q.lineNumber,
+            endColumn: q.column,
+          };
+        }),
+      );
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [source]);
   return <div className="editor" ref={host} />;
 }

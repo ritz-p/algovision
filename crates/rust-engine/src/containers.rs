@@ -90,6 +90,8 @@ pub fn definitions(file: &syn::File) -> Result<HashMap<String, Vec<String>>> {
         match item {
             syn::Item::Use(u) if matches!(&u.tree, syn::UseTree::Path(a) if a.ident=="std" && matches!(&*a.tree,syn::UseTree::Path(b) if b.ident=="cmp" && matches!(&*b.tree,syn::UseTree::Name(c) if c.ident=="Reverse"))) =>
                 {}
+            syn::Item::Use(u) if matches!(&u.tree, syn::UseTree::Path(p) if p.ident=="itertools" && matches!(&*p.tree,syn::UseTree::Name(n) if n.ident=="Itertools")) =>
+                {}
             syn::Item::Use(u) if input::allowed(&u.tree) => (),
             syn::Item::Use(u) => {
                 let mut path = &u.tree;

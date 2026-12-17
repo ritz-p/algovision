@@ -790,7 +790,7 @@ export function ArrayView({
           key={sample + "-" + v?.name + "-" + v?.scope}
           v={v}
           auto={
-            sample === scratch &&
+            sample >= scratch &&
             !algo &&
             !bound?.fields.method &&
             !tiled &&

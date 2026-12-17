@@ -161,9 +161,74 @@
           find(".compat-results")?.innerText.includes("出力一致"),
       );
     }
+    await click("閉じる");
+    await click("新規タブ (Ctrl+N)");
+    await wait("untitled tab", () =>
+      find(".file-scroll .selected")?.textContent.includes("untitled-"),
+    );
+
+    // Only replace the interactive picker. WebView2 writes a real file in the
+    // isolated profile so permission, readback and overwrite checks still run.
+    const root = await navigator.storage.getDirectory();
+    const handle = await root.getFileHandle("first.rs", { create: true });
+    const copy = await root.getFileHandle("copy.rs", { create: true });
+    const originalPicker = window.showSaveFilePicker;
+    let picks = 0;
+    window.showSaveFilePicker = async ({ suggestedName }) => {
+      picks++;
+      if (!suggestedName.endsWith(".rs")) throw Error("Missing Rust filename");
+      if (picks === 1) throw new DOMException("Cancelled", "AbortError");
+      return picks === 3 ? copy : handle;
+    };
+    async function saveKey(key, shiftKey = false) {
+      const event = new KeyboardEvent("keydown", {
+        bubbles: true,
+        cancelable: true,
+        ctrlKey: true,
+        shiftKey,
+        key,
+        code: "KeyS",
+      });
+      find(".monaco-editor").dispatchEvent(event);
+      if (!event.defaultPrevented)
+        throw Error("Unclaimed Ctrl+S (" + key + ")");
+      // Give React a turn to clear the previous completion message.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    try {
+      await saveKey("Process");
+      await wait("cancel save", () =>
+        find(".file-notice")?.textContent.includes("キャンセル"),
+      );
+      if (!find(".file-scroll .selected").textContent.includes("untitled-"))
+        throw Error("Cancelled save changed tab");
+      await saveKey("s");
+      await wait("first save", () =>
+        find(".file-scroll .selected")?.textContent.includes("first.rs"),
+      );
+      if (!(await (await handle.getFile()).text()).includes("fn main()"))
+        throw Error("Rust source missing");
+      await saveKey("s");
+      await wait(
+        "overwrite",
+        () =>
+          !find('button[title="保存 (Ctrl+S)"]').disabled &&
+          find(".file-notice")?.textContent.includes("保存しました"),
+      );
+      if (picks !== 2) throw Error("Overwrite reopened picker");
+      await saveKey("S", true);
+      await wait(
+        "save as",
+        () =>
+          picks === 3 &&
+          find(".file-scroll .selected")?.textContent.includes("copy.rs"),
+      );
+    } finally {
+      window.showSaveFilePicker = originalPicker;
+    }
     await finish(
       true,
-      "PASS stepping, value change, import, retry, restore and compatibility history",
+      "PASS stepping, value change, import, retry, restore, compatibility history and first save",
     );
   } catch (e) {
     await finish(

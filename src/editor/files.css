@@ -106,6 +106,13 @@
   justify-content: space-between;
   padding: 3px 10px;
 }
+.file-notice {
+  font-size: 12px;
+  color: var(--mint);
+  background: #152d2b;
+  padding: 4px 10px;
+  overflow-wrap: anywhere;
+}
 .source > .tabs {
   overflow-x: auto;
   scrollbar-width: thin;

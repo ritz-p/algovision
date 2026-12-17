@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FilePlus2, FolderOpen, Save, SaveAll, X, History } from "lucide-react";
 import { samples, scratch } from "../samples";
 import { useSession } from "../store";
@@ -81,23 +81,36 @@ function closeTab(t: Tab) {
     rules: clear(s.rules, ""),
   });
 }
-async function save(as: boolean) {
+async function save(as: boolean, notify: (message: string) => void) {
   const s = state(),
     slot = s.sample,
     t = s.tabs.find((t) => t.slot === slot);
   const text = t ? encodeSource(t, s.source) : s.source;
   const name = t?.name ?? samples[slot].file;
   if (!picker.showSaveFilePicker) {
+    const filename = window.prompt("名前を付けて保存（ダウンロード）", name);
+    if (filename === null) throw new DOMException("Cancel", "AbortError");
+    if (!filename.trim() || /[\\/:*?"<>|]/.test(filename))
+      throw Error("有効なファイル名を指定してください");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
-    a.download = name;
+    a.download = /\.rs$/i.test(filename.trim())
+      ? filename.trim()
+      : filename.trim() + ".rs";
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    notify("ダウンロードを開始しました　" + a.download);
     return;
   }
-  const handle =
-    (!as && t?.handle) ||
-    (await picker.showSaveFilePicker({ types, suggestedName: name }));
+  let handle = as ? undefined : t?.handle;
+  if (!handle) {
+    notify(
+      "保存先を選択中です。画面が見えない場合は Alt＋Tab で確認してください",
+    );
+    // Open synchronously while the keyboard gesture still authorizes the picker.
+    handle = await picker.showSaveFilePicker({ types, suggestedName: name });
+  }
+  notify("保存中　" + handle.name);
   await grant(handle, "readwrite");
   const known = await matches(handle);
   if (
@@ -123,6 +136,7 @@ async function save(as: boolean) {
       recent: withRecent(w, ref),
     }));
   }
+  notify("保存しました　" + handle.name);
 }
 export function Files() {
   const { sample, tabs, recent, storageError, mode, drafts } = useSession();
@@ -131,15 +145,27 @@ export function Files() {
   const active = useRef<HTMLButtonElement>(null);
   const [error, warn] = useState(""),
     [pending, setPending] = useState(false);
+  const [notice, notify] = useState("");
+  useEffect(() => {
+    if (pending || !notice) return;
+    const timer = window.setTimeout(() => notify(""), 3500);
+    return () => window.clearTimeout(timer);
+  }, [pending, notice]);
   const lock = useRef(false);
   function task(action: () => Promise<void>) {
     if (lock.current) return;
     lock.current = true;
     setPending(true);
     warn("");
+    notify("");
     action()
       .catch((e) => {
-        if (e?.name !== "AbortError") warn(String(e?.message ?? e));
+        if (e?.name === "AbortError") {
+          notify((message) => (message ? "保存をキャンセルしました" : ""));
+        } else {
+          notify("");
+          warn(String(e?.message ?? e));
+        }
       })
       .finally(() => {
         lock.current = false;
@@ -159,7 +185,7 @@ export function Files() {
       samples[scratch].source,
     );
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     function keys(e: KeyboardEvent) {
       if (
         !e.ctrlKey ||
@@ -168,12 +194,20 @@ export function Files() {
         document.querySelector("dialog[open]")
       )
         return;
-      const key = e.key.toLowerCase();
+      // IMEs may report "Process" instead of a character for Ctrl+S.
+      const key =
+        e.code === "KeyS" &&
+        (e.key === "Process" ||
+          e.key === "Unidentified" ||
+          e.key === "Dead" ||
+          !e.key)
+          ? "s"
+          : e.key.toLowerCase();
       if (!["s", "o", "n"].includes(key)) return;
       e.preventDefault();
       e.stopPropagation();
-      if (lock.current) return;
-      if (key === "s") task(() => save(e.shiftKey));
+      if (lock.current || e.repeat) return;
+      if (key === "s") task(() => save(e.shiftKey, notify));
       else if (key === "o") open();
       else create();
     }
@@ -185,6 +219,11 @@ export function Files() {
   }, [sample, mode]);
   return (
     <>
+      {notice && (
+        <div role="status" className="file-notice">
+          {notice}
+        </div>
+      )}
       {(error || storageError) && (
         <div role="alert" className="file-error">
           {error || storageError}
@@ -227,14 +266,14 @@ export function Files() {
         <button
           title="保存 (Ctrl+S)"
           disabled={pending}
-          onClick={() => task(() => save(false))}
+          onClick={() => task(() => save(false, notify))}
         >
           <Save size={15} />
         </button>
         <button
           title="名前を付けて保存 (Ctrl+Shift+S)"
           disabled={pending}
-          onClick={() => task(() => save(true))}
+          onClick={() => task(() => save(true, notify))}
         >
           <SaveAll size={15} />
         </button>

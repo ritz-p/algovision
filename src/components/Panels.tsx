@@ -18,6 +18,7 @@ import {
 import {
   variableText,
   cellText,
+  previousText,
   type State,
   type Variable,
 } from "../playback/types";
@@ -82,10 +83,7 @@ export function Variables({
             {vars.map((v) => {
               const a = Array.isArray(v.value);
               const key = v.scope + ":" + v.name;
-              const previous =
-                v.previous === undefined
-                  ? ""
-                  : variableText({ ...v, value: v.previous });
+              const previous = previousText(v);
               return (
                 <tr key={key} className={v.changed === step ? "changed" : ""}>
                   <td title={"スコープ " + v.scope}>
@@ -145,7 +143,9 @@ export function Variables({
                       </div>
                     )}
                   </td>
-                  <td title={previous}>{previous || "—"}</td>
+                  <td title={previous}>
+                    {v.previous === undefined ? "—" : previous}
+                  </td>
                 </tr>
               );
             })}

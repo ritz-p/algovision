@@ -17,15 +17,19 @@ export function Structures({
     [s, step],
   );
   const heap = s.kind === "最小ヒープ";
-  const range = current?.index !== undefined && ranges[current.index];
+  const rangesAtStep = [current?.index, current?.swapWith].flatMap((i) =>
+    i !== undefined && ranges[i] ? ["[" + ranges[i]!.join(", ") + ")"] : [],
+  );
   const points = s.points;
   const jumps = useMemo(() => {
     const first = new Map<number, number>(),
       next = new Map<number, number>();
     for (const p of points) {
-      if (p.index === undefined) continue;
-      if (!first.has(p.index)) first.set(p.index, p.step);
-      if (p.step > step && !next.has(p.index)) next.set(p.index, p.step);
+      for (const index of [p.index, p.swapWith]) {
+        if (index === undefined) continue;
+        if (!first.has(index)) first.set(index, p.step);
+        if (p.step > step && !next.has(index)) next.set(index, p.step);
+      }
     }
     return (i: number) => next.get(i) ?? first.get(i);
   }, [step, points]);
@@ -53,7 +57,7 @@ export function Structures({
         ) : (
           <b>{message}</b>
         )}
-        {range && <em> 担当区間 [{range.join(", ")})</em>}
+        {!!rangesAtStep.length && <em> 担当区間 {rangesAtStep.join(" ↔ ")}</em>}
         {heap
           ? "　（距離, 頂点）をヒープ順に表示"
           : s.kind === "Union-Find"
@@ -79,7 +83,7 @@ export function Structures({
               return (
                 <button
                   key={i}
-                  data-hot={current?.index === k}
+                  data-hot={current?.index === k || current?.swapWith === k}
                   disabled={!next}
                   onClick={() => next && seek(next)}
                 >
@@ -116,9 +120,11 @@ export function Structures({
               #{p.step}　
               {p.replacement
                 ? "全体を更新"
-                : heap
-                  ? p.value + " 組"
-                  : (p.write ? "更新" : "参照") + " [" + p.index + "]"}
+                : p.swapWith !== undefined
+                  ? "交換 [" + p.index + "] ↔ [" + p.swapWith + "]"
+                  : heap
+                    ? p.value + " 組"
+                    : (p.write ? "更新" : "参照") + " [" + p.index + "]"}
             </button>
           ))}
       </div>

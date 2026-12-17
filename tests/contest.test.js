@@ -16,6 +16,8 @@ it.each(["BIT", "セグメント木"])(
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { divergence } from "../src/editor/divergence";
+import { History } from "../src/playback/history";
+import { previousText, variableText } from "../src/playback/types";
 import { workExamples } from "../src/editor/workExamples";
 import { searchPath } from "../src/editor/searchPath";
 import { graphSteps, dpTables } from "../src/editor/traceMaps";
@@ -35,6 +37,43 @@ function trace(source, stdin = "") {
   expect(r.Err?.message).toBeUndefined();
   return r.Ok;
 }
+it("重み付き隣接リストの行を頂点と重みの組で表示する", () => {
+  const events = trace(`fn main(){
+    let mut g=vec![vec![];3];
+    g[2].push((0,7)); g[0].push((1,1000000000)); g[0].push((2,-1));
+    let copy=g.clone();
+  }`);
+  const h = new History(events);
+  const v = h.at(events.length).vars.find((v) => v.name === "g");
+  expect(variableText(v)).toBe("[[(1, 1000000000), (2, -1)], [], [(0, 7)]]");
+  expect(previousText(v)).toBe("[[(1, 1000000000)], [], [(0, 7)]]");
+  expect(
+    variableText(h.at(events.length).vars.find((v) => v.name === "copy")),
+  ).toBe(variableText(v));
+  const first = events.find((e) => e.layout === "weighted");
+  expect(variableText(h.at(first.step).vars.find((v) => v.name === "g"))).toBe(
+    "[[], [], [(0, 7)]]",
+  );
+});
+it("BIT の交換を再生し、巻き戻した時に交換前の状態を保つ", () => {
+  const source =
+    "fn main(){let mut bit=vec![0,5,0];bit.swap(1,2);let x=bit[1];bit[2]=6;}";
+  const events = trace(source),
+    s = structures(events, source)[0];
+  const swap = events.find((e) => e.kind === "ArraySwap");
+  expect(inspect(s, swap.step + 1).data).toEqual([0, 0, 5]);
+  expect(inspect(s, swap.step).message).toContain("交換");
+  expect(inspect(s, events.length).message).toContain("5 → 6");
+  expect(inspect(s, swap.step - 1).data).toEqual([0, 5, 0]);
+});
+it("Union-Find の集合とセグメント木の値に交換を反映する", () => {
+  const source =
+    "fn main(){let mut parent=vec![0,0,2,2];let roots=2;parent.swap(1,3);let mut seg=vec![0,4,1,3];seg.swap(2,3);}";
+  const events = trace(source),
+    [uf, seg] = structures(events, source);
+  expect(inspect(uf, events.length).groups.get(0)).toEqual([0, 3]);
+  expect(inspect(seg, events.length).data).toEqual([0, 4, 3, 1]);
+});
 it("関数引数の更新を呼び出しごとに対応付ける", () => {
   const run = (n) =>
     trace(`fn f(mut x:i32)->i32 {x+=${n}; x}

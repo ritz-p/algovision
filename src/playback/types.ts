@@ -90,6 +90,7 @@ export type Variable = {
   type: string;
   cols?: number;
   rowOffsets?: number[];
+  previousRowOffsets?: number[];
   keys?: number[];
   changed: number;
   cells?: Origin[];
@@ -136,6 +137,24 @@ export function charsText(data: number[]) {
     "]"
   );
 }
+export const weightedRows = "Vec<Vec<(int,int)>>";
+// The trace stores adjacent vertex and cost cells. Display one edge per pair.
+export function edgeLabels(row: number[]) {
+  const labels: string[] = [];
+  for (let i = 0; i < row.length; i += 2) {
+    labels.push("(" + row[i] + ", " + row[i + 1] + ")");
+  }
+  return labels;
+}
+export function previousText(v: Variable) {
+  return v.previous === undefined
+    ? ""
+    : variableText({
+        ...v,
+        value: v.previous,
+        rowOffsets: v.previousRowOffsets,
+      });
+}
 export function variableText(v: Variable) {
   const data = v.value;
   if (v.type === "Vec<char>" && Array.isArray(data)) return charsText(data);
@@ -150,6 +169,7 @@ export function variableText(v: Variable) {
   const rows = offsets.slice(1).map((end, i) => {
     const row = data.slice(offsets[i], end);
     if (v.type === "Vec<Vec<char>>") return charsText(row);
+    if (v.type === weightedRows) return "[" + edgeLabels(row).join(", ") + "]";
     return v.type === "Vec<Vec<int>>"
       ? format(row)
       : JSON.stringify(String.fromCodePoint(...row));

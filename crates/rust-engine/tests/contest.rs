@@ -1,5 +1,29 @@
 use algovision_trace::Action;
 #[test]
+fn vector_record_methods_preserve_length_changes() {
+    verify(
+        r#"struct S {data: Vec<i32>, saved: Vec<usize>}
+    impl S {
+        fn add(&mut self,x:i32) { self.data.push(x); self.saved.push(self.data.len()); }
+        fn undo(&mut self) { self.data.pop(); }
+        fn count(&self) -> usize { self.data.len() }
+    }
+    fn main(){
+        let mut s=S{data:vec![],saved:vec![]};
+        s.add(5);s.add(9);s.undo();
+        println!("{} {:?} {:?}",s.count(),s.data,s.saved);
+    }"#,
+        "",
+        "1 [5] [1, 2]",
+    );
+    for src in [
+        "fn push(a:&mut [i32]){a.push(1);}fn main(){let mut a=vec![0];push(&mut a);}",
+        "struct S{data:Vec<i32>} impl S{fn add(&self){self.data.push(1);}}fn main(){let s=S{data:vec![0]};s.add();}",
+    ] {
+        assert!(rust_engine::execute(src).is_err());
+    }
+}
+#[test]
 fn vector_fields_in_macro_arguments() {
     verify(
         r#"struct S { data: Vec<i32> }

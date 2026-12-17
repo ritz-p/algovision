@@ -181,7 +181,7 @@ impl Machine<'_> {
         let var = self.variable(&name, s)?;
         let len = match (&var.shape, &var.value) {
             (Shape::Segments(_, offsets), _) => offsets.len() - 1,
-            (_, Value::Array(v)) => v.len(),
+            (kind, Value::Array(v)) => v.len() / kind.tuple_width().unwrap_or(1),
             (_, Value::Text(t)) => t.len(),
             _ => return Err(err(s, "配列か文字列が必要です")),
         };
@@ -210,6 +210,11 @@ impl Machine<'_> {
             let start = offsets[lo];
             *dest = Shape::Segments(*kind, offsets[lo..=hi].iter().map(|n| n - start).collect());
             start..offsets[hi]
+        } else if let Some(width) = var.shape.tuple_width() {
+            if let Some(dest) = shape {
+                *dest = Shape::TupleVec(width);
+            }
+            lo * width..hi * width
         } else {
             if var.shape == Shape::Bools {
                 if let Some(dest) = shape {

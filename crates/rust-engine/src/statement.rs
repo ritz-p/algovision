@@ -615,6 +615,10 @@ impl Machine<'_> {
             }
             return Ok(());
         }
+        if matches!(shape, Shape::TupleVec(_)) && m.method == "remove" {
+            self.remove(m)?;
+            return Ok(());
+        }
         let char_swap = *shape == Shape::Chars && m.method == "swap";
         if !matches!(shape, Shape::Plain | Shape::Reference) && !char_swap && !tuple_push {
             self.container_method(m, false)?;

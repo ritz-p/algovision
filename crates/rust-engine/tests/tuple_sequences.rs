@@ -56,3 +56,18 @@ let mut v=Vec::new();v.push(a.unwrap());match v[0]{(x,y)=>println!("{x} {y}")}}"
         "2 3\n"
     );
 }
+
+#[test]
+fn tuple_slices_removal_and_defaults() {
+    let src = r#"use std::collections::VecDeque;fn main(){
+let mut v=Vec::new();v.push((1,2));v.push((3,4));let tail=v[1..2].to_vec();
+let (x,y)=v.remove(0);println!("{x} {y} {:?} {:?}",v,tail);v.remove(0);
+let mut q=VecDeque::new();q.push_back((5,6));let t=q.pop_front().unwrap_or((0,0));let u=q.pop_front().unwrap_or((7,8));println!("{} {} {}",t.0,u.1,v.len());
+}"#;
+    assert_eq!(
+        rust_engine::run_profile(src, "", Default::default())
+            .unwrap()
+            .output,
+        "1 2 [(3, 4)] [(3, 4)]\n5 8 0\n"
+    );
+}

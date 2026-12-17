@@ -289,6 +289,20 @@ impl Machine<'_> {
         let var = self.writable(&name, s)?;
         match &mut var.value {
             Value::Array(a) if !var.fixed => {
+                if let Shape::TupleVec(width) = var.shape {
+                    if index >= a.len() / width {
+                        return Err(err(s, "タプルの削除位置が範囲外です"));
+                    }
+                    let removed = a.drain(index * width..(index + 1) * width).collect();
+                    let value = Value::Array(a.clone());
+                    self.note(&name, None);
+                    self.emit_with_address(
+                        s,
+                        Action::VariableChanged { name, value },
+                        Some(address),
+                    )?;
+                    return Ok(Value::Array(removed));
+                }
                 if index >= a.len() {
                     return Err(err(s, "削除位置が配列の範囲外です"));
                 }

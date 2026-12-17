@@ -170,6 +170,45 @@ it("WA で最初に異なるセルと両方の行へ対応付ける", async () =
     },
   });
 });
+it("ヒープからの距離と更新先の min でも、辺の重みが一致するときだけ親を復元する", () => {
+  const events = trace(`use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    fn main() {
+      let mut g=vec![vec![];2];
+      g[0].push((1,7));
+      let mut dist=vec![99;2];
+      dist[0]=0;
+      let mut pq=BinaryHeap::new();
+      pq.push(Reverse((0,0)));
+      while let Some(Reverse((d,u)))=pq.pop() {
+        for &(to,cost) in &g[u] {
+          dist[to]=dist[to].min(d+cost);
+        }
+      }
+    }`);
+  const path = (stdin) =>
+    searchPath(events, inputGraph(stdin), events.length, 0, true, 1).path;
+  expect(path("2 1\n0 1 7\n")).toEqual([0, 1]);
+  expect(path("2 1\n0 1 8\n")).toEqual([1]);
+  expect(path("2 1\n1 0 7\n")).toEqual([1]);
+});
+it("更新先の古い距離だけを辺の重みとして扱わない", () => {
+  const graph = inputGraph("2 1\n0 1 7\n");
+  const events = trace(`use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    fn main() {
+      let mut dist=vec![99,7];
+      dist[0]=2;
+      let mut pq=BinaryHeap::new();
+      pq.push(Reverse((2,0)));
+      while let Some(Reverse((d,u)))=pq.pop() {
+        dist[1]=dist[1]+d;
+      }
+    }`);
+  const end = searchPath(events, graph, events.length, 0, true, 1);
+  expect(end.distance.get(1)).toBe(9);
+  expect(end.path).toEqual([1]);
+});
 it("重み付きの辺でコストを頂点と誤認せず、ヒープと経路を巻き戻す", () => {
   const { source, stdin } = workExamples.find((x) =>
     x.title.includes("ヒープ"),

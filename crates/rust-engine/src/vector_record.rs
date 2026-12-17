@@ -128,6 +128,19 @@ pub(super) fn lower(file: &mut syn::File) -> Result<()> {
     }
     Ok(())
 }
+impl Records {
+    fn lowered_field(&self, e: &Expr) -> Option<(Ident, bool)> {
+        let Expr::Field(f) = e else { return None };
+        let syn::Member::Named(k) = &f.member else {
+            return None;
+        };
+        let base = ident(&f.base).ok()?;
+        let ty = self.locals.get(&base)?;
+        self.defs[ty]
+            .contains(k)
+            .then(|| (field(&base, k, e.span()), base == "self"))
+    }
+}
 impl VisitMut for Records {
     fn visit_block_mut(&mut self, b: &mut syn::Block) {
         let saved = self.locals.clone();
@@ -185,20 +198,23 @@ impl VisitMut for Records {
     fn visit_macro_mut(&mut self, m: &mut syn::Macro) {
         syntax_ext::visit_macro_args(self, m);
     }
+    fn visit_expr_assign_mut(&mut self, a: &mut syn::ExprAssign) {
+        // Only whole receiver fields are reference parameters. Indexing and
+        // method calls already operate on the referenced Vec.
+        let mut target = &*a.left;
+        while let Expr::Paren(p) = target {
+            target = &p.expr;
+        }
+        if let Some((name, true)) = self.lowered_field(target) {
+            *a.left = parse_quote_spanned!(target.span()=> *#name);
+        }
+        visit_mut::visit_expr_assign_mut(self, a);
+    }
     fn visit_expr_mut(&mut self, e: &mut Expr) {
         let s = e.span();
-        if let Expr::Field(f) = e {
-            if let (Ok(base), syn::Member::Named(k)) = (ident(&f.base), &f.member) {
-                if self
-                    .locals
-                    .get(&base)
-                    .is_some_and(|ty| self.defs[ty].contains(k))
-                {
-                    let n = field(&base, k, s);
-                    *e = parse_quote_spanned!(s=>#n);
-                    return;
-                }
-            }
+        if let Some((name, _)) = self.lowered_field(e) {
+            *e = parse_quote_spanned!(s=>#name);
+            return;
         }
         if let Expr::MethodCall(c) = e {
             if let Ok(base) = ident(&c.receiver) {

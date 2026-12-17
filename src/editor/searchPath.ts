@@ -187,8 +187,9 @@ export function searchPath(
           ? candidates[0]
           : undefined;
       parent.delete(v);
+      // dist[v].min(d + cost) reads the destination, but d came from the heap.
       if (src && !e.flow?.partial) link(src.index - offset, v);
-      else if (!inputs.length && state.picked && !e.flow?.partial) {
+      else if (!candidates.length && state.picked && !e.flow?.partial) {
         const { vertex, cost } = state.picked;
         if (
           state.distance.get(vertex) === cost &&
@@ -196,7 +197,10 @@ export function searchPath(
             (edge) =>
               edge.weight !== undefined &&
               cost + edge.weight === e.value &&
-              operands.some((r) => r.value === edge.weight) &&
+              operands.some(
+                (r) =>
+                  sources.get(r.step) !== binding && r.value === edge.weight,
+              ) &&
               ((edge.from === vertex && edge.to === v) ||
                 (!directed && edge.to === vertex && edge.from === v)),
           )

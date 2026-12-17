@@ -7,7 +7,7 @@ type Operation =
       step: number;
       index: number;
       write: boolean;
-      value: number;
+      value: number | null;
       heap?: number[];
       swapWith?: never;
       replacement?: never;
@@ -133,16 +133,18 @@ export function structures(events: Event[], source: string) {
       }
     }
     if (
-      (e.kind === "ArrayRead" || e.kind === "ArrayWrite") &&
-      e.value !== null
+      e.kind === "ArrayRead" ||
+      e.kind === "ArrayWrite" ||
+      e.kind === "ArrayRemove"
     ) {
       const item = active.get(e.name);
       if (item && item.kind !== "最小ヒープ")
         item.points.push({
           step: e.step,
           index: e.index,
-          write: e.kind === "ArrayWrite",
-          value: e.value,
+          write: e.kind !== "ArrayRead",
+          // pop is a null write, while remove reports the removed value.
+          value: e.kind === "ArrayRemove" ? null : e.value,
         });
     }
   }
@@ -199,6 +201,11 @@ export function inspect(s: Structure, step: number) {
     }
     const i = p.index,
       old = data[i];
+    if (p.value === null) {
+      data.splice(i, 1);
+      message = "削除　" + s.name + "[" + i + "]　" + old;
+      continue;
+    }
     message = p.write ? "更新" : "参照";
     if (p.write) {
       if (s.kind === "Union-Find" && old !== undefined && old !== p.value) {

@@ -55,6 +55,44 @@ it("重み付き隣接リストの行を頂点と重みの組で表示する", (
     "[[], [], [(0, 7)]]",
   );
 });
+it("複製直後の重み付き隣接リストでは頂点の読み取りだけを辺として追跡する", () => {
+  const events = trace(`fn main(){
+    let mut g=vec![vec![];3];
+    g[0].push((1,2));
+    let copy=g.clone();
+    for &(dest,w) in &copy[0] { println!("{} {}",dest,w); }
+  }`);
+  const reads = events.filter(
+    (e) => e.kind === "ArrayRead" && e.name === "copy",
+  );
+  expect(reads.map((e) => e.value)).toEqual([1, 2]);
+  const graph = {
+    n: 3,
+    edges: [
+      { from: 0, to: 1, line: 2 },
+      { from: 0, to: 2, line: 3 },
+    ],
+  };
+  expect(graphSteps(events, graph, true, 0)).toEqual([
+    { step: reads[0].step, from: 0, to: 1, line: 2 },
+  ]);
+});
+it("BIT の pop と途中の remove を再生し、詰めた添字での更新と巻き戻しを保つ", () => {
+  const source =
+    "fn main(){let mut bit=vec![0,5,7,9];bit.pop();let x=bit.remove(1);bit[1]=8;}";
+  const events = trace(source),
+    s = structures(events, source)[0];
+  const pop = events.find((e) => e.kind === "ArrayWrite" && e.value === null);
+  const remove = events.find((e) => e.kind === "ArrayRemove");
+  expect(inspect(s, pop.step).data).toEqual([0, 5, 7]);
+  const shifted = inspect(s, remove.step);
+  expect(shifted.data).toEqual([0, 7]);
+  expect(shifted.ranges).toHaveLength(2);
+  expect(shifted.message).toContain("削除");
+  expect(inspect(s, events.length).data).toEqual([0, 8]);
+  expect(inspect(s, events.length).message).toContain("7 → 8");
+  expect(inspect(s, pop.step - 1).data).toEqual([0, 5, 7, 9]);
+});
 it("BIT の交換を再生し、巻き戻した時に交換前の状態を保つ", () => {
   const source =
     "fn main(){let mut bit=vec![0,5,0];bit.swap(1,2);let x=bit[1];bit[2]=6;}";

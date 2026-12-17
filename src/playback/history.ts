@@ -143,6 +143,7 @@ export function apply(s: State, e: Event) {
       };
       if (e.kind === "VariableChanged") {
         next.value = e.value;
+        next.movedTo = undefined;
         next.type = sequenceType(e.layout) ?? next.type;
         if (sequenceType(e.layout)) next.cols = undefined;
         if (e.layout === "weighted") next.type = weightedRows;

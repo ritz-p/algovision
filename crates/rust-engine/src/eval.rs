@@ -289,6 +289,31 @@ impl Machine<'_> {
                 return self.call_value(&call, shape);
             }
             match m.method.to_string().as_str() {
+                "len" | "is_empty"
+                    if m.args.is_empty() && matches!(&*m.receiver, Expr::Call(_)) =>
+                {
+                    let (value, layout) = self.initializer(&m.receiver)?;
+                    let length = match value {
+                        Value::Text(t) => t.len(),
+                        Value::Array(data) => {
+                            data.len()
+                                / match layout {
+                                    Shape::Map | Shape::OrderedMap => 2,
+                                    Shape::OrderedSet(w) => w.max(1),
+                                    Shape::Tuple(_) | Shape::Record(_) => {
+                                        return Err(err(m.span(), "コレクションが必要です"))
+                                    }
+                                    _ => layout.tuple_width().unwrap_or(1),
+                                }
+                        }
+                        _ => return Err(err(m.span(), "コレクションが必要です")),
+                    };
+                    return Ok(if m.method == "len" {
+                        Value::Int(length as i128)
+                    } else {
+                        Value::Bool(length == 0)
+                    });
+                }
                 "get" | "pop_first" | "pop_last"
                     if ident(&m.receiver).is_ok_and(|n| {
                         self.variable(&n, m.span())

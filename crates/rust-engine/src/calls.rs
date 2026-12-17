@@ -268,8 +268,23 @@ impl Machine<'_> {
     pub(super) fn assign_collection(&mut self, name: String, expr: &Expr, s: Span) -> Result<()> {
         let layout = self.writable(&name, s)?.shape.clone();
         let (value, shape) = self.initializer(expr)?;
-        let (value, _) = checked(Kind::Container(layout), value, &shape, s)?;
-        self.writable(&name, s)?.value = value.clone();
+        let target = match (&layout, &shape) {
+            (Shape::OrderedSet(0), Shape::OrderedSet(_))
+            | (Shape::EmptyDeque, Shape::Deque | Shape::TupleDeque(_)) => shape.clone(),
+            _ => layout,
+        };
+        let (value, layout) = checked(Kind::Container(target), value, &shape, s)?;
+        // A call on the right may have consumed the old binding (s = update(s)).
+        if let Some(frame) = self.frames[self.base..]
+            .iter_mut()
+            .rev()
+            .find(|f| f.vars.contains_key(&name))
+        {
+            frame.moved.remove(&name);
+        }
+        let dst = self.writable(&name, s)?;
+        dst.shape = layout;
+        dst.value = value.clone();
         self.emit(s, Action::VariableChanged { name, value })
     }
     pub(super) fn reference_param(&self, name: &str) -> bool {

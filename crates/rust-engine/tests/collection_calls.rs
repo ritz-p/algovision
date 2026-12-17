@@ -94,3 +94,17 @@ fn main(){
         ["5 6", "[(1, 2), (4, 5)]", "{1, 3}"]
     );
 }
+
+#[test]
+fn reassign_owned_returns_and_query_lengths() {
+    assert_eq!(
+        run(r#"
+use std::collections::BTreeSet;
+fn init()->BTreeSet<(i32,i32)>{BTreeSet::from([(1,2)])}
+fn step(mut s:BTreeSet<(i32,i32)>)->BTreeSet<(i32,i32)>{s.insert((3,4));s}
+fn main(){let mut a=BTreeSet::new();a=init();a=step(a);
+println!("{} {} {} {a:?}",a.len(),init().len(),init().is_empty());}
+"#),
+        ["2 1 false {(1, 2), (3, 4)}"]
+    );
+}

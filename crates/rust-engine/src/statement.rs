@@ -401,8 +401,24 @@ impl Machine<'_> {
         let s = left.span();
         if op.is_none() {
             self.pending = flow::expression(right);
-        }
-        if op.is_none() {
+            if let Ok(n) = ident(left) {
+                if !self.reference_param(&n)
+                    && matches!(
+                        self.variable(&n, s)?.shape,
+                        Shape::Map
+                            | Shape::OrderedMap
+                            | Shape::OrderedSet(_)
+                            | Shape::Set
+                            | Shape::Heap
+                            | Shape::EmptyDeque
+                            | Shape::Deque
+                            | Shape::TupleDeque(_)
+                            | Shape::Tuple(_)
+                    )
+                {
+                    return self.assign_collection(n, right, s);
+                }
+            }
             if let Expr::Unary(u) = left {
                 if matches!(u.op, syn::UnOp::Deref(_)) {
                     if let Ok(n) = ident(&u.expr) {

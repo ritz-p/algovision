@@ -86,3 +86,39 @@ let (a,b,c)=empty.unwrap_or_default();println!("{a} {b} {c} {:?}",q.pop_back().u
         "(1, 2)\n(0, 0)\n0 0 0 (0, 0, 0)\n"
     );
 }
+
+#[test]
+fn enumerate_binds_logical_position_separately() {
+    let src = r#"use std::collections::VecDeque;fn main(){
+let mut v=Vec::new();v.push((7,8));v.push((3,4));
+for (i,p) in v.iter().enumerate(){println!("{i} {p:?}");}
+let mut q=VecDeque::new();q.push_back((10,11,12));q.push_back((20,21,22));
+for (i,&(x,_,z)) in q.iter().rev().enumerate(){println!("{i} {x} {z}");}
+}"#;
+    assert_eq!(
+        rust_engine::run_profile(src, "", Default::default())
+            .unwrap()
+            .output,
+        "0 (7, 8)\n1 (3, 4)\n0 20 22\n1 10 12\n"
+    );
+}
+#[test]
+fn assignment_keeps_tuple_vector_layout() {
+    let src = r#"fn main(){
+let mut v=Vec::new();let mut w=Vec::new();w.push((1,2));v=w.clone();
+println!("{} {:?}",v.len(),v);v.push((3,4));println!("{}",v[1].1);
+v=Vec::new();v.push((5,6));w=v;println!("{:?}",w);
+}"#;
+    let events = execute(src).unwrap();
+    assert!(events.iter().any(
+        |e| matches!(&e.action,Action::VariableChanged{name,..} if name=="v")
+            && e.layout.as_deref() == Some("vecPairs")
+    ));
+    assert_eq!(
+        rust_engine::run_profile(src, "", Default::default())
+            .unwrap()
+            .output,
+        "1 [(1, 2)]\n4\n[(5, 6)]\n"
+    );
+    assert!(execute(&src.replace("v.push((5,6))", "v.push((5,6,7))")).is_err());
+}

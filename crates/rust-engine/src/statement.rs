@@ -457,7 +457,7 @@ impl Machine<'_> {
                 let n = ident(left)?;
                 if !matches!(
                     self.variable(&n, s)?.shape,
-                    Shape::Plain | Shape::TupleOption(_)
+                    Shape::Plain | Shape::TupleOption(_) | Shape::TupleVec(_)
                 ) {
                     return Err(err(
                         s,
@@ -476,6 +476,20 @@ impl Machine<'_> {
                 self.pending.operands = Some([a, b]);
             }
             let var = self.writable(&name, s)?;
+            match (&var.shape, &rhs_shape) {
+                (Shape::TupleVec(w), Shape::TupleVec(other)) if w == other => (),
+                (Shape::TupleVec(_), Shape::Plain) if matches!(&value,Value::Array(a) if a.is_empty()) =>
+                    {}
+                (Shape::Plain, Shape::TupleVec(w))
+                    if !var.fixed && matches!(&var.value,Value::Array(a) if a.is_empty()) =>
+                {
+                    var.shape = Shape::TupleVec(*w)
+                }
+                (Shape::TupleVec(_), _) | (_, Shape::TupleVec(_)) => {
+                    return Err(err(s, "タプル配列の要素型が一致しません"))
+                }
+                _ => (),
+            }
             if let Shape::TupleOption(width) = var.shape {
                 if !(matches!(value, Value::Optional(None)) && rhs_shape == Shape::Plain
                     || rhs_shape == Shape::TupleOption(width))

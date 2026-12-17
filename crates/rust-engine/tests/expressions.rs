@@ -25,6 +25,20 @@ fn verify(src: &str, input: &str, expected: &str) {
     }
 }
 #[test]
+fn annotated_parse_in_selected_arm() {
+    verify(
+        r#"fn main() {
+            let flag: bool = if true { "true".parse().unwrap() } else { false };
+            let other: bool = if false { "bad".parse().unwrap() } else if flag {
+                let s = "false"; s.parse().unwrap()
+            } else { true };
+            println!("{} {}", flag, other);
+        }"#,
+        "",
+        "true false",
+    );
+}
+#[test]
 fn prefix_sum_with_shadowed_result() {
     let src = r#"use proconio::{input,marker::Chars};
 fn main() {

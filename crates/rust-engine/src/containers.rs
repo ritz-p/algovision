@@ -149,8 +149,15 @@ pub fn definitions(file: &syn::File) -> Result<HashMap<String, Vec<String>>> {
 }
 impl Machine<'_> {
     pub fn initializer(&mut self, e: &Expr) -> Result<(Value, Shape)> {
+        self.initializer_with_hint(e, None)
+    }
+    pub(super) fn initializer_with_hint(
+        &mut self,
+        e: &Expr,
+        hint: Option<&str>,
+    ) -> Result<(Value, Shape)> {
         if let Expr::Paren(p) = e {
-            return self.initializer(&p.expr);
+            return self.initializer_with_hint(&p.expr, hint);
         }
         if let Expr::MethodCall(m) = e {
             if m.method == "unwrap"
@@ -295,7 +302,7 @@ impl Machine<'_> {
         if matches!(e,Expr::Path(p) if p.path.is_ident("None")) {
             return Ok((Value::Optional(None), Shape::Plain));
         }
-        self.eval_shaped(e)
+        self.eval_shaped_with_hint(e, hint)
     }
     pub fn field(&self, f: &syn::ExprField) -> Result<(String, usize)> {
         let n = ident(&f.base)?;

@@ -3,7 +3,9 @@ import { expect, it } from "vitest";
 import { History } from "../src/playback/history";
 import { rows } from "../src/explore/activity";
 import { variableText, charText, cellText } from "../src/playback/types";
-import { title } from "../src/inspector/flow";
+import { inputs, title } from "../src/inspector/flow";
+import { destination } from "../src/editor/traceMaps";
+import { inputIndex } from "../src/editor/inputLab";
 import { detail } from "../src/playback/describe";
 import { workExamples } from "../src/editor/workExamples";
 
@@ -63,6 +65,30 @@ it("同名の変数は初期化の前後で別の型と値を保持する", () =
     const vs = h.at(ds[i].step).vars.filter((v) => v.name === "s");
     expect(vs).toHaveLength(1);
     expect(variableText(vs[0])).toBe(['"01"', "['0', '1']", "1"][i]);
+  }
+});
+it("if 式で選択した配列は各要素の書き込みと分岐をたどる", () => {
+  const h = run(`fn main(){
+    let b=if true {let mut a=vec![0;2]; a[0]=10; a[1]=20; a} else {vec![0;2]};
+  }`);
+  const writes = h.events.filter((e) => e.kind === "ArrayWrite");
+  const b = h.events.find((e) => e.kind === "ArrayCreated" && e.name === "b");
+  for (const index of [0, 1]) {
+    const origins = inputs(h, { step: b.step, index });
+    expect(origins.map((o) => o.step)).toContain(writes[index].step);
+    expect(origins.map((o) => o.step)).not.toContain(writes[1 - index].step);
+    expect(origins).toHaveLength(2);
+  }
+});
+it("文字行列と可変長の文字列配列で入力位置を行と列に対応付ける", () => {
+  for (const stdin of ["01 猫犬", "0 猫犬"]) {
+    const { events } = run("fn main(){input!{board:[Chars;2]}}", stdin);
+    const ranges = inputIndex(stdin, events);
+    const cell = (c) =>
+      destination(stdin, events, ranges, stdin.indexOf(c))?.label;
+    expect(cell("0")).toBe("board[0][0]");
+    expect(cell("猫")).toBe("board[1][0]");
+    expect(cell("犬")).toBe("board[1][1]");
   }
 });
 it("文字行列では列数と文字型を両方保持する", () => {

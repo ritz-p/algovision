@@ -370,7 +370,10 @@ export function destination(
       if (k < 0) continue;
       const data = Array.isArray(e.value) ? e.value : e.value.data;
       const kind = e.hint?.fields.kind;
-      const offsets = e.hint?.fields.labels?.split(",").map(Number);
+      const offsets =
+        Array.isArray(e.value) && e.hint?.fields.labels
+          ? e.hint.fields.labels.split(",").map(Number)
+          : undefined;
       const characters = parts.length === 1 ? Array.from(parts[0][0]) : [];
       if (offsets && kind === "Vec<String>") {
         const i = k - (parts.length - offsets.length + 1);

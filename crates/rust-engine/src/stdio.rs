@@ -17,7 +17,7 @@ fn unwrap(m: &Method) -> bool {
             && m.args.len() == 1
             && matches!(&m.args[0],Expr::Lit(l) if matches!(l.lit,syn::Lit::Str(_))))
 }
-fn type_name(t: &Type) -> Option<String> {
+pub(super) fn type_name(t: &Type) -> Option<String> {
     if let Type::Path(p) = t {
         let segment = p.path.segments.last()?;
         if segment.ident == "Vec" {
@@ -272,11 +272,6 @@ impl Machine<'_> {
             }
         }
         Ok(false)
-    }
-    pub fn io_local(&mut self, e: &Expr, p: &Pat) -> Result<Option<Value>> {
-        let Some(m) = method(e) else { return Ok(None) };
-        let Pat::Type(t) = p else { return Ok(None) };
-        self.io_value(m, type_name(&t.ty).as_deref())
     }
     fn next_word(&mut self, name: &str, s: Span, hint: Option<&str>) -> Result<Option<Value>> {
         let v = self.writable(name, s)?;

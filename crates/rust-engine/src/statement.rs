@@ -15,11 +15,11 @@ impl Machine<'_> {
             _ => false,
         };
         self.pending = flow::expression(expr);
-        let (value, shape) = if let Some(value) = self.io_local(expr, pat)? {
-            (value, Shape::Plain)
-        } else {
-            self.initializer(expr)?
+        let hint = match pat {
+            Pat::Type(t) => stdio::type_name(&t.ty),
+            _ => None,
         };
+        let (value, shape) = self.initializer_with_hint(expr, hint.as_deref())?;
         if shape == Shape::Chars
             && matches!(value, Value::Array(_))
             && matches!(pat, Pat::Type(t) if !eval::char_vec_type(&t.ty))

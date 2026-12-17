@@ -176,8 +176,15 @@ impl Machine<'_> {
     // Bindings and debug output need the shape of the actual result. Carry it
     // through transparent wrappers without evaluating range bounds twice.
     pub(super) fn eval_shaped(&mut self, e: &Expr) -> Result<(Value, Shape)> {
+        self.eval_shaped_with_hint(e, None)
+    }
+    pub(super) fn eval_shaped_with_hint(
+        &mut self,
+        e: &Expr,
+        hint: Option<&str>,
+    ) -> Result<(Value, Shape)> {
         let mut shape = Shape::Plain;
-        let value = self.eval_into(e, None, Some(&mut shape))?;
+        let value = self.eval_into(e, hint, Some(&mut shape))?;
         Ok((value, shape))
     }
     fn if_value(
@@ -221,12 +228,18 @@ impl Machine<'_> {
             // Keep the same constructor semantics as a direct let binding.
             // In scalar contexts (e.g. input parsing), retain the type hint.
             let v = if let Some(dest) = shape {
-                let (value, selected_shape) = self.initializer(tail)?;
+                let (value, selected_shape) = self.initializer_with_hint(tail, hint)?;
                 *dest = selected_shape;
                 value
             } else {
                 self.eval_with_hint(tail, hint)?
             };
+            // Resolve the selected binding while its local writers are still in scope.
+            if matches!(v, Value::Array(_) | Value::Matrix { .. }) {
+                if let Some(path) = flow::binding_source(tail) {
+                    self.capture_row(&ident(path)?);
+                }
+            }
             if !prefix.is_empty() {
                 self.leave_binding(b.brace_token.span.close())?;
             }

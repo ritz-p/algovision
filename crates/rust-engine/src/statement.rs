@@ -557,6 +557,10 @@ impl Machine<'_> {
         }
     }
     fn method(&mut self, m: &syn::ExprMethodCall) -> Result<()> {
+        if let Some(call) = self.record_call(m) {
+            self.call(&call)?;
+            return Ok(());
+        }
         if matches!(m.method.to_string().as_str(), "or_insert" | "or_default") {
             self.entry_slot(m)?;
             return Ok(());
@@ -566,10 +570,6 @@ impl Machine<'_> {
             "sort_by" | "sort_by_key" | "sort_unstable_by" | "sort_unstable_by_key"
         ) {
             return self.custom_sort(m);
-        }
-        if let Some(call) = self.record_call(m) {
-            self.call(&call)?;
-            return Ok(());
         }
         if self.io_statement(m)? {
             return Ok(());

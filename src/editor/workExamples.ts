@@ -120,4 +120,125 @@ fn main() {
 }
 `,
   },
+  {
+    title: "最小ヒープで Dijkstra",
+    stdin: "5 6\n1 2 6\n1 3 2\n2 3 1\n2 4 3\n3 5 8\n4 5 1\n",
+    source: `use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+use proconio::{input, marker::Usize1};
+fn main() {
+    input! { n: usize, m: usize, edges: [(Usize1,Usize1,usize);m] }
+    let mut g = vec![vec![]; n];
+    for &(a,b,w) in &edges {
+        g[a].push((b,w));
+        g[b].push((a,w));
+    }
+    let mut dist = vec![1000000000; n];
+    let mut pq = BinaryHeap::new();
+    dist[0] = 0;
+    pq.push(Reverse((0,0)));
+    while let Some(Reverse((d,u))) = pq.pop() {
+        if dist[u] < d { continue; }
+        for &(to,cost) in &g[u] {
+            if dist[to] > d + cost {
+                dist[to] = d + cost;
+                pq.push(Reverse((dist[to], to)));
+            }
+        }
+    }
+    println!("{:?}", dist);
+}`,
+  },
+  {
+    title: "構造体で Union-Find",
+    stdin: "",
+    source: `struct UnionFind { parent: Vec<usize>, size: Vec<usize> }
+impl UnionFind {
+    fn find(&mut self, mut x: usize) -> usize {
+        while self.parent[x] != x {
+            self.parent[x] = self.parent[self.parent[x]];
+            x = self.parent[x];
+        }
+        x
+    }
+    fn unite(&mut self, a: usize, b: usize) {
+        let x = self.find(a);
+        let y = self.find(b);
+        if x != y {
+            self.parent[y] = x;
+            self.size[x] += self.size[y];
+        }
+    }
+}
+fn main() {
+    let mut uf = UnionFind { parent: vec![0, 1, 2, 3], size: vec![1; 4] };
+    uf.unite(0, 1);
+    uf.unite(2, 3);
+    uf.unite(0, 2);
+    let root = uf.find(3);
+    println!("{} {:?}", root, uf.parent);
+}`,
+  },
+  {
+    title: "構造体で BIT",
+    stdin: "",
+    source: `struct Fenwick { bit: Vec<usize> }
+impl Fenwick {
+    fn add(&mut self, mut i: usize, x: usize) {
+        while i < self.bit.len() {
+            self.bit[i] += x;
+            i += i & i.wrapping_neg();
+        }
+    }
+    fn sum(&self, mut i: usize) -> usize {
+        let mut s = 0;
+        while i > 0 {
+            s += self.bit[i];
+            i -= i & i.wrapping_neg();
+        }
+        s
+    }
+}
+fn main() {
+    let mut f = Fenwick { bit: vec![0; 9] };
+    f.add(3, 6);
+    f.add(5, 4);
+    let answer = f.sum(6);
+    println!("{}", answer);
+}`,
+  },
+  {
+    title: "構造体でセグメント木",
+    stdin: "",
+    source: `struct SegTree { tree: Vec<usize> }
+impl SegTree {
+    fn update(&mut self, mut i: usize, value: usize) {
+        i += 8;
+        self.tree[i] = value;
+        while i > 1 {
+            i /= 2;
+            self.tree[i] = self.tree[2*i] + self.tree[2*i+1];
+        }
+    }
+    fn sum(&self, mut l: usize, mut r: usize) -> usize {
+        l += 8;
+        r += 8;
+        let mut s = 0;
+        while l < r {
+            if l % 2 == 1 { s += self.tree[l]; l += 1; }
+            if r % 2 == 1 { r -= 1; s += self.tree[r]; }
+            l /= 2;
+            r /= 2;
+        }
+        s
+    }
+}
+fn main() {
+    let mut seg = SegTree { tree: vec![0; 16] };
+    seg.update(2, 6);
+    seg.update(4, 4);
+    let answer = seg.sum(1, 6);
+    println!("{}", answer);
+}`,
+  },
 ];

@@ -1,4 +1,6 @@
 import { Cases } from "./Cases";
+import { Structures } from "./Structures";
+import { structures } from "../editor/structures";
 import { ChangeSearch } from "./ChangeSearch";
 import { Scale } from "./Scale";
 import { BoardPreview, TablePreview } from "./TraceMaps";
@@ -75,7 +77,8 @@ fn main() {
 `,
   },
 ];
-type Panel = "cases" | "graph" | "board" | "dp" | "scale" | "changes";
+type Panel =
+  "cases" | "graph" | "board" | "dp" | "scale" | "changes" | "structures";
 export function Stdin() {
   const { source, sample, inputs, drafts, edit, load, history, step, busy } =
     useSession();
@@ -91,6 +94,10 @@ export function Stdin() {
     [tooLarge, stdin],
   );
   const tables = useMemo(() => dpTables(history.events), [history]);
+  const inferred = useMemo(
+    () => structures(history.events, source),
+    [history, source],
+  );
   const [target, point] = useState<ReturnType<typeof destination>>();
   useLayoutEffect(() => point(undefined), [history]);
   const [focus, editing] = useState(false);
@@ -203,6 +210,15 @@ export function Stdin() {
         >
           変更検索
         </button>
+        {!!inferred.length && (
+          <button
+            className="case-button"
+            disabled={busy}
+            onClick={() => openPanel("structures")}
+          >
+            構造 · {inferred[0].kind}
+          </button>
+        )}
         <button
           className="case-button"
           disabled={busy}
@@ -345,6 +361,9 @@ export function Stdin() {
       )}
       {panel === "cases" && <Cases close={close} />}
       {panel === "changes" && <ChangeSearch close={() => close()} />}
+      {panel === "structures" && inferred.length > 0 && (
+        <Structures items={inferred} close={() => close()} />
+      )}
       {panel === "scale" && (
         <Scale source={source} stdin={stdin} close={() => close()} />
       )}

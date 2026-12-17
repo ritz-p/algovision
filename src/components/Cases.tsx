@@ -492,11 +492,52 @@ export function Cases({ close }: { close: (replay?: boolean) => void }) {
               <div className="case-row">
                 実際の出力 <b data-status={answer?.status}>{answer?.status}</b>
                 <span className="case-error">{answer?.detail}</span>
+                {answer?.difference && (
+                  <button
+                    disabled={running || pending}
+                    onClick={() => replay(answer.difference?.actual.step)}
+                  >
+                    最初の差へ　{answer.difference.target} #
+                    {answer.difference.actual.step}
+                  </button>
+                )}
               </div>
               <pre>
                 {answer
                   ? answer.actual || "（出力なし）"
                   : "一括実行するとここに結果を表示します"}
+                {answer?.difference && (
+                  <span className="diff-lines">
+                    {(["actual", "reference"] as const).map((side) => {
+                      const d = answer.difference![side];
+                      return (
+                        <span key={side}>
+                          <b>
+                            {side === "actual" ? "実行" : "参照解"}　{d.line} 行
+                            #{d.step}　{answer.difference!.target} = {d.value}
+                          </b>
+                          {"\n"}
+                          {(side === "actual" ? s.source : code)
+                            .split("\n")
+                            [d.line - 1]?.trim()
+                            .slice(0, 120)}
+                          {"\n"}
+                          {d.inputs.join("　")}
+                        </span>
+                      );
+                    })}
+                    <small>
+                      同じ関数・変数・添字の更新順で照合した最初の差です。解法の違いでも差が出ます。
+                    </small>
+                  </span>
+                )}
+                {answer?.reference !== undefined &&
+                  answer.status === "WA" &&
+                  !answer.difference &&
+                  "\n" +
+                    (answer.step
+                      ? "比較可能な更新に差がありません。出力を確認してください。\n"
+                      : "詳細な差の追跡には通常判定を使用してください。\n")}
               </pre>
               <small>
                 {mode === "exact"

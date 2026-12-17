@@ -1,5 +1,5 @@
 import { indexCalls } from "./calls";
-import type { Event, State, Variable } from "./types";
+import { weightedRows, type Event, type State, type Variable } from "./types";
 
 export const initial = (): State => ({
   calls: [],
@@ -89,7 +89,12 @@ export function apply(s: State, e: Event) {
         cols: matrix?.cols,
         rowOffsets:
           e.kind === "ArrayCreated" &&
-          ["Vec<String>", "Vec<Vec<int>>", "Vec<Vec<char>>"].includes(type)
+          [
+            "Vec<String>",
+            "Vec<Vec<int>>",
+            "Vec<Vec<char>>",
+            weightedRows,
+          ].includes(type)
             ? e.hint?.fields.labels.split(",").map(Number)
             : undefined,
         cells: Array.isArray(value)
@@ -114,11 +119,15 @@ export function apply(s: State, e: Event) {
       const next: Variable = {
         ...old,
         previous: old.value,
+        previousRowOffsets: old.rowOffsets,
         changed: e.step,
         arg: undefined,
       };
       if (e.kind === "VariableChanged") {
         next.value = e.value;
+        if (e.layout === "weighted") next.type = weightedRows;
+        if (e.layout === "minPairs")
+          next.type = "BinaryHeap<Reverse<(int,int)>>";
         if (e.row_offsets) next.rowOffsets = e.row_offsets;
         if (Array.isArray(e.value))
           next.cells = e.value.map((_, index) => ({ step: e.step, index }));

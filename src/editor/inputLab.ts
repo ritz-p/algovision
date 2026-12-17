@@ -1,5 +1,6 @@
 import type { Event } from "../playback/types";
 import { execute } from "../engine";
+import { divergence, type Difference } from "./divergence";
 import { profile } from "./scale";
 
 export const maxBytes = 32768;
@@ -17,6 +18,7 @@ export const newCase = (i: number, stdin = ""): TestCase => ({
   judge: false,
 });
 export type Result = {
+  difference?: Difference;
   status: "AC" | "WA" | "RE" | "未判定";
   actual: string;
   detail?: string;
@@ -177,6 +179,8 @@ export async function runCases(
           );
           if (expected !== undefined) result.reference = expected;
           if (result.status === "WA" && "Ok" in trace) {
+            if (ref && "Ok" in ref)
+              result.difference = divergence(trace.Ok, ref.Ok);
             result.step = result.mismatchLine
               ? outputStep(trace.Ok, result.mismatchLine)
               : undefined;

@@ -68,6 +68,7 @@ type Action =
 export type Event = Action & {
   input_span?: [number, number];
   row_offsets?: number[];
+  layout?: "minPairs" | "weighted";
   flow?: Flow;
   step: number;
   scope: number;
@@ -89,6 +90,7 @@ export type Variable = {
   type: string;
   cols?: number;
   rowOffsets?: number[];
+  previousRowOffsets?: number[];
   keys?: number[];
   changed: number;
   cells?: Origin[];
@@ -108,12 +110,32 @@ export type State = {
 };
 export const format = (value: Value) =>
   Array.isArray(value) ? "[" + value.join(", ") + "]" : String(value);
+export const weightedRows = "Vec<Vec<(int,int)>>";
+export const minPairHeap = "ReversePair";
+// The trace stores adjacent vertex and cost cells. Display one edge per pair.
+export function edgeLabels(row: number[]) {
+  const labels: string[] = [];
+  for (let i = 0; i < row.length; i += 2) {
+    labels.push("(" + row[i] + ", " + row[i + 1] + ")");
+  }
+  return labels;
+}
+export function previousText(v: Variable) {
+  return v.previous === undefined
+    ? ""
+    : variableText({
+        ...v,
+        value: v.previous,
+        rowOffsets: v.previousRowOffsets,
+      });
+}
 export function variableText(v: Variable) {
   const data = v.value;
   if (!v.rowOffsets || !Array.isArray(data)) return format(data);
   const offsets = v.rowOffsets;
   const rows = offsets.slice(1).map((end, i) => {
     const row = data.slice(offsets[i], end);
+    if (v.type === weightedRows) return "[" + edgeLabels(row).join(", ") + "]";
     return v.type === "Vec<Vec<int>>"
       ? format(row)
       : JSON.stringify(String.fromCodePoint(...row));

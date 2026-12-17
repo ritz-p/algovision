@@ -13,11 +13,28 @@ impl Machine<'_> {
     pub(super) fn variant_method(&mut self, m: &syn::ExprMethodCall) -> Result<Value> {
         let s = m.span();
         let op = m.method.to_string();
-        if m.args.len() != usize::from(op == "unwrap_or") {
+        if m.args.len() != usize::from(op == "unwrap_or" || op == "ok_or") {
             return Err(err(s, "引数が正しくありません"));
         }
         let v = self.eval(&m.receiver)?;
         let value = match (v, op.as_str()) {
+            (Value::Optional(x), "ok_or") => {
+                return Ok(Value::Outcome(x.ok_or(self.integer(&m.args[0])?)))
+            }
+            (Value::Outcome(x), "ok") => return Ok(Value::Optional(x.ok())),
+            (Value::Outcome(x), "err") => return Ok(Value::Optional(x.err())),
+            (Value::Outcome(x), "unwrap_err") => {
+                return x
+                    .err()
+                    .map(Value::Int)
+                    .ok_or_else(|| err(s, "Ok を unwrap_err できません"))
+            }
+            (Value::Optional(x), "unwrap_or_default") => {
+                return Ok(Value::Int(x.unwrap_or_default()))
+            }
+            (Value::Outcome(x), "unwrap_or_default") => {
+                return Ok(Value::Int(x.unwrap_or_default()))
+            }
             (Value::Optional(x), "is_some") => return Ok(Value::Bool(x.is_some())),
             (Value::Optional(x), "is_none") => return Ok(Value::Bool(x.is_none())),
             (Value::Outcome(x), "is_ok") => return Ok(Value::Bool(x.is_ok())),
@@ -71,6 +88,7 @@ impl Machine<'_> {
         tail: Option<bool>,
     ) -> Result<Option<Value>> {
         let tuple = matches!(&*m.expr, Expr::Tuple(_))
+            || matches!(&*m.expr,Expr::Index(i) if ident(&i.expr).is_ok_and(|name|self.variable(&name,m.span()).is_ok_and(|v|v.shape==Shape::Tuples)))
             || ident(&m.expr).is_ok_and(|name| {
                 self.variable(&name, m.span())
                     .is_ok_and(|v| matches!(v.shape, Shape::Tuple(_)))

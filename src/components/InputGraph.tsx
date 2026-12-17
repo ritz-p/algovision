@@ -194,6 +194,38 @@ export function GraphPreview({
         </span>
       </form>
       <div className="graph-run" aria-label="探索の記録">
+        <span className="phase">
+          未訪問 {Math.max(0, g.n - trace.open.size - trace.closed.size)}
+          {"　"}
+          <b>探索中 {trace.open.size}</b>　確定（推定） {trace.closed.size}
+        </span>
+        {trace.priority ? (
+          <span>
+            <b>最小ヒープ</b>
+            {"　"}
+            {trace.heap
+              .map((p) => "(" + p.cost + ", " + (p.vertex + g.base) + ")")
+              .join(" ") || "空"}
+            {"　"}
+            {trace.picked &&
+              "直近の取出し (" +
+                trace.picked.cost +
+                ", " +
+                (trace.picked.vertex + g.base) +
+                ")" +
+                (trace.picked.cost >
+                (trace.distance.get(trace.picked.vertex) ?? Infinity)
+                  ? "　古い候補"
+                  : "")}
+          </span>
+        ) : (
+          trace.queue.length > 0 && (
+            <span>
+              <b>待機列</b>　{labels(trace.queue)}
+            </span>
+          )
+        )}
+        {trace.relaxation && <span>{trace.relaxation}</span>}
         <span>
           <b>訪問順（推定）</b>　{labels(trace.order) || "未訪問"}
         </span>
@@ -332,11 +364,21 @@ export function GraphPreview({
                         ? "#855911"
                         : current?.to === i
                           ? "#187461"
-                          : trace.visited.has(i)
-                            ? "#126054"
-                            : "#17333a"
+                          : trace.open.has(i)
+                            ? "#365a97"
+                            : trace.closed.has(i)
+                              ? "#126054"
+                              : "#17333a"
                     }
-                  />
+                  >
+                    <title>
+                      {trace.closed.has(i)
+                        ? "確定（推定）"
+                        : trace.open.has(i)
+                          ? "探索中"
+                          : "未訪問"}
+                    </title>
+                  </circle>
                   <text
                     x={x}
                     y={y + 5}

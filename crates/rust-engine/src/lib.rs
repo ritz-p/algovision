@@ -8,6 +8,7 @@ use segments::RowKind;
 mod recursive;
 mod stdio;
 mod syntax_ext;
+mod vector_record;
 use containers::Shape;
 mod collection;
 mod eval;
@@ -15,10 +16,11 @@ mod extended;
 mod extra;
 mod flow;
 mod inference;
+mod priority;
 use algovision_trace::{Flow, Inputs, Origin};
 mod branches;
 mod wasi;
-pub use wasi::check_comparison;
+pub use wasi::{check_comparison, comparison_uses_proconio};
 mod profile;
 pub use profile::{run_profile, Config, Report, LARGE_INPUT};
 mod statement;
@@ -180,10 +182,10 @@ impl Machine<'_> {
                 .checked_sub(cost)
                 .ok_or_else(|| err(s, "累積データ量の上限に達しました"))?;
             recorder.record(s, &a)?;
+            let end = self.frames.len() - usize::from(matches!(a, Action::FunctionReturned { .. }));
+            recorder.checkpoint(&self.frames[..end]);
             if recorder.stopped() {
                 // Stop at the event boundary, before enclosing scopes unwind.
-                let end =
-                    self.frames.len() - usize::from(matches!(a, Action::FunctionReturned { .. }));
                 recorder.capture(&self.frames[..end]);
                 return Err(err(s, "指定ステップに到達しました"));
             }
@@ -215,6 +217,15 @@ impl Machine<'_> {
             .checked_sub(cost)
             .ok_or_else(|| err(s, "メモリ使用量の上限に達しました"))?;
         self.events.push(Event {
+            layout: if let Action::VariableChanged { name, .. } = &a {
+                match self.variable(name, s)?.shape {
+                    Shape::MinPairs => Some("minPairs".into()),
+                    Shape::Segments(RowKind::Weighted, _) => Some("weighted".into()),
+                    _ => None,
+                }
+            } else {
+                None
+            },
             row_offsets,
             input_span: self.stdin.take_span(),
             step,
@@ -361,6 +372,7 @@ fn run(
         check_depth(stream, 0)?;
     }
     let mut file = syn::parse_file(src).map_err(syntax)?;
+    let labels = vector_record::lower(&mut file)?;
     let records = containers::definitions(&file)?;
     syntax_ext::lower(&mut file, &records)?;
     let functions = calls::definitions(&file)?;
@@ -368,6 +380,7 @@ fn run(
         .get("main")
         .ok_or_else(|| err(file.span(), "fn main() が必要です"))?;
     if let Some(p) = profile {
+        p.field_labels = labels.clone();
         p.locate(&file)?;
     }
     let mut vm = Machine {
@@ -409,6 +422,7 @@ fn run(
         return Ok(vec![]);
     }
     if let Err(error) = result {
+        vector_record::label_trace(&mut vm.events, &labels);
         *partial = vm.events;
         return Err(error);
     }
@@ -417,6 +431,7 @@ fn run(
         *profile = Some(p);
     } else {
         inference::annotate(&vm.functions, &mut vm.events);
+        vector_record::label_trace(&mut vm.events, &labels);
     }
     Ok(vm.events)
 }

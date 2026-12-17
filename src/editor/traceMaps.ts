@@ -1,6 +1,6 @@
 import { reads } from "../explore/explain";
 import { transition } from "../explore/transition";
-import type { Event } from "../playback/types";
+import { minPairHeap, weightedRows, type Event } from "../playback/types";
 import type { InputGraph } from "./inputGraph";
 import type { inputIndex } from "./inputLab";
 
@@ -87,8 +87,9 @@ export function graphSteps(
   offset: number,
 ) {
   const steps: Move[] = [],
-    track = trackBindings<number[]>();
+    track = trackBindings<{ offsets: number[]; weighted: boolean }>();
   const lookup = new Map<number, number>();
+  const heaps = trackBindings<number[]>();
   for (const e of g.edges) {
     const key = e.from * g.n + e.to;
     if (!lookup.has(key)) lookup.set(key, e.line);
@@ -105,15 +106,45 @@ export function graphSteps(
   }
   for (const e of events) {
     const lists = track(e);
-    if (e.kind === "ArrayCreated") {
-      if (e.hint?.fields.kind === "Vec<Vec<int>>")
-        lists.set(e.name, e.hint.fields.labels.split(",").map(Number));
+    const queues = heaps(e);
+    if (
+      e.kind === "VariableChanged" &&
+      e.layout === "minPairs" &&
+      Array.isArray(e.value)
+    ) {
+      const previous = queues.get(e.name);
+      const data = e.value;
+      // The sum of vertices differs by the sole inserted/removed item.
+      const sum = (a: number[]) =>
+        a.reduce((s, x, i) => (i % 2 ? s + BigInt(x) : s), 0n);
+      const vertex =
+        previous && previous.length > data.length
+          ? previous[1]
+          : Number(sum(data) - sum(previous ?? []));
+      if (vertex !== undefined) point(e.step, vertex - offset);
+      queues.set(e.name, e.value);
     }
-    if (e.kind === "VariableChanged" && e.row_offsets)
-      lists.set(e.name, e.row_offsets);
+    if (e.kind === "ArrayCreated" && e.hint) {
+      const { kind, labels } = e.hint.fields;
+      if (kind === minPairHeap && Array.isArray(e.value))
+        queues.set(e.name, e.value);
+      if (kind === "Vec<Vec<int>>" || kind === weightedRows)
+        lists.set(e.name, {
+          offsets: labels.split(",").map(Number),
+          weighted: kind === weightedRows,
+        });
+    }
+    if (e.kind === "VariableChanged" && e.row_offsets) {
+      lists.set(e.name, {
+        offsets: e.row_offsets,
+        weighted: e.layout === "weighted",
+      });
+    }
     if (e.kind === "ArrayRead") {
-      const offsets = lists.get(e.name);
-      if (offsets && offsets.length === g.n + 1 + offset) {
+      const list = lists.get(e.name);
+      if (list && list.offsets.length === g.n + 1 + offset) {
+        const { offsets, weighted } = list;
+        if (weighted && e.index % 2) continue;
         const row = offsets.findIndex((x) => x > e.index) - 1 - offset;
         point(e.step, row, e.value - offset);
       }
@@ -145,6 +176,7 @@ export function graphSteps(
   return steps;
 }
 export type DPChange = {
+  explanation?: string;
   chosen?: number;
   formula?: string;
   step: number;
@@ -222,6 +254,34 @@ export function dpTables(events: Event[]) {
       chosen = deps[0].step;
     }
     t.changes.push({
+      explanation:
+        decision?.decision !== undefined && decision.decision >= 0
+          ? decision.pair
+              .map(
+                (p, i) =>
+                  p.formula +
+                  (i === decision.decision ? "（採用）" : "（不採用）"),
+              )
+              .join(" ／ ") +
+            "　" +
+            decision.comparison
+          : choice && chosen && deps.length === 2
+            ? (deps[0].value === deps[1].value
+                ? "同値のため評価時の選択を使用"
+                : deps.find((r) => r.step === chosen)!.value ===
+                    Math.min(...deps.map((r) => r.value))
+                  ? "小さい候補を採用"
+                  : "大きい候補を採用") +
+              "　" +
+              deps
+                .map(
+                  (r) =>
+                    r.value + (r.step === chosen ? "（採用）" : "（不採用）"),
+                )
+                .join(" ／ ")
+            : !chosen && e.flow?.operator === "+" && deps.length > 1
+              ? "加算に複数の値が寄与　" + deps.map((r) => r.value).join("、")
+              : undefined,
       chosen,
       formula: e.flow?.expression,
       step: e.step,

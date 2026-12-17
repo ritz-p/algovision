@@ -28,6 +28,12 @@ impl Machine<'_> {
             let r = self.index(&row.index)?;
             let c = self.index(&i.index)?;
             if let Shape::Segments(kind, offsets) = &self.variable(&name, s)?.shape {
+                if *kind == RowKind::Weighted {
+                    return Err(err(
+                        s,
+                        "重み付きの辺は for &(to, cost) で読み取ってください",
+                    ));
+                }
                 if *kind == RowKind::Text {
                     return Err(err(s, "String は整数で添字参照できません"));
                 }
@@ -55,7 +61,7 @@ impl Machine<'_> {
                 return Ok((name, idx));
             }
             Shape::Segments(..) => return Err(err(s, "行全体への代入は未対応です")),
-            Shape::Heap | Shape::Set | Shape::Tuple(_) | Shape::Record(_) => {
+            Shape::Heap | Shape::MinPairs | Shape::Set | Shape::Tuple(_) | Shape::Record(_) => {
                 return Err(err(s, "フィールド名を指定してください"))
             }
             _ => (),
@@ -196,7 +202,9 @@ impl Machine<'_> {
             let var = self.variable(&ident(&row.expr)?, s)?;
             if let Shape::Segments(kind, offsets) = &var.shape {
                 let range = segments::bounds(offsets, r, s)?;
-                let len = if *kind == RowKind::Text {
+                let len = if *kind == RowKind::Weighted {
+                    range.len() / 2
+                } else if *kind == RowKind::Text {
                     segments::text(&self.array(&ident(&row.expr)?, s)?[range]).len()
                 } else {
                     range.len()

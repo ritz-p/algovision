@@ -41,6 +41,7 @@ pub struct Snapshot {
 type Change = (usize, usize, String, &'static str, Option<usize>, String);
 #[derive(Debug, Default, Serialize)]
 pub struct Report {
+    pub checkpoints: Vec<Checkpoint>,
     pub lines: HashMap<usize, Load>,
     pub functions: HashMap<String, Load>,
     pub scalars: Vec<(String, String)>,
@@ -54,12 +55,34 @@ pub struct Report {
     pub omitted: usize,
     pub peak: Option<usize>,
 }
+#[derive(Debug, Serialize)]
+pub struct Checkpoint {
+    pub steps: usize,
+    pub arrays: Vec<Snapshot>,
+    pub scalars: Vec<(String, String)>,
+    pub omitted: usize,
+}
+impl Checkpoint {
+    fn cost(&self) -> usize {
+        self.arrays
+            .iter()
+            .map(|a| a.data.len() + a.name.len() + 1)
+            .sum::<usize>()
+            + self
+                .scalars
+                .iter()
+                .map(|(n, v)| n.len() + v.len() + 1)
+                .sum::<usize>()
+    }
+}
 #[derive(Debug, Default, Serialize)]
 pub struct Load {
     pub hits: usize,
     pub steps: usize,
 }
 pub(super) struct Recorder {
+    pub(super) field_labels: HashMap<String, String>,
+    stride: usize,
     start: Instant,
     config: Config,
     report: Report,
@@ -78,6 +101,29 @@ impl<'ast> Visit<'ast> for Recorder {
     }
 }
 impl Recorder {
+    // Thin the samples as the run grows. Charge both array cells and names
+    // against the IPC budget, independently of the filtered change log.
+    pub fn checkpoint(&mut self, frames: &[Frame]) {
+        let steps = self.report.steps;
+        if !self.config.light || self.config.at != 0 || !steps.is_multiple_of(self.stride) {
+            return;
+        }
+        self.capture(frames);
+        let r = &mut self.report;
+        r.checkpoints.push(Checkpoint {
+            steps,
+            arrays: std::mem::take(&mut r.arrays),
+            scalars: std::mem::take(&mut r.scalars),
+            omitted: std::mem::take(&mut r.omitted),
+        });
+        while r.checkpoints.len() > 64
+            || r.checkpoints.iter().map(Checkpoint::cost).sum::<usize>() > 480_000
+        {
+            self.stride *= 2;
+            r.checkpoints
+                .retain(|c| c.steps.is_multiple_of(self.stride));
+        }
+    }
     pub fn locate(&mut self, file: &syn::File) -> Result<()> {
         if self.config.light && self.config.line != 0 {
             self.visit_file(file);
@@ -103,6 +149,7 @@ impl Recorder {
         vars.sort_by(|a, b| a.0.cmp(b.0));
         let mut seen = std::collections::HashSet::new();
         for (name, v, id) in vars {
+            let name = self.field_labels.get(name).unwrap_or(name);
             let name = if seen.insert(name) {
                 name.clone()
             } else {
@@ -194,6 +241,7 @@ impl Recorder {
             }
             _ => return Ok(()),
         };
+        let name = self.field_labels.get(name).unwrap_or(name);
         if (!cfg.variable.is_empty() && cfg.variable != *name)
             || (!cfg.function.is_empty()
                 && cfg.function != self.stack.last().map_or("main", String::as_str))
@@ -236,6 +284,8 @@ pub fn run_profile(src: &str, stdin: &str, config: Config) -> Result<Report> {
         ));
     }
     let mut p = Some(Recorder {
+        field_labels: HashMap::new(),
+        stride: 256,
         start: Instant::now(),
         config,
         report: Report::default(),

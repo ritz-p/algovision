@@ -19,7 +19,7 @@ import { swapPosition, useMotion } from "./motion";
 import { Structures } from "./LinkView";
 import { knownDistance } from "./model";
 import { CallTree } from "./CallTree";
-import type { State } from "../playback/types";
+import { edgeLabels, weightedRows, type State } from "../playback/types";
 import { memo, useEffect, useRef, useState } from "react";
 import {
   ChartColumn,
@@ -386,19 +386,31 @@ function InputRows({ v, event }: ViewProps) {
     <div className="input-rows" aria-label="入力配列の行">
       {offsets.slice(1).map((end, row) => {
         const start = offsets[row];
+        const values = v.value.slice(start, end);
+        const pairs = v.type === weightedRows;
+        const cells = pairs ? edgeLabels(values) : values;
         return (
           <div key={row}>
             <small>[{row}]</small>
             {start === end ? (
               <i>空</i>
             ) : (
-              v.value.slice(start, end).map((n, i) => (
+              cells.map((n, i) => (
                 <span
                   key={i}
-                  className={active.includes(start + i) ? "reading" : ""}
+                  className={
+                    active.some(
+                      (index) =>
+                        Math.floor((index - start) / (pairs ? 2 : 1)) === i,
+                    )
+                      ? "reading"
+                      : ""
+                  }
                   title={v.name + "[" + row + "][" + i + "]"}
                 >
-                  {v.type === "Vec<Vec<int>>" ? n : String.fromCodePoint(n)}
+                  {typeof n === "string" || v.type === "Vec<Vec<int>>"
+                    ? n
+                    : String.fromCodePoint(n)}
                 </span>
               ))
             )}

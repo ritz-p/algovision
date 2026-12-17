@@ -81,6 +81,17 @@ impl Machine<'_> {
         );
         let outer = comparison.then(|| std::mem::take(&mut self.pending));
         let (lhs, left) = self.operand(&b.left)?;
+        // Fenwick's low bit is independent of the width of the unsigned type.
+        // Do not approximate wrapping_neg() for arbitrary expressions.
+        if let (B::BitAnd(_), Expr::Path(p), Expr::MethodCall(m)) = (&b.op, &*b.left, &*b.right) {
+            if m.method == "wrapping_neg"
+                && m.args.is_empty()
+                && matches!(&*m.receiver, Expr::Path(q) if p.path.get_ident().is_some_and(|id|q.path.is_ident(id)))
+            {
+                let x = int(lhs, s)?;
+                return Ok(Value::Int(x.isolate_lowest_one()));
+            }
+        }
         match b.op {
             B::And(_) => {
                 return Ok(Value::Bool(
@@ -240,14 +251,19 @@ impl Machine<'_> {
             }
             Expr::MethodCall(m) if m.args.is_empty() && m.method == "clone" => {
                 let name = ident(clone_source(&m.receiver))?;
-                if !matches!(
-                    self.variable(&name, s)?.shape,
+                let source = self.variable(&name, s)?;
+                let can_clone = match source.shape {
+                    // Vec fields are passed to methods by reference. A slice
+                    // is fixed and must not become an owned Vec via clone().
+                    Shape::Reference => !source.fixed && matches!(source.value, Value::Array(_)),
                     Shape::Plain
-                        | Shape::Chars
-                        | Shape::Pairs
-                        | Shape::Tuples
-                        | Shape::Segments(..)
-                ) {
+                    | Shape::Chars
+                    | Shape::Pairs
+                    | Shape::Tuples
+                    | Shape::Segments(..) => true,
+                    _ => false,
+                };
+                if !can_clone {
                     return Err(err(s, "通常の変数のみ複製できます"));
                 }
                 let v = self.eval_into(&m.receiver, None, shape)?;
@@ -282,6 +298,8 @@ impl Machine<'_> {
             }
             Expr::MethodCall(m)
                 if m.method == "collect"
+                    || (m.args.is_empty()
+                        && matches!(m.method.to_string().as_str(), "product" | "min" | "max"))
                     || m.method == "fold"
                     || m.method == "reduce"
                     || ((m.method == "sum" || m.method == "count")
@@ -323,9 +341,19 @@ impl Machine<'_> {
             Expr::MethodCall(m)
                 if matches!(
                     m.method.to_string().as_str(),
-                    "is_some" | "is_none" | "is_ok" | "is_err" | "unwrap_or" | "unwrap"
+                    "is_some"
+                        | "is_none"
+                        | "is_ok"
+                        | "is_err"
+                        | "unwrap_or"
+                        | "unwrap"
+                        | "unwrap_or_default"
+                        | "ok_or"
+                        | "ok"
+                        | "err"
+                        | "unwrap_err"
                 ) && !(m.method == "unwrap"
-                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"map"|"map_err"|"and_then"|"find"|"reduce"))) =>
+                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"map"|"map_err"|"and_then"|"find"|"reduce"|"ok"|"ok_or"|"err"|"min"|"max"))) =>
             {
                 self.variant_method(m)
             }
@@ -424,7 +452,7 @@ impl Machine<'_> {
             Expr::MethodCall(m)
                 if m.method == "is_empty"
                     || m.method == "contains_key"
-                    || matches!(&*m.receiver,Expr::Path(_) if matches!(self.variable(&ident(&m.receiver)?,s)?.shape,Shape::Map|Shape::Heap|Shape::Set|Shape::Record(_))) =>
+                    || matches!(&*m.receiver,Expr::Path(_) if matches!(self.variable(&ident(&m.receiver)?,s)?.shape,Shape::Map|Shape::Heap|Shape::MinPairs|Shape::Set|Shape::Record(_))) =>
             {
                 self.container_method(m, false)?
                     .ok_or_else(|| err(s, "値を返す操作が必要です"))

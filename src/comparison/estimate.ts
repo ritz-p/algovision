@@ -7,16 +7,15 @@ const models: [string, (n: number) => number][] = [
   ["n³", (n) => n ** 3],
   ["2ⁿ", (n) => 2 ** n],
 ];
-export function estimate(ns: number[], values: number[]) {
+export function fitsFor(ns: number[], values: number[]) {
   const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
   if (
     ns.length !== values.length ||
     new Set(ns).size < 5 ||
     Math.max(...ns) < 6
   )
-    return "測定点不足";
-  if (values.every((v) => v === values[0]))
-    return values[0] ? "一定 O(1)" : "操作なし";
+    return [];
+  if (values.every((v) => v === values[0])) return [];
   const y = values.map((v) => v - mean(values)),
     variance = y.reduce((sum, v) => sum + v * v, 0);
   const fits = models
@@ -30,6 +29,19 @@ export function estimate(ns: number[], values: number[]) {
       return { label, score: slope > 0 ? 1 - residual / variance : 0 };
     })
     .sort((a, b) => b.score - a.score);
+  return fits;
+}
+export function estimate(ns: number[], values: number[]) {
+  const fits = fitsFor(ns, values);
+  if (!fits.length) {
+    if (
+      ns.length !== values.length ||
+      new Set(ns).size < 5 ||
+      Math.max(...ns) < 6
+    )
+      return "測定点不足";
+    return values[0] ? "一定 O(1)" : "操作なし";
+  }
   const best = fits[0];
   if (best.score < 0.96) return "ばらつき大・判定保留";
   return (

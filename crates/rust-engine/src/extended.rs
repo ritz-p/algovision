@@ -75,6 +75,14 @@ impl Machine<'_> {
         self.push_item(p, value, false)
     }
     fn push_item(&mut self, p: &Pat, value: Value, borrowed: bool) -> Result<()> {
+        let shape = if borrowed && matches!(p, Pat::Ident(_)) {
+            Shape::Reference
+        } else {
+            Shape::Plain
+        };
+        self.push_shaped_item(p, value, shape)
+    }
+    pub(super) fn push_shaped_item(&mut self, p: &Pat, value: Value, shape: Shape) -> Result<()> {
         let (name, mutable) = value_arg(p)?;
         self.sequence += 1;
         self.frames.push(Frame {
@@ -87,11 +95,7 @@ impl Machine<'_> {
                 value,
                 mutable,
                 fixed: false,
-                shape: if borrowed && matches!(p, Pat::Ident(_)) {
-                    Shape::Reference
-                } else {
-                    Shape::Plain
-                },
+                shape,
             },
             p.span(),
         )
@@ -578,6 +582,18 @@ impl Machine<'_> {
         self.pending = outer;
         if m.method == "fold" {
             Ok(Value::Int(acc.unwrap()))
+        } else if m.method == "min" {
+            Ok(Value::Optional(data.into_iter().min()))
+        } else if m.method == "max" {
+            Ok(Value::Optional(data.into_iter().max()))
+        } else if m.method == "product" {
+            data.into_iter()
+                .try_fold(1i64, |a, b| {
+                    a.checked_mul(b)
+                        .filter(|n| n.unsigned_abs() <= MAX_INT as u64)
+                        .ok_or_else(|| err(s, "積の範囲超過です"))
+                })
+                .map(Value::Int)
         } else if m.method == "reduce" {
             Ok(Value::Optional(acc))
         } else if m.method == "collect" {

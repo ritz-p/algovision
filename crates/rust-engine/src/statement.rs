@@ -135,7 +135,7 @@ impl Machine<'_> {
                     }
                     if let Pat::Tuple(pattern) = &l.pat {
                         self.pending = flow::expression(&init.expr);
-                        let (Value::Array(values), Shape::Tuple(_)) =
+                        let (Value::Array(values), kind @ (Shape::Tuple(_) | Shape::RefTuple(_))) =
                             self.initializer(&init.expr)?
                         else {
                             return Err(err(s, "タプルが必要です"));
@@ -143,7 +143,7 @@ impl Machine<'_> {
                         if let Some(path) = flow::binding_source(&init.expr) {
                             self.capture_row(&ident(path)?);
                         }
-                        self.unpack(pattern, &values)?;
+                        self.unpack_items(pattern, &values, matches!(kind, Shape::RefTuple(_)))?;
                         continue;
                     }
                     let (name, variable) = self.prepare_local(&l.pat, &init.expr, s)?;
@@ -503,7 +503,11 @@ impl Machine<'_> {
                 let n = ident(left)?;
                 if !matches!(
                     self.variable(&n, s)?.shape,
-                    Shape::Plain | Shape::RefOption | Shape::TupleOption(_) | Shape::TupleVec(_)
+                    Shape::Plain
+                        | Shape::RefOption
+                        | Shape::RefTupleOption(_)
+                        | Shape::TupleOption(_)
+                        | Shape::TupleVec(_)
                 ) {
                     return Err(err(
                         s,
@@ -549,14 +553,14 @@ impl Machine<'_> {
             } else if matches!(var.value, Value::Optional(None)) && rhs_shape == Shape::RefOption {
                 var.shape = Shape::RefOption;
             }
-            if let Shape::TupleOption(width) = var.shape {
+            if matches!(var.shape, Shape::TupleOption(_) | Shape::RefTupleOption(_)) {
                 if !(matches!(value, Value::Optional(None)) && rhs_shape == Shape::Plain
-                    || rhs_shape == Shape::TupleOption(width))
+                    || rhs_shape == var.shape)
                 {
                     return Err(err(s, "タプルの型が一致しません"));
                 }
             } else if matches!(var.value, Value::Optional(None))
-                && matches!(rhs_shape, Shape::TupleOption(_))
+                && matches!(rhs_shape, Shape::TupleOption(_) | Shape::RefTupleOption(_))
             {
                 var.shape = rhs_shape;
             }
@@ -882,7 +886,9 @@ impl Machine<'_> {
                             .collect::<Vec<_>>()
                             .join(", ")
                     ),
-                    Value::Array(a) if matches!(shape, Shape::Tuple(_)) => tuple_text(&a),
+                    Value::Array(a) if matches!(shape, Shape::Tuple(_) | Shape::RefTuple(_)) => {
+                        tuple_text(&a)
+                    }
                     Value::Array(a) => {
                         Self::segment_debug(&shape, &a).unwrap_or_else(|| format!("{a:?}"))
                     }

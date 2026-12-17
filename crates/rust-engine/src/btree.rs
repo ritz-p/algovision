@@ -37,7 +37,7 @@ impl Machine<'_> {
         };
         let row = match self.initializer(expr)? {
             (Value::Int(x), Shape::Plain | Shape::Reference) => vec![x],
-            (Value::Array(row), Shape::Tuple(2..=4)) => {
+            (Value::Array(row), Shape::Tuple(2..=4) | Shape::RefTuple(2..=4)) => {
                 if let Some(path) = flow::binding_source(expr) {
                     self.capture_row(&ident(path)?);
                 }

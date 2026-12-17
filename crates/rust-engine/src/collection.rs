@@ -67,6 +67,7 @@ impl Machine<'_> {
             | Shape::MinPairs
             | Shape::OrderedSet(_)
             | Shape::Set
+            | Shape::RefTuple(_)
             | Shape::Tuple(_)
             | Shape::Record(_) => return Err(err(s, "フィールド名を指定してください")),
             _ => (),

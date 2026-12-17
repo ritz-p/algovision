@@ -1,4 +1,14 @@
 use super::*;
+use std::ops::Range;
+
+// Keep the original flat indices through projection, range filtering and reversal.
+// The caller reads just the cells it actually consumes.
+pub(super) struct OrderedItems {
+    pub name: String,
+    pub rows: Vec<Range<usize>>,
+    pub width: usize,
+    pub borrowed: bool,
+}
 
 impl Machine<'_> {
     pub(super) fn put_map(&mut self, name: String, key: i64, value: i64, s: Span) -> Result<usize> {
@@ -61,15 +71,19 @@ impl Machine<'_> {
         };
         Ok((name, index))
     }
-    pub(super) fn ordered_items(&mut self, e: &Expr) -> Result<Option<Vec<Vec<i64>>>> {
+    pub(super) fn ordered_items(&mut self, e: &Expr) -> Result<Option<OrderedItems>> {
         let mut current = e;
         let mut reverse = false;
+        let mut borrowed = false;
+        let mut copied = false;
         let mut range = None;
         let mut projection = None;
         while let Expr::MethodCall(c) = current {
             match c.method.to_string().as_str() {
                 "rev" if c.args.is_empty() => reverse = !reverse,
-                "iter" | "into_iter" | "copied" if c.args.is_empty() => (),
+                "iter" if c.args.is_empty() => borrowed = true,
+                "copied" if c.args.is_empty() => copied = true,
+                "into_iter" if c.args.is_empty() => (),
                 "keys" | "values" if c.args.is_empty() => {
                     projection = Some(usize::from(c.method == "values"))
                 }
@@ -79,6 +93,7 @@ impl Machine<'_> {
             current = &c.receiver;
         }
         if let Expr::Reference(r) = current {
+            borrowed = true;
             current = &r.expr;
         }
         let Ok(name) = ident(current) else {
@@ -112,15 +127,50 @@ impl Machine<'_> {
         let mut rows: Vec<_> = self
             .array(&name, s)?
             .chunks_exact(width)
-            .filter(|r| {
+            .enumerate()
+            .filter(|(_, r)| {
                 lo.is_none_or(|n| r[0] >= n)
                     && hi.is_none_or(|n| r[0] < n || inclusive && r[0] == n)
             })
-            .map(|r| projection.map_or_else(|| r.to_vec(), |i| vec![r[i]]))
+            .map(|(i, _)| {
+                let start = i * width;
+                match projection {
+                    Some(k) => start + k..start + k + 1,
+                    None => start..start + width,
+                }
+            })
             .collect();
         if reverse {
             rows.reverse();
         }
-        Ok(Some(rows))
+        Ok(Some(OrderedItems {
+            name,
+            rows,
+            width: if projection.is_some() { 1 } else { width },
+            borrowed: !copied && (borrowed || projection.is_some() || range.is_some()),
+        }))
+    }
+
+    pub(super) fn read_ordered_row(
+        &mut self,
+        name: &str,
+        range: Range<usize>,
+        s: Span,
+    ) -> Result<Vec<i64>> {
+        let mut row = Vec::with_capacity(range.len());
+        let mut cells = Vec::new();
+        for index in range {
+            row.push(self.iter_read(name, index, s)?);
+            if self.profile.is_none() {
+                cells.push(vec![Origin {
+                    step: self.events.len(),
+                    ..Default::default()
+                }]);
+            }
+        }
+        if row.len() > 1 {
+            self.pending.cells = cells;
+        }
+        Ok(row)
     }
 }

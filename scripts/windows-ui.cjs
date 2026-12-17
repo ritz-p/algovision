@@ -20,7 +20,7 @@ async function test() {
       ...process.env,
       WEBVIEW2_USER_DATA_FOLDER: profile,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
-        "--remote-debugging-port=0 --remote-debugging-address=127.0.0.1",
+        "--remote-debugging-port=0 --remote-debugging-address=127.0.0.1 --disable-gpu",
     },
   });
   let browser, page, launchError;

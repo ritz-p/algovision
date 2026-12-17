@@ -18,6 +18,20 @@ impl Machine<'_> {
         }
         let v = self.eval(&m.receiver)?;
         let value = match (v, op.as_str()) {
+            (Value::SomeTuple(row), "unwrap_or") => {
+                let (_, kind) = self.initializer(&m.args[0])?;
+                if kind != Shape::Tuple(row.len()) {
+                    return Err(err(s, "既定値のタプル型が一致しません"));
+                }
+                return Ok(Value::Array(row));
+            }
+            (Value::Optional(None), "unwrap_or") => {
+                let (default, kind) = self.initializer(&m.args[0])?;
+                if matches!(default, Value::Int(_)) || matches!(kind, Shape::Tuple(_)) {
+                    return Ok(default);
+                }
+                return Err(err(s, "整数またはタプルが必要です"));
+            }
             (Value::SomeTuple(row), "unwrap") => return Ok(Value::Array(row)),
             (Value::SomeTuple(_), "is_some") => return Ok(Value::Bool(true)),
             (Value::SomeTuple(_), "is_none") => return Ok(Value::Bool(false)),

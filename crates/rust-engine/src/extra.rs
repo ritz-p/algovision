@@ -318,19 +318,13 @@ impl Machine<'_> {
                 return Ok(());
             }
         }
-        if let Some(rows) = self.ordered_items(&f.expr)? {
-            let mut source = &*f.expr;
-            let borrowed = loop {
-                match source {
-                    Expr::Reference(_) => break true,
-                    Expr::MethodCall(m) if m.method == "rev" => source = &m.receiver,
-                    Expr::MethodCall(m) => break m.method != "into_iter" && m.method != "copied",
-                    _ => break false,
-                }
-            };
+        if let Some(items) = self.ordered_items(&f.expr)? {
+            let borrowed = items.borrowed;
             self.emit(f.span(), Action::LoopStarted { depth: 1 })?;
-            for row in rows {
+            for range in items.rows {
+                self.pending = Inputs::default();
                 self.emit(f.span(), Action::LoopIteration)?;
+                let row = self.read_ordered_row(&items.name, range, f.span())?;
                 if borrowed && matches!(&*f.pat, Pat::Tuple(_) | Pat::Ident(_)) {
                     if let Pat::Tuple(t) = &*f.pat {
                         self.sequence += 1;
@@ -361,8 +355,11 @@ impl Machine<'_> {
             }
             return Ok(());
         }
-        if let Some(p) = self.pairs(&f.expr)? {
-            return self.pair_loop(f, p);
+        // Let iteration resolve enumerate after it knows the element width.
+        if !matches!(&*f.expr,Expr::MethodCall(m) if m.method=="enumerate") {
+            if let Some(p) = self.pairs(&f.expr)? {
+                return self.pair_loop(f, p);
+            }
         }
         if let Some((name, row)) = self.row_iterator(&f.expr)? {
             return self.adjacency_loop(f, &name, row);
@@ -399,11 +396,11 @@ impl Machine<'_> {
             self.emit(s, Action::LoopIteration)?;
             if self.variable(&name, s)?.shape.tuple_width().is_some() {
                 let values = self.sequence_tuple(&name, i, s)?;
-                self.pair_body(&f.pat, values, &f.body)?;
+                self.tuple_body(&f.pat, values, &f.body, indexed.then_some(j))?;
+            } else if indexed && matches!(self.variable(&name, s)?.value, Value::Matrix { .. }) {
+                let values = self.tuple_row(&name, i, s)?;
+                self.tuple_body(&f.pat, values, &f.body, Some(j))?;
             } else if self.variable(&name, s)?.shape == Shape::Tuples {
-                if indexed {
-                    return Err(err(s, "タプル配列の enumerate は未対応です"));
-                }
                 let pattern = if let Pat::Reference(p) = &*f.pat {
                     &*p.pat
                 } else {
@@ -425,9 +422,6 @@ impl Machine<'_> {
                 self.variable(&name, s)?.value,
                 Value::Matrix { cols: 2, .. }
             ) {
-                if indexed {
-                    return Err(err(s, "ペアの反復には (a,b) が必要です"));
-                }
                 let mut pair = [0; 2];
                 let mut cells = vec![];
                 for (k, item) in pair.iter_mut().enumerate() {
@@ -450,6 +444,9 @@ impl Machine<'_> {
                 self.scoped(&f.body, Some((&f.pat, pair[1], Some(pair[0]))), false)?;
             } else {
                 let v = self.iter_read(&name, i, s)?;
+                if indexed {
+                    self.pending.cells = vec![vec![], std::mem::take(&mut self.pending.inputs)];
+                }
                 self.scoped(
                     &f.body,
                     Some((&f.pat, v, indexed.then_some(j as i128))),

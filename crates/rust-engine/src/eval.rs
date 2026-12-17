@@ -307,26 +307,29 @@ impl Machine<'_> {
                 "first" | "last" | "first_key_value" | "last_key_value" | "next" | "next_back"
                     if m.args.is_empty() =>
                 {
-                    if let Some(rows) = self.ordered_items(&m.receiver)? {
+                    if let Some(items) = self.ordered_items(&m.receiver)? {
                         let row = if matches!(
                             m.method.to_string().as_str(),
                             "last" | "next_back" | "last_key_value"
                         ) {
-                            rows.last()
+                            items.rows.last()
                         } else {
-                            rows.first()
+                            items.rows.first()
                         };
-                        if row.is_some_and(|a| a.len() == 1)
-                            && !matches!(&*m.receiver,Expr::MethodCall(c) if c.method=="copied"||c.method=="into_iter")
+                        if items.width == 1
+                            && (items.borrowed || matches!(&*m.receiver, Expr::Path(_)))
                         {
                             if let Some(dest) = shape {
                                 *dest = Shape::RefOption;
                             }
                         }
+                        let row = row
+                            .map(|r| self.read_ordered_row(&items.name, r.clone(), m.span()))
+                            .transpose()?;
                         return Ok(match row {
                             None => Value::Optional(None),
                             Some(a) if a.len() == 1 => Value::Optional(Some(a[0])),
-                            Some(a) => Value::SomeTuple(a.clone()),
+                            Some(a) => Value::SomeTuple(a),
                         });
                     }
                 }
@@ -651,7 +654,13 @@ impl Machine<'_> {
                             "unwrap" | "or_insert" | "or_default"
                         ) =>
                     {
-                        self.eval_into(&u.expr, None, shape)
+                        let (value, kind) = self.eval_shaped(&u.expr)?;
+                        if let Some(out) = shape {
+                            if kind != Shape::Reference {
+                                *out = kind;
+                            }
+                        }
+                        Ok(value)
                     }
                     _ => Err(err(s, "参照引数が必要です")),
                 },

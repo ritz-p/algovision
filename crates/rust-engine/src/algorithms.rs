@@ -55,8 +55,20 @@ impl Machine<'_> {
     fn cmp_expr(&mut self, e: &Expr) -> Result<Ordering> {
         if let Expr::MethodCall(c) = e {
             if c.method == "cmp" && c.args.len() == 1 {
-                let a = self.integer(&c.receiver)?;
-                return Ok(a.cmp(&self.integer(inner(&c.args[0]))?));
+                let a = self.initializer(&c.receiver)?;
+                let b = self.initializer(inner(&c.args[0]))?;
+                return match (a, b) {
+                    ((Value::Int(a), _), (Value::Int(b), _)) => Ok(a.cmp(&b)),
+                    ((Value::Array(a), Shape::Tuple(n)), (Value::Array(b), Shape::Tuple(m)))
+                        if n == m =>
+                    {
+                        Ok(a.cmp(&b))
+                    }
+                    _ => Err(err(
+                        e.span(),
+                        "cmp には整数同士または同じ長さの整数タプルが必要です",
+                    )),
+                };
             }
             if c.method == "reverse" && c.args.is_empty() {
                 return self.cmp_expr(&c.receiver).map(Ordering::reverse);

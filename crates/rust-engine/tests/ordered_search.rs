@@ -99,3 +99,83 @@ for p in a.iter().combinations(2){let x=p[0];println!("{} {}",*x,*p[1]);}"#
     }
     assert_eq!(count, 2);
 }
+
+#[test]
+fn accessor_references_and_option_reassignment() {
+    assert_eq!(
+        run(r#"
+let mut s=BTreeSet::new();s.insert(2);s.insert(4);
+let mut x=*s.first().unwrap();x+=1;
+let mut p=s.first();p=None;println!("{x} {}",p.is_none());p=s.last();
+let r=p.unwrap();println!("{}",*r);
+let mut q=None;q=s.first();let mut y=*q.unwrap();y+=5;println!("{y}");
+let mut empty=s.range(5..).next();empty=s.last();let z=empty.unwrap();println!("{}",*z);
+"#),
+        ["3 true", "4", "7", "4"]
+    );
+}
+#[test]
+fn tuple_comparators_use_all_fields() {
+    assert_eq!(
+        run(r#"
+let mut a=vec![(2,20),(1,11),(1,10)];
+a.sort_by(|a,b|a.cmp(b));
+for &(x,y) in &a{println!("{x} {y}");}
+let mut v=Vec::new();v.push((1,1,1));v.push((1,2,1));v.push((1,1,3));
+v.sort_unstable_by(|a,b|b.cmp(a));println!("{:?}",v);
+"#),
+        ["1 10", "1 11", "2 20", "[(1, 2, 1), (1, 1, 3), (1, 1, 1)]"]
+    );
+}
+#[test]
+fn ordered_bindings_read_only_the_current_source_cells() {
+    let events = execute(
+        r#"use std::collections::{BTreeMap,BTreeSet};fn main(){
+let mut s=BTreeSet::new();s.insert(2);s.insert(1);
+for x in &s{println!("{}",*x);}
+let mut m=BTreeMap::new();m.insert(2,20);m.insert(1,10);m.insert(3,30);
+for (k,v) in m.range(2..).rev(){println!("{} {}",*k,*v);}
+for z in m.values().rev(){println!("{}",*z);break;}
+}"#,
+    )
+    .unwrap();
+    let mut reads = Vec::new();
+    for e in &events {
+        let Action::VariableDeclared { name, .. } = &e.action else {
+            continue;
+        };
+        let inputs = &e.flow.as_ref().unwrap().data.inputs;
+        assert_eq!(inputs.len(), 1, "{name}");
+        let read = &events[inputs[0].step - 1];
+        let Action::ArrayRead {
+            name: source,
+            index,
+            ..
+        } = &read.action
+        else {
+            panic!("missing read for {name}")
+        };
+        let origin = read.flow.as_ref().unwrap().data.inputs[0];
+        assert_eq!(origin.index, Some(*index));
+        reads.push((name.as_str(), source.as_str(), *index));
+    }
+    assert_eq!(
+        reads,
+        [
+            ("x", "s", 0),
+            ("x", "s", 1),
+            ("k", "m", 4),
+            ("v", "m", 5),
+            ("k", "m", 2),
+            ("v", "m", 3),
+            ("z", "m", 5)
+        ]
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(e.action, Action::ArrayRead { .. }))
+            .count(),
+        reads.len()
+    );
+}

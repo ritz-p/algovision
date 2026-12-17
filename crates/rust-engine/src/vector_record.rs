@@ -1,5 +1,5 @@
 //! Lower vector-only records to named, individually tracked arrays. Methods
-//! use the evaluator's existing checked slice borrowing and write-back.
+//! use the evaluator's existing checked Vec borrowing and write-back.
 use super::*;
 use syn::{
     parse_quote_spanned,
@@ -93,7 +93,7 @@ pub(super) fn lower(file: &mut syn::File) -> Result<()> {
                         let n = field("self", k, s);
                         f.sig
                             .inputs
-                            .push(parse_quote_spanned!(s=>#n: & #change [i32]));
+                            .push(parse_quote_spanned!(s=>#n: & #change Vec<i32>));
                     }
                     f.sig.inputs.extend(original.into_iter().skip(1));
                     items.push(Item::Fn(syn::ItemFn {

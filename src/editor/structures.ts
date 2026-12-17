@@ -9,11 +9,20 @@ type Operation =
       write: boolean;
       value: number;
       heap?: number[];
+      swapWith?: never;
+      replacement?: never;
+    }
+  | {
+      step: number;
+      index: number;
+      swapWith: number;
+      write: true;
       replacement?: never;
     }
   | {
       step: number;
       index?: never;
+      swapWith?: never;
       write: true;
       replacement: number[];
     };
@@ -112,6 +121,16 @@ export function structures(events: Event[], source: string) {
       if (item && item.kind !== "最小ヒープ") {
         item.points.push({ step: e.step, write: true, replacement: e.value });
       }
+    } else if (e.kind === "ArraySwap") {
+      const item = active.get(e.name);
+      if (item && item.kind !== "最小ヒープ") {
+        item.points.push({
+          step: e.step,
+          write: true,
+          index: e.left,
+          swapWith: e.right,
+        });
+      }
     }
     if (
       (e.kind === "ArrayRead" || e.kind === "ArrayWrite") &&
@@ -158,6 +177,13 @@ export function inspect(s: Structure, step: number) {
       // Later writes and rewind must never mutate the recorded snapshot.
       data = p.replacement.slice();
       message = s.name + " 全体を更新　" + data.length + " 要素";
+      continue;
+    }
+    if (p.swapWith !== undefined) {
+      const i = p.index,
+        j = p.swapWith;
+      [data[i], data[j]] = [data[j], data[i]];
+      message = "交換　" + s.name + "[" + i + "] ↔ " + s.name + "[" + j + "]";
       continue;
     }
     if (p.heap) {

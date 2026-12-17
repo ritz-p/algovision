@@ -381,7 +381,7 @@ impl Machine<'_> {
         if op.is_none() {
             self.pending = flow::expression(right);
         }
-        let mut value = self.eval(right)?;
+        let (mut value, rhs_shape) = self.eval_shaped(right)?;
         if matches!(left, Expr::Index(_) | Expr::Field(_)) {
             let operands = self.pending.operands;
             let (name, index) = match left {
@@ -455,7 +455,10 @@ impl Machine<'_> {
                 n
             } else {
                 let n = ident(left)?;
-                if self.variable(&n, s)?.shape != Shape::Plain {
+                if !matches!(
+                    self.variable(&n, s)?.shape,
+                    Shape::Plain | Shape::TupleOption(_)
+                ) {
                     return Err(err(
                         s,
                         "参照は * で変更し、コンテナは専用メソッドで更新してください",
@@ -473,6 +476,17 @@ impl Machine<'_> {
                 self.pending.operands = Some([a, b]);
             }
             let var = self.writable(&name, s)?;
+            if let Shape::TupleOption(width) = var.shape {
+                if !(matches!(value, Value::Optional(None)) && rhs_shape == Shape::Plain
+                    || rhs_shape == Shape::TupleOption(width))
+                {
+                    return Err(err(s, "タプルの型が一致しません"));
+                }
+            } else if matches!(var.value, Value::Optional(None))
+                && matches!(rhs_shape, Shape::TupleOption(_))
+            {
+                var.shape = rhs_shape;
+            }
             let tuple_option = matches!(
                 (&var.value, &value),
                 (Value::SomeTuple(_), Value::Optional(None))

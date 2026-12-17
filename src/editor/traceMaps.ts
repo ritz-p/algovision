@@ -1,6 +1,6 @@
 import { reads } from "../explore/explain";
 import { transition } from "../explore/transition";
-import type { Event } from "../playback/types";
+import { minPairHeap, weightedRows, type Event } from "../playback/types";
 import type { InputGraph } from "./inputGraph";
 import type { inputIndex } from "./inputLab";
 
@@ -87,9 +87,8 @@ export function graphSteps(
   offset: number,
 ) {
   const steps: Move[] = [],
-    track = trackBindings<number[]>();
+    track = trackBindings<{ offsets: number[]; weighted: boolean }>();
   const lookup = new Map<number, number>();
-  const weighted = new WeakSet<number[]>();
   const heaps = trackBindings<number[]>();
   for (const e of g.edges) {
     const key = e.from * g.n + e.to;
@@ -125,18 +124,27 @@ export function graphSteps(
       if (vertex !== undefined) point(e.step, vertex - offset);
       queues.set(e.name, e.value);
     }
-    if (e.kind === "ArrayCreated") {
-      if (e.hint?.fields.kind === "Vec<Vec<int>>")
-        lists.set(e.name, e.hint.fields.labels.split(",").map(Number));
+    if (e.kind === "ArrayCreated" && e.hint) {
+      const { kind, labels } = e.hint.fields;
+      if (kind === minPairHeap && Array.isArray(e.value))
+        queues.set(e.name, e.value);
+      if (kind === "Vec<Vec<int>>" || kind === weightedRows)
+        lists.set(e.name, {
+          offsets: labels.split(",").map(Number),
+          weighted: kind === weightedRows,
+        });
     }
     if (e.kind === "VariableChanged" && e.row_offsets) {
-      lists.set(e.name, e.row_offsets);
-      if (e.layout === "weighted") weighted.add(e.row_offsets);
+      lists.set(e.name, {
+        offsets: e.row_offsets,
+        weighted: e.layout === "weighted",
+      });
     }
     if (e.kind === "ArrayRead") {
-      const offsets = lists.get(e.name);
-      if (offsets && offsets.length === g.n + 1 + offset) {
-        if (weighted.has(offsets) && e.index % 2) continue;
+      const list = lists.get(e.name);
+      if (list && list.offsets.length === g.n + 1 + offset) {
+        const { offsets, weighted } = list;
+        if (weighted && e.index % 2) continue;
         const row = offsets.findIndex((x) => x > e.index) - 1 - offset;
         point(e.step, row, e.value - offset);
       }

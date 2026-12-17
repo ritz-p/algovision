@@ -55,6 +55,44 @@ it("重み付き隣接リストの行を頂点と重みの組で表示する", (
     "[[], [], [(0, 7)]]",
   );
 });
+it("複製直後の重み付き隣接リストでは頂点の読み取りだけを辺として追跡する", () => {
+  const events = trace(`fn main(){
+    let mut g=vec![vec![];3];
+    g[0].push((1,2));
+    let copy=g.clone();
+    for &(dest,w) in &copy[0] { println!("{} {}",dest,w); }
+  }`);
+  const reads = events.filter(
+    (e) => e.kind === "ArrayRead" && e.name === "copy",
+  );
+  expect(reads.map((e) => e.value)).toEqual([1, 2]);
+  const graph = {
+    n: 3,
+    edges: [
+      { from: 0, to: 1, line: 2 },
+      { from: 0, to: 2, line: 3 },
+    ],
+  };
+  expect(graphSteps(events, graph, true, 0)).toEqual([
+    { step: reads[0].step, from: 0, to: 1, line: 2 },
+  ]);
+});
+it("BIT の pop と途中の remove を再生し、詰めた添字での更新と巻き戻しを保つ", () => {
+  const source =
+    "fn main(){let mut bit=vec![0,5,7,9];bit.pop();let x=bit.remove(1);bit[1]=8;}";
+  const events = trace(source),
+    s = structures(events, source)[0];
+  const pop = events.find((e) => e.kind === "ArrayWrite" && e.value === null);
+  const remove = events.find((e) => e.kind === "ArrayRemove");
+  expect(inspect(s, pop.step).data).toEqual([0, 5, 7]);
+  const shifted = inspect(s, remove.step);
+  expect(shifted.data).toEqual([0, 7]);
+  expect(shifted.ranges).toHaveLength(2);
+  expect(shifted.message).toContain("削除");
+  expect(inspect(s, events.length).data).toEqual([0, 8]);
+  expect(inspect(s, events.length).message).toContain("7 → 8");
+  expect(inspect(s, pop.step - 1).data).toEqual([0, 5, 7, 9]);
+});
 it("BIT の交換を再生し、巻き戻した時に交換前の状態を保つ", () => {
   const source =
     "fn main(){let mut bit=vec![0,5,0];bit.swap(1,2);let x=bit[1];bit[2]=6;}";
@@ -131,6 +169,76 @@ it("WA で最初に異なるセルと両方の行へ対応付ける", async () =
       reference: { line: 2, value: "4" },
     },
   });
+});
+it("別の変数に移した最小ヒープの最初の取り出しから頂点と経路を復元する", () => {
+  const source = `use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    fn main() {
+      let mut g=vec![vec![];2];
+      g[1].push((0,7));
+      let mut dist=vec![99;2];
+      dist[1]=0;
+      let mut seed=BinaryHeap::new();
+      seed.push(Reverse((0,1)));
+      let mut pq=seed;
+      while let Some(Reverse((d,u)))=pq.pop() {
+        for &(to,cost) in &g[u] { dist[to]=d+cost; }
+      }
+    }`;
+  const events = trace(source);
+  const graph = inputGraph("2 1\n1 0 7\n");
+  const pop = events.find(
+    (e) => e.kind === "VariableChanged" && e.name === "pq",
+  );
+  const at = (step) => searchPath(events, graph, step, 0, true, 0);
+  expect(at(events.length).path).toEqual([1, 0]);
+  expect(at(pop.step).picked).toEqual({ vertex: 1, cost: 0, step: pop.step });
+  expect(at(pop.step - 1).heap).toEqual([{ vertex: 1, cost: 0 }]);
+  expect(
+    graphSteps(events, graph, true, 0).find((p) => p.step === pop.step)?.from,
+  ).toBe(1);
+  const heap = structures(events, source).find((s) => s.name === "pq");
+  expect(inspect(heap, pop.step - 1).data).toEqual([0, 1]);
+  expect(inspect(heap, pop.step).message).toContain("取り出し");
+});
+it("ヒープからの距離と更新先の min でも、辺の重みが一致するときだけ親を復元する", () => {
+  const events = trace(`use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    fn main() {
+      let mut g=vec![vec![];2];
+      g[0].push((1,7));
+      let mut dist=vec![99;2];
+      dist[0]=0;
+      let mut pq=BinaryHeap::new();
+      pq.push(Reverse((0,0)));
+      while let Some(Reverse((d,u)))=pq.pop() {
+        for &(to,cost) in &g[u] {
+          dist[to]=dist[to].min(d+cost);
+        }
+      }
+    }`);
+  const path = (stdin) =>
+    searchPath(events, inputGraph(stdin), events.length, 0, true, 1).path;
+  expect(path("2 1\n0 1 7\n")).toEqual([0, 1]);
+  expect(path("2 1\n0 1 8\n")).toEqual([1]);
+  expect(path("2 1\n1 0 7\n")).toEqual([1]);
+});
+it("更新先の古い距離だけを辺の重みとして扱わない", () => {
+  const graph = inputGraph("2 1\n0 1 7\n");
+  const events = trace(`use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    fn main() {
+      let mut dist=vec![99,7];
+      dist[0]=2;
+      let mut pq=BinaryHeap::new();
+      pq.push(Reverse((2,0)));
+      while let Some(Reverse((d,u)))=pq.pop() {
+        dist[1]=dist[1]+d;
+      }
+    }`);
+  const end = searchPath(events, graph, events.length, 0, true, 1);
+  expect(end.distance.get(1)).toBe(9);
+  expect(end.path).toEqual([1]);
 });
 it("重み付きの辺でコストを頂点と誤認せず、ヒープと経路を巻き戻す", () => {
   const { source, stdin } = workExamples.find((x) =>

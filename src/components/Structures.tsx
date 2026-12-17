@@ -17,7 +17,11 @@ export function Structures({
     [s, step],
   );
   const heap = s.kind === "最小ヒープ";
-  const rangesAtStep = [current?.index, current?.swapWith].flatMap((i) =>
+  const activeIndices =
+    current && "value" in current && current.value === null
+      ? []
+      : [current?.index, current?.swapWith];
+  const rangesAtStep = activeIndices.flatMap((i) =>
     i !== undefined && ranges[i] ? ["[" + ranges[i]!.join(", ") + ")"] : [],
   );
   const points = s.points;
@@ -83,7 +87,7 @@ export function Structures({
               return (
                 <button
                   key={i}
-                  data-hot={current?.index === k || current?.swapWith === k}
+                  data-hot={activeIndices.includes(k)}
                   disabled={!next}
                   onClick={() => next && seek(next)}
                 >
@@ -122,9 +126,11 @@ export function Structures({
                 ? "全体を更新"
                 : p.swapWith !== undefined
                   ? "交換 [" + p.index + "] ↔ [" + p.swapWith + "]"
-                  : heap
-                    ? p.value + " 組"
-                    : (p.write ? "更新" : "参照") + " [" + p.index + "]"}
+                  : p.value === null
+                    ? "削除 [" + p.index + "]"
+                    : heap
+                      ? p.value + " 組"
+                      : (p.write ? "更新" : "参照") + " [" + p.index + "]"}
             </button>
           ))}
       </div>

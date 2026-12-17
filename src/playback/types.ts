@@ -138,6 +138,7 @@ export function charsText(data: number[]) {
   );
 }
 export const weightedRows = "Vec<Vec<(int,int)>>";
+export const minPairHeap = "ReversePair";
 // The trace stores adjacent vertex and cost cells. Display one edge per pair.
 export function edgeLabels(row: number[]) {
   const labels: string[] = [];

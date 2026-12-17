@@ -24,6 +24,50 @@ fn vector_record_methods_preserve_length_changes() {
     }
 }
 #[test]
+fn typed_vector_record_bindings() {
+    verify(
+        r#"struct S { data: Vec<i32> }
+    impl S {
+        fn first(&self) -> i32 { self.data[0] }
+        fn push(&mut self, x: i32) { self.data.push(x); }
+    }
+    fn main() {
+        let s: S = S { data: vec![7] };
+        let mut t: S = S { data: vec![1] };
+        t.push(s.first());
+        println!("{:?} {:?}", s.data, t.data);
+    }"#,
+        "",
+        "[7] [1, 7]",
+    );
+}
+#[test]
+fn replace_vector_field_in_method() {
+    verify(
+        r#"struct S { data: Vec<i32> }
+    impl S {
+        fn reset(&mut self) {
+            self.data = vec![0; 3];
+            self.data[1] = 7;
+        }
+        fn clear(&mut self) { (self.data) = vec![]; }
+    }
+    fn main() {
+        let mut s = S { data: vec![1] };
+        s.reset();
+        println!("{:?}", s.data);
+        s.clear();
+        println!("{}", s.data.len());
+        s.data = vec![9];
+        println!("{:?}", s.data);
+    }"#,
+        "",
+        "[0, 7, 0]\n0\n[9]",
+    );
+    let read_only = "struct S{data:Vec<i32>} impl S{fn reset(&self){self.data=vec![0;3];}}fn main(){let s=S{data:vec![1]};s.reset();}";
+    assert!(rust_engine::execute(read_only).is_err());
+}
+#[test]
 fn vector_fields_in_macro_arguments() {
     verify(
         r#"struct S { data: Vec<i32> }

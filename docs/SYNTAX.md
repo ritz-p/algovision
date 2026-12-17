@@ -62,7 +62,7 @@
 
 ### 構造体メソッドと列挙型
 
-- 整数の Vec だけを 1 ～ 8 個持つ構造体も扱えます。`let mut uf = UnionFind { parent: vec![0, 1, 2] };` のように初期化し、`impl` の `&self` や `&mut self` を取るメソッドで読み書きします。履歴では `uf__parent` や `self__parent` などの配列に展開されます。入力例「構造体で BIT」では最下位の立っているビットを得る `i & i.wrapping_neg()` を使えます。一般の整数型ごとの折り返し演算には対応しません。
+- 整数の Vec だけを 1 ～ 8 個持つ構造体も扱えます。`let mut uf = UnionFind { parent: vec![0, 1, 2] };` のように初期化し、`impl` の `&self` や `&mut self` を取るメソッドで読み書きします。履歴では `uf__parent` や `self__parent` などの配列に展開されます。コード内に `uf__parent` という名前がある場合は、構造体のフィールドを `uf.parent` と表示して区別します。入力例「構造体で BIT」では最下位の立っているビットを得る `i & i.wrapping_neg()` を使えます。一般の整数型ごとの折り返し演算には対応しません。
 
 [methods.rs](../examples/methods.rs) は整数カウンターの更新と読み出し、列挙型による分岐、文字列の参照渡しを組み合わせます。
 

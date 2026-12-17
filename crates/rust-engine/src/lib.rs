@@ -372,7 +372,7 @@ fn run(
         check_depth(stream, 0)?;
     }
     let mut file = syn::parse_file(src).map_err(syntax)?;
-    vector_record::lower(&mut file)?;
+    let labels = vector_record::lower(&mut file)?;
     let records = containers::definitions(&file)?;
     syntax_ext::lower(&mut file, &records)?;
     let functions = calls::definitions(&file)?;
@@ -380,6 +380,7 @@ fn run(
         .get("main")
         .ok_or_else(|| err(file.span(), "fn main() が必要です"))?;
     if let Some(p) = profile {
+        p.field_labels = labels.clone();
         p.locate(&file)?;
     }
     let mut vm = Machine {
@@ -421,6 +422,7 @@ fn run(
         return Ok(vec![]);
     }
     if let Err(error) = result {
+        vector_record::label_trace(&mut vm.events, &labels);
         *partial = vm.events;
         return Err(error);
     }
@@ -429,6 +431,7 @@ fn run(
         *profile = Some(p);
     } else {
         inference::annotate(&vm.functions, &mut vm.events);
+        vector_record::label_trace(&mut vm.events, &labels);
     }
     Ok(vm.events)
 }

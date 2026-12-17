@@ -48,7 +48,7 @@ export function structures(events: Event[], source: string) {
       });
     }
     if (e.kind === "ArrayCreated" && Array.isArray(e.value)) {
-      const n = e.name.split("__").at(-1)!;
+      const n = e.name.split(/__|\./).at(-1)!;
       const tag = e.hint?.fields.algorithm;
       const bit =
         tag === "fenwick" ||

@@ -7,9 +7,8 @@ export type FileRef = {
 };
 export type Tab = FileRef & {
   slot: number;
-  saved: string;
-  crlf: boolean;
-  bom: boolean;
+  saved: string; // Normalized editor content used for the dirty indicator.
+  diskText: string; // Exact UTF-8 text, including any BOM and original line endings.
 };
 export type Workspace = {
   tabs: Tab[];
@@ -91,7 +90,18 @@ export function restoreWorkspace(data?: ReturnType<typeof snapshot>) {
     throw Error("作業データの形式が異なります");
   w.mode = data.mode === "デバッグ" ? "デバッグ" : "学習";
   w.recent = data.recent;
-  w.tabs = data.tabs.map((t, i) => ({ ...t, slot: scratch + 1 + i }));
+  w.tabs = data.tabs.map((t, i) => {
+    // Older v1 snapshots only stored the preferred line ending and BOM.
+    // Reconstruct their previous baseline without trusting a new disk read.
+    const { crlf, bom, ...tab } = t as Tab & { crlf?: boolean; bom?: boolean };
+    const diskText =
+      tab.diskText ??
+      (bom ? "\uFEFF" : "") +
+        (crlf ? tab.saved.replace(/\n/g, "\r\n") : tab.saved);
+    if (typeof diskText !== "string")
+      throw Error("保存済みのソースを復元できません");
+    return { ...tab, diskText, slot: scratch + 1 + i };
+  });
   const byKey = new Map(data.entries.map((e) => [e.key, e]));
   for (const i of [...samples.keys(), ...w.tabs.map((t) => t.slot)]) {
     const key = keyOf(w, i),
@@ -134,8 +144,7 @@ export function appendTab(
     ...ref,
     slot,
     saved: text.replace(/\r\n?/g, "\n").replace(/^\uFEFF/, ""),
-    crlf: text.includes("\r\n"),
-    bom: text.startsWith("\uFEFF"),
+    diskText: text,
   };
   return {
     tabs: [...w.tabs, tab],
@@ -149,9 +158,23 @@ export function appendTab(
   };
 }
 export function encodeSource(tab: Tab, source: string) {
+  if (source === tab.saved) return tab.diskText;
+  const bom = tab.diskText.startsWith("\uFEFF") ? "\uFEFF" : "";
+  // Reuse the original separators in order, including lone CR. New lines
+  // beyond the original count follow the first separator in the file.
+  const endings = tab.diskText.matchAll(/\r\n?|\n/g);
+  const preferred = tab.diskText.match(/\r\n?|\n/)?.[0] ?? "\n";
+  let loneCR = -1;
   return (
-    (tab.bom ? "\uFEFF" : "") +
-    (tab.crlf ? source.replace(/\r?\n/g, "\r\n") : source)
+    bom +
+    source.replace(/\r\n?|\n/g, (match, offset) => {
+      const ending = endings.next().value?.[0] ?? preferred;
+      // When editing removes a line's contents, adjacent CR and LF must
+      // still decode as two line breaks.
+      if (offset === loneCR && ending === "\n") return "\r\n";
+      loneCR = ending === "\r" ? offset + match.length : -1;
+      return ending;
+    })
   );
 }
 export async function readRust(handle: FileSystemFileHandle) {

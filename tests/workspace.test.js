@@ -71,3 +71,55 @@ it("未対応構文の警告はコメント・文字列を無視し UTF-16 位�
   );
   expect(bindings("let a = 1; let b = false;").get("b")).toBe("bool");
 });
+
+it.each([
+  ["混在", "\uFEFFfn main() {\r\n// 猫\n}\r\n"],
+  ["CR", "fn main() {\r// 猫\r}\r"],
+])(
+  "%s の改行を復元後の保存で保持し、外部の改行変更は検出する",
+  async (_, original) => {
+    const w = initialWorkspace();
+    Object.assign(w, appendTab(w, { name: "a.rs", id: "a" }, original));
+    const [tab] = restoreWorkspace(structuredClone(snapshot(w))).tabs;
+    expect(tab.saved).toBe("fn main() {\n// 猫\n}\n");
+    expect(tab.diskText).toBe(original);
+    expect(encodeSource(tab, tab.saved)).toBe(original);
+    const edited = encodeSource(tab, tab.saved.replace("猫", "犬"));
+    expect(edited).toBe(original.replace("猫", "犬"));
+    let disk = original;
+    const writer = { write: vi.fn(), close: vi.fn() };
+    const file = {
+      name: "a.rs",
+      getFile: async () => ({
+        name: "a.rs",
+        arrayBuffer: async () => new TextEncoder().encode(disk),
+      }),
+      createWritable: vi.fn(async () => writer),
+    };
+    await writeRust(file, edited, tab.diskText);
+    expect(writer.write).toHaveBeenCalledWith(edited);
+    disk = original.replace(/\r\n?/g, "\n");
+    await expect(writeRust(file, edited, tab.diskText)).rejects.toThrow("外部");
+    expect(file.createWritable).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("旧形式の下書きは保存時の BOM と CRLF から比較用テキストを復元する", () => {
+  const w = initialWorkspace();
+  Object.assign(w, appendTab(w, { name: "a.rs", id: "a" }, "\uFEFF// old\r\n"));
+  w.drafts[w.tabs[0].slot] = "// draft\n";
+  const data = snapshot(w);
+  data.tabs = [
+    { name: "a.rs", id: "a", saved: "// old\n", bom: true, crlf: true },
+  ];
+  const restored = restoreWorkspace(data);
+  expect(restored.tabs[0].diskText).toBe("\uFEFF// old\r\n");
+  expect(restored.drafts.at(-1)).toBe("// draft\n");
+});
+
+it("CR と LF の間を空行にしても改行が一つに結合されない", () => {
+  const {
+    tabs: [tab],
+  } = appendTab(initialWorkspace(), { name: "a.rs", id: "a" }, "a\rb\nc");
+  expect(encodeSource(tab, "a\n\nc").replace(/\r\n?/g, "\n")).toBe("a\n\nc");
+});

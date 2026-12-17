@@ -105,7 +105,7 @@ async function save(as: boolean) {
   )
     throw Error("保存先は別のタブで開いています");
   const same = t?.handle && (await handle.isSameEntry(t.handle));
-  await writeRust(handle, text, same ? encodeSource(t!, t!.saved) : undefined);
+  await writeRust(handle, text, same ? t?.diskText : undefined);
   const ref = {
     handle,
     name: handle.name,
@@ -118,7 +118,7 @@ async function save(as: boolean) {
   } else {
     useSession.setState((w) => ({
       tabs: w.tabs.map((other) =>
-        other === t ? { ...t, ...ref, saved: s.source } : other,
+        other === t ? { ...t, ...ref, saved: s.source, diskText: text } : other,
       ),
       recent: withRecent(w, ref),
     }));

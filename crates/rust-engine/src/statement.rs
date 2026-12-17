@@ -498,7 +498,13 @@ impl Machine<'_> {
                 self.pending.operands = Some([a, b]);
             }
             let var = self.writable(&name, s)?;
-            if std::mem::discriminant(&var.value) != std::mem::discriminant(&value) {
+            let tuple_option = matches!(
+                (&var.value, &value),
+                (Value::SomeTuple(_), Value::Optional(None))
+                    | (Value::Optional(None), Value::SomeTuple(_))
+            );
+            if !tuple_option && std::mem::discriminant(&var.value) != std::mem::discriminant(&value)
+            {
                 return Err(err(s, "代入する値の型が異なります"));
             }
             if let (Value::Array(a), Value::Array(b)) = (&var.value, &value) {

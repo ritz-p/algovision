@@ -382,6 +382,29 @@ impl Machine<'_> {
             self.pending = flow::expression(right);
         }
         let mut value = self.eval(right)?;
+        if let Expr::Unary(u) = left {
+            if let (syn::UnOp::Deref(_), Expr::MethodCall(m)) = (&u.op, &*u.expr) {
+                let (name, index) = self.entry_slot(m)?;
+                let mut v = int(value, s)?;
+                if let Some(op) = op {
+                    let old = self.iter_read(&name, index, s)?;
+                    self.pending.operands = Some([old, v]);
+                    v = math(op, old, v, s)?;
+                }
+                let Value::Array(data) = &mut self.writable(&name, s)?.value else {
+                    unreachable!()
+                };
+                data[index] = v;
+                return self.emit(
+                    s,
+                    Action::ArrayWrite {
+                        name,
+                        index,
+                        value: Some(v),
+                    },
+                );
+            }
+        }
         if matches!(left, Expr::Index(_) | Expr::Field(_)) {
             let operands = self.pending.operands;
             let (name, index) = match left {
@@ -412,7 +435,9 @@ impl Machine<'_> {
                     }
                     _ => return Err(err(s, "bool の要素には真偽値が必要です")),
                 },
-                Shape::Map => return Err(err(s, "HashMap の更新は insert を使用してください")),
+                Shape::Map | Shape::OrderedMap => {
+                    return Err(err(s, "HashMap の更新は insert を使用してください"))
+                }
                 Shape::Chars | Shape::Segments(RowKind::Chars, _) => match value {
                     Value::Character(c) if op.is_none() => c as i64,
                     _ => return Err(err(s, "Chars の要素には文字を代入してください")),
@@ -489,6 +514,16 @@ impl Machine<'_> {
         }
     }
     fn method(&mut self, m: &syn::ExprMethodCall) -> Result<()> {
+        if matches!(m.method.to_string().as_str(), "or_insert" | "or_default") {
+            self.entry_slot(m)?;
+            return Ok(());
+        }
+        if matches!(
+            m.method.to_string().as_str(),
+            "sort_by" | "sort_by_key" | "sort_unstable_by" | "sort_unstable_by_key"
+        ) {
+            return self.custom_sort(m);
+        }
         if let Some(call) = self.record_call(m) {
             self.call(&call)?;
             return Ok(());

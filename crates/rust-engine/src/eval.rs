@@ -273,6 +273,46 @@ impl Machine<'_> {
         shape: Option<&mut Shape>,
     ) -> Result<Value> {
         if let Expr::MethodCall(m) = e {
+            match m.method.to_string().as_str() {
+                "or_insert" | "or_default" => {
+                    let (name, index) = self.entry_slot(m)?;
+                    return self.iter_read(&name, index, m.span()).map(Value::Int);
+                }
+                "binary_search"
+                | "binary_search_by"
+                | "binary_search_by_key"
+                | "partition_point" => return self.search(m),
+                "count" if m.args.is_empty() => {
+                    if let Expr::MethodCall(inner) = &*m.receiver {
+                        if matches!(
+                            inner.method.to_string().as_str(),
+                            "permutations" | "combinations"
+                        ) {
+                            return self.enumerate_rows(inner, None).map(Value::Int);
+                        }
+                    }
+                }
+                "first" | "last" | "first_key_value" | "last_key_value" | "next" | "next_back"
+                    if m.args.is_empty() =>
+                {
+                    if let Some(rows) = self.ordered_items(&m.receiver)? {
+                        let row = if matches!(
+                            m.method.to_string().as_str(),
+                            "last" | "next_back" | "last_key_value"
+                        ) {
+                            rows.last()
+                        } else {
+                            rows.first()
+                        };
+                        return Ok(match row {
+                            None => Value::Optional(None),
+                            Some(a) if a.len() == 1 => Value::Optional(Some(a[0])),
+                            Some(a) => Value::SomeTuple(a.clone()),
+                        });
+                    }
+                }
+                _ => (),
+            }
             if let Some(value) = self.io_value(m, hint)? {
                 return Ok(value);
             }
@@ -547,7 +587,12 @@ impl Machine<'_> {
                         self.eval(&u.expr)
                     }
 
-                    Expr::MethodCall(m) if m.method == "unwrap" => {
+                    Expr::MethodCall(m)
+                        if matches!(
+                            m.method.to_string().as_str(),
+                            "unwrap" | "or_insert" | "or_default"
+                        ) =>
+                    {
                         self.eval_into(&u.expr, None, shape)
                     }
                     _ => Err(err(s, "参照引数が必要です")),
@@ -592,7 +637,7 @@ impl Machine<'_> {
                         | "err"
                         | "unwrap_err"
                 ) && !(m.method == "unwrap"
-                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"map"|"map_err"|"and_then"|"find"|"reduce"|"ok"|"ok_or"|"err"|"min"|"max"))) =>
+                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"map"|"map_err"|"and_then"|"find"|"reduce"|"ok"|"ok_or"|"err"|"min"|"max"|"first"|"last"|"next"|"next_back"|"first_key_value"|"last_key_value"|"binary_search"|"binary_search_by"|"binary_search_by_key"))) =>
             {
                 let value = self.variant_method(m)?;
                 if let (Value::Array(row), Some(out)) = (&value, shape) {
@@ -753,7 +798,7 @@ impl Machine<'_> {
             Expr::MethodCall(m)
                 if m.method == "is_empty"
                     || m.method == "contains_key"
-                    || matches!(&*m.receiver,Expr::Path(_) if matches!(self.variable(&ident(&m.receiver)?,s)?.shape,Shape::Map|Shape::Heap|Shape::MinPairs|Shape::Set|Shape::Record(_))) =>
+                    || matches!(&*m.receiver,Expr::Path(_) if matches!(self.variable(&ident(&m.receiver)?,s)?.shape,Shape::OrderedMap|Shape::OrderedSet|Shape::Map|Shape::Heap|Shape::MinPairs|Shape::Set|Shape::Record(_))) =>
             {
                 self.container_method(m, false)?
                     .ok_or_else(|| err(s, "値を返す操作が必要です"))

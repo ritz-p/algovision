@@ -1,0 +1,334 @@
+use super::*;
+use std::cmp::Ordering;
+use syn::{ExprClosure, ExprMethodCall};
+
+fn closure(e: &Expr, n: usize) -> Result<&ExprClosure> {
+    match e {
+        Expr::Closure(c) if c.inputs.len() == n && c.asyncness.is_none() => Ok(c),
+        _ => Err(err(e.span(), format!("引数 {n} 個のクロージャが必要です"))),
+    }
+}
+fn inner(e: &Expr) -> &Expr {
+    if let Expr::Reference(r) = e {
+        &r.expr
+    } else {
+        e
+    }
+}
+
+impl Machine<'_> {
+    fn bind_row(&mut self, pat: &Pat, row: &[i64]) -> Result<()> {
+        let p = if let Pat::Reference(r) = pat {
+            &*r.pat
+        } else {
+            pat
+        };
+        if let Pat::Tuple(t) = p {
+            self.sequence += 1;
+            self.frames.push(Frame {
+                id: self.sequence,
+                ..Default::default()
+            });
+            self.unpack(t, row)
+        } else if row.len() == 1 {
+            self.push_shaped_item(
+                pat,
+                Value::Int(row[0]),
+                if matches!(pat, Pat::Reference(_)) {
+                    Shape::Plain
+                } else {
+                    Shape::Reference
+                },
+            )
+        } else {
+            self.push_shaped_item(pat, Value::Array(row.to_vec()), Shape::Tuple(row.len()))
+        }
+    }
+    fn cmp_expr(&mut self, e: &Expr) -> Result<Ordering> {
+        if let Expr::MethodCall(c) = e {
+            if c.method == "cmp" && c.args.len() == 1 {
+                let a = self.integer(&c.receiver)?;
+                return Ok(a.cmp(&self.integer(inner(&c.args[0]))?));
+            }
+            if c.method == "reverse" && c.args.is_empty() {
+                return self.cmp_expr(&c.receiver).map(Ordering::reverse);
+            }
+            if c.method == "then" && c.args.len() == 1 {
+                let first = self.cmp_expr(&c.receiver)?;
+                return Ok(first.then(self.cmp_expr(&c.args[0])?));
+            }
+        }
+        Err(err(e.span(), "比較には a.cmp(b) を使用してください"))
+    }
+    fn row_key(&mut self, e: &Expr) -> Result<Vec<i64>> {
+        let mut keys = vec![];
+        if let Expr::Tuple(t) = e {
+            for part in &t.elems {
+                keys.extend(self.row_key(part)?);
+            }
+        } else if let Expr::Call(c) = e {
+            if c.args.len() == 1
+                && matches!(&*c.func,Expr::Path(p) if p.path.segments.last().is_some_and(|x|x.ident=="Reverse"))
+            {
+                keys = self.row_key(&c.args[0])?;
+                for x in &mut keys {
+                    *x = !*x;
+                }
+            } else {
+                keys.push(self.integer(e)?);
+            }
+        } else {
+            keys.push(self.integer(e)?);
+        }
+        Ok(keys)
+    }
+    pub(super) fn custom_sort(&mut self, m: &ExprMethodCall) -> Result<()> {
+        let s = m.span();
+        let name = ident(&m.receiver)?;
+        let keys = m.method.to_string().ends_with("_key");
+        let [arg] = m.args.iter().collect::<Vec<_>>()[..] else {
+            return Err(err(s, "クロージャが必要です"));
+        };
+        let c = closure(arg, if keys { 1 } else { 2 })?;
+        let var = self.writable(&name, s)?;
+        let (data, width) = match (&var.value, &var.shape) {
+            (Value::Array(a), Shape::Plain | Shape::Reference) => (a, 1),
+            (Value::Array(a), Shape::TupleVec(w)) => (a, *w),
+            (Value::Matrix { data, cols }, Shape::Tuples | Shape::Pairs | Shape::Plain) => {
+                (data, *cols)
+            }
+            _ => return Err(err(s, "整数またはタプルの配列が必要です")),
+        };
+        let rows: Vec<_> = data.chunks(width).map(<[i64]>::to_vec).collect();
+        let mut order = Vec::with_capacity(rows.len());
+        if keys {
+            let mut decorated = Vec::new();
+            for (i, row) in rows.iter().enumerate() {
+                self.bind_row(&c.inputs[0], row)?;
+                decorated.push((self.row_key(&c.body)?, i));
+                self.leave_binding(s)?;
+            }
+            decorated.sort();
+            order.extend(decorated.into_iter().map(|(_, i)| i));
+        } else {
+            // A fallible comparator must stop immediately on a diagnostic or step limit.
+            for (i, row) in rows.iter().enumerate() {
+                let (mut lo, mut hi) = (0, order.len());
+                while lo < hi {
+                    let mid = (lo + hi) / 2;
+                    self.bind_row(&c.inputs[0], row)?;
+                    self.bind_row(&c.inputs[1], &rows[order[mid]])?;
+                    let less = self.cmp_expr(&c.body)? == Ordering::Less;
+                    self.leave_binding(s)?;
+                    self.leave_binding(s)?;
+                    if less {
+                        hi = mid;
+                    } else {
+                        lo = mid + 1;
+                    }
+                }
+                order.insert(lo, i);
+            }
+        }
+        for i in 0..order.len() {
+            let mut current = i;
+            while order[current] != i {
+                let next = std::mem::replace(&mut order[current], current);
+                for k in 0..width {
+                    let left = current * width + k;
+                    let right = next * width + k;
+                    let (Value::Array(a) | Value::Matrix { data: a, .. }) =
+                        &mut self.writable(&name, s)?.value
+                    else {
+                        return Err(err(s, "配列が必要です"));
+                    };
+                    if a.len() != rows.len() * width {
+                        return Err(err(s, "ソート中に配列の長さが変更されました"));
+                    }
+                    a.swap(left, right);
+                    self.emit(
+                        s,
+                        Action::ArraySwap {
+                            name: name.clone(),
+                            left,
+                            right,
+                        },
+                    )?;
+                }
+                current = next;
+            }
+            order[current] = current;
+        }
+        Ok(())
+    }
+    pub(super) fn search(&mut self, m: &ExprMethodCall) -> Result<Value> {
+        let s = m.span();
+        let name = ident(&m.receiver)?;
+        let partition = m.method == "partition_point";
+        let key = m.method == "binary_search_by_key";
+        if m.args.len() != 1 + usize::from(key) {
+            return Err(err(s, "探索引数を確認してください"));
+        }
+        let target = if key || m.method == "binary_search" {
+            Some(self.integer(inner(&m.args[0]))?)
+        } else {
+            None
+        };
+        let c = if m.method == "binary_search" {
+            None
+        } else {
+            Some(closure(&m.args[usize::from(key)], 1)?)
+        };
+        let width = match self.variable(&name, s)?.shape {
+            Shape::Plain | Shape::Reference => 1,
+            Shape::TupleVec(w) if c.is_some() => w,
+            _ => return Err(err(s, "探索には整列した整数配列が必要です")),
+        };
+        let (mut lo, mut hi) = (0, self.array(&name, s)?.len() / width);
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            let row = if width == 1 {
+                vec![self.iter_read(&name, mid, s)?]
+            } else {
+                self.sequence_tuple(&name, mid, s)?
+            };
+            let cmp = if let Some(c) = c {
+                self.bind_row(&c.inputs[0], &row)?;
+                let cmp = if partition {
+                    if self.condition(&c.body)? {
+                        Ordering::Less
+                    } else {
+                        Ordering::Greater
+                    }
+                } else if let Some(x) = target {
+                    self.integer(&c.body)?.cmp(&x)
+                } else {
+                    self.cmp_expr(&c.body)?
+                };
+                self.leave_binding(s)?;
+                cmp
+            } else {
+                row[0].cmp(&target.unwrap())
+            };
+            match cmp {
+                Ordering::Less => lo = mid + 1,
+                Ordering::Greater => hi = mid,
+                Ordering::Equal => return Ok(Value::Outcome(Ok(mid as i64))),
+            }
+        }
+        Ok(if partition {
+            Value::Int(lo as i64)
+        } else {
+            Value::Outcome(Err(lo as i64))
+        })
+    }
+
+    pub(super) fn enumerate_rows(
+        &mut self,
+        m: &ExprMethodCall,
+        f: Option<&syn::ExprForLoop>,
+    ) -> Result<i64> {
+        let s = m.span();
+        let mut base = &*m.receiver;
+        while let Expr::Paren(p) = base {
+            base = &p.expr;
+        }
+        let values = if let Expr::Range(r) = base {
+            let (Some(start), Some(end)) = (&r.start, &r.end) else {
+                return Err(err(s, "有限の範囲を指定してください"));
+            };
+            let a = self.integer(start)?;
+            let b = self.integer(end)?;
+            let mut values = vec![];
+            for x in a..=b {
+                if x == b && matches!(r.limits, syn::RangeLimits::HalfOpen(_)) {
+                    break;
+                }
+                if values.len() >= MAX_ARRAY {
+                    return Err(err(s, "列挙元は 1024 要素までです"));
+                }
+                values.push(x);
+            }
+            values
+        } else {
+            let it = self.iterator(base)?;
+            if it.indexed
+                || it.indices.len() > MAX_ARRAY
+                || !matches!(
+                    self.variable(&it.name, s)?.shape,
+                    Shape::Plain | Shape::Reference
+                )
+            {
+                return Err(err(s, "列挙には整数配列が必要です"));
+            }
+            it.indices
+                .into_iter()
+                .map(|i| self.iter_read(&it.name, i, s))
+                .collect::<Result<Vec<_>>>()?
+        };
+        let n = values.len();
+        let permutations = m.method == "permutations";
+        let k = match m.args.len() {
+            1 => self.index(&m.args[0])?,
+            _ => return Err(err(s, "選ぶ個数を指定してください")),
+        };
+        self.emit(s, Action::LoopStarted { depth: 1 })?;
+        if k > n {
+            return Ok(0);
+        }
+        let mut indices: Vec<_> = (0..k).collect();
+        let mut used = vec![false; n];
+        used[..k].fill(true);
+        let mut count = 0;
+        loop {
+            self.emit(s, Action::LoopIteration)?;
+            count += 1;
+            if let Some(f) = f {
+                let bind = !matches!(*f.pat, Pat::Wild(_));
+                if bind {
+                    let row = indices.iter().map(|&i| values[i]).collect();
+                    self.push_binding(&f.pat, Value::Array(row))?;
+                    self.block(&f.body, false)?;
+                    self.leave_binding(s)?;
+                } else {
+                    self.scoped(&f.body, None, false)?;
+                }
+                if self.end_iteration() {
+                    break;
+                }
+            }
+            // Advance in source order. No factorial-size intermediate allocation.
+            let mut next = false;
+            for pos in (0..k).rev() {
+                let old = indices[pos];
+                used[old] = false;
+                if permutations {
+                    if let Some(i) = ((old + 1)..n).find(|&i| !used[i]) {
+                        indices[pos] = i;
+                        used[i] = true;
+                        let mut free = 0;
+                        for slot in &mut indices[pos + 1..] {
+                            while used[free] {
+                                free += 1;
+                            }
+                            *slot = free;
+                            used[free] = true;
+                        }
+                        next = true;
+                        break;
+                    }
+                } else if old < n - k + pos {
+                    for (j, slot) in indices[pos..].iter_mut().enumerate() {
+                        *slot = old + 1 + j;
+                    }
+                    next = true;
+                    break;
+                }
+            }
+            if !next {
+                break;
+            }
+        }
+        Ok(count)
+    }
+}

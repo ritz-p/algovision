@@ -62,7 +62,7 @@ it("未対応構文の警告はコメント・文字列を無視し UTF-16 位�
     '/* unsafe /* async */ */ let s=r#"f64 🐈"#; // dbg!\nlet a: f64=0.0; a.sort_by(f);';
   expect(
     unsupported(src).map((w) => src.slice(w.offset, w.offset + w.length)),
-  ).toEqual(["f64", ".sort_by"]);
+  ).toEqual(["f64"]);
   expect(
     bindings("let x: i64 = 1; { let x = false; } let z = vec![1];").get("x"),
   ).toBe("i64");

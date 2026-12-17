@@ -157,3 +157,11 @@ test("only visible bindings and supported array elements are editable", () => {
   ];
   expect(editable(items)).toEqual([items[1], items[2]]);
 });
+
+test("print! の CRLF は末尾改行を外す前に正規化する", async () => {
+  const report = await scan(
+    [data("a.rs", "test"), data("a.out", "x\r\n")],
+    async () => ({ Ok: [{ kind: "Output", layout: "inline", text: "x\r\n" }] }),
+  );
+  expect(report.rows[0].status).toBe("出力一致");
+});

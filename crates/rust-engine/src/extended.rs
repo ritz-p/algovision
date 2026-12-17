@@ -211,6 +211,11 @@ impl Machine<'_> {
             *dest = Shape::Segments(*kind, offsets[lo..=hi].iter().map(|n| n - start).collect());
             start..offsets[hi]
         } else {
+            if var.shape == Shape::Bools {
+                if let Some(dest) = shape {
+                    *dest = Shape::Bools;
+                }
+            }
             lo..hi
         };
         if indices.is_empty() {

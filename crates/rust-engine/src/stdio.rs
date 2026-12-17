@@ -75,7 +75,13 @@ impl Machine<'_> {
             };
             return c.args.is_empty()
                 && match path(&p.path).as_str() {
-                    "stdin" => !self.functions.contains_key("stdin"),
+                    "stdin" => {
+                        !self.functions.contains_key("stdin")
+                            && self
+                                .local_functions
+                                .resolve("stdin", c.func.span())
+                                .is_none()
+                    }
                     "io::stdin" | "std::io::stdin" => true,
                     _ => false,
                 };

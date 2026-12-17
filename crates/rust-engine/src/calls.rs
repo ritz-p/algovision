@@ -214,7 +214,7 @@ pub(super) struct LocalFunctions<'a> {
     scopes: Vec<(std::ops::Range<usize>, HashMap<String, &'a ItemFn>)>,
 }
 impl<'a> LocalFunctions<'a> {
-    pub fn collect(file: &'a syn::File) -> Result<Self> {
+    pub fn collect(file: &'a syn::File, arguments: &'a [Expr]) -> Result<Self> {
         #[derive(Default)]
         struct Blocks<'a>(Vec<&'a syn::Block>);
         impl<'a> syn::visit::Visit<'a> for Blocks<'a> {
@@ -225,6 +225,9 @@ impl<'a> LocalFunctions<'a> {
         }
         let mut blocks = Blocks::default();
         syn::visit::Visit::visit_file(&mut blocks, file);
+        for expr in arguments {
+            syn::visit::Visit::visit_expr(&mut blocks, expr);
+        }
         let mut scopes = vec![];
         for block in blocks.0 {
             let mut defs = HashMap::new();
@@ -246,7 +249,7 @@ impl<'a> LocalFunctions<'a> {
         }
         Ok(Self { scopes })
     }
-    fn resolve(&self, name: &str, at: Span) -> Option<&'a ItemFn> {
+    pub(super) fn resolve(&self, name: &str, at: Span) -> Option<&'a ItemFn> {
         let pos = at.byte_range().start;
         self.scopes
             .iter()

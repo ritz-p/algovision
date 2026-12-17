@@ -52,3 +52,39 @@ fn locals_are_not_captured_or_visible_outside_their_block() {
         assert!(execute(&format!("fn main(){{{body}}}")).is_err(), "{body}");
     }
 }
+
+#[test]
+fn macro_arguments_and_stdin_resolve_local_helpers() {
+    let events = execute(
+        r#"
+fn f()->i32{1}
+fn main(){
+    fn stdin()->i32{7}
+    let n=stdin();
+    let v=vec![if true{fn g()->i32{4} g()}else{0}];
+    println!("{n} {} {} {}",if true{fn f()->i32{2} f()}else{0},
+        format!("{}",if true{fn h()->i32{3} h()}else{0}),v[0]);
+}"#,
+    )
+    .unwrap();
+    assert!(events
+        .iter()
+        .any(|e| matches!(&e.action,Action::Output{text} if text=="7 2 3 4")));
+}
+#[test]
+fn vector_record_bindings_do_not_cross_function_boundaries() {
+    let events = execute(
+        r#"
+struct R{values:Vec<i32>}
+impl R{fn len(&self)->i32{self.values.len() as i32}}
+fn main(){
+    let s=R{values:vec![1]};
+    fn size(s:Vec<i32>)->i32{s.len() as i32}
+    println!("{} {}",size(vec![2,3]),s.len());
+}"#,
+    )
+    .unwrap();
+    assert!(events
+        .iter()
+        .any(|e| matches!(&e.action,Action::Output{text} if text=="2 1")));
+}

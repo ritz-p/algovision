@@ -253,6 +253,17 @@ impl<'ast> Visit<'ast> for Records {
     }
 }
 impl VisitMut for Records {
+    fn visit_item_fn_mut(&mut self, f: &mut syn::ItemFn) {
+        // A nested fn cannot capture a record or its receiver from the caller.
+        let outer = std::mem::take(&mut self.locals);
+        for arg in &f.sig.inputs {
+            if let syn::FnArg::Typed(p) = arg {
+                self.visit_pat(&p.pat);
+            }
+        }
+        self.visit_block_mut(&mut f.block);
+        self.locals = outer;
+    }
     fn visit_expr_for_loop_mut(&mut self, f: &mut syn::ExprForLoop) {
         self.visit_expr_mut(&mut f.expr);
         self.scoped(|this| {

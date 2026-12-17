@@ -896,9 +896,16 @@ impl Machine<'_> {
                 let value = self
                     .container_method(inner, true)?
                     .ok_or_else(|| err(s, "値がありません"))?;
-                if let Value::Array(a) = &value {
-                    if let Some(dest) = shape {
+                if let Some(dest) = shape {
+                    if let Value::Array(a) = &value {
                         *dest = Shape::Tuple(a.len());
+                    } else if inner.method == "get"
+                        && matches!(
+                            self.variable(&ident(&inner.receiver)?, s)?.shape,
+                            Shape::OrderedSet(_)
+                        )
+                    {
+                        *dest = Shape::Reference;
                     }
                 }
                 Ok(value)

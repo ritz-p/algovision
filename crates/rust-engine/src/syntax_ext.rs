@@ -25,20 +25,50 @@ impl Lower {
         Some(parse_quote_spanned!(p.span()=> #lit))
     }
 }
-pub(super) fn visit_macro_args(visitor: &mut impl VisitMut, m: &mut syn::Macro) {
+fn macro_expression(m: &syn::Macro) -> Option<Expr> {
     if !m.path.is_ident("println")
         && !m.path.is_ident("print")
         && !m.path.is_ident("format")
         && !m.path.is_ident("vec")
     {
-        return;
+        return None;
     }
     // Both argument lists and vec![expr; n] can be parsed inside brackets.
     // Leave unsupported syntax for the ordinary evaluator diagnostic.
     let s = m.span();
     let mut group = proc_macro2::Group::new(proc_macro2::Delimiter::Bracket, m.tokens.clone());
     group.set_span(s);
-    let Ok(mut args) = syn::parse2::<Expr>(proc_macro2::TokenTree::Group(group).into()) else {
+    syn::parse2::<Expr>(proc_macro2::TokenTree::Group(group).into()).ok()
+}
+
+// syn leaves macro tokens opaque. Retain parsed arguments with local items
+// for the same lifetime as the file so lexical lookup and inference agree.
+pub(super) fn macro_blocks(file: &syn::File) -> Vec<Expr> {
+    use syn::visit::Visit;
+    #[derive(Default)]
+    struct Arguments(Vec<Expr>);
+    impl<'ast> Visit<'ast> for Arguments {
+        fn visit_macro(&mut self, m: &'ast syn::Macro) {
+            if let Some(expr) = macro_expression(m) {
+                self.0.push(expr);
+            }
+        }
+    }
+    let mut args = Arguments::default();
+    args.visit_file(file);
+    let mut i = 0;
+    while i < args.0.len() {
+        let mut nested = Arguments::default();
+        nested.visit_expr(&args.0[i]);
+        args.0.extend(nested.0);
+        i += 1;
+    }
+    args.0
+}
+
+pub(super) fn visit_macro_args(visitor: &mut impl VisitMut, m: &mut syn::Macro) {
+    let s = m.span();
+    let Some(mut args) = macro_expression(m) else {
         return;
     };
     visitor.visit_expr_mut(&mut args);

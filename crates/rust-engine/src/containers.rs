@@ -463,13 +463,7 @@ impl Machine<'_> {
                     return Ok(None);
                 }
             }
-            if op == "get" && !unwrap {
-                return Ok(Some(Value::Optional(
-                    i.map(|index| self.array(&name, s).map(|a| a[index]))
-                        .transpose()?,
-                )));
-            }
-            if op == "get" && unwrap {
+            if op == "get" {
                 if let Some(index) = i {
                     let value = self.array(&name, s)?[index];
                     self.emit_with_address(
@@ -477,7 +471,14 @@ impl Machine<'_> {
                         Action::ArrayRead { name, index, value },
                         Some(address),
                     )?;
-                    return Ok(Some(Value::Int(value)));
+                    return Ok(Some(if unwrap {
+                        Value::Int(value)
+                    } else {
+                        Value::Optional(Some(value))
+                    }));
+                }
+                if !unwrap {
+                    return Ok(Some(Value::Optional(None)));
                 }
             }
             return Err(err(

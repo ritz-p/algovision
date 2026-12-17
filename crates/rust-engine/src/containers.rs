@@ -9,6 +9,7 @@ pub(super) enum Shape {
     Lines,
     LineResult,
     Chars,
+    Bools,
     Pairs,
     Tuples,
     Cube(usize, usize),
@@ -29,6 +30,10 @@ pub(super) enum Shape {
 impl Shape {
     pub fn hint(&self, defs: &HashMap<String, Vec<String>>, value: &Value) -> Option<ViewHint> {
         let (mode, reason, kind, labels) = match self {
+            Self::Bools if matches!(value, Value::Matrix { .. }) => {
+                ("grid", "真偽値の二次元配列", "Vec<Vec<bool>>", "".into())
+            }
+            Self::Bools => ("cells", "真偽値の配列", "Vec<bool>", "".into()),
             Self::Chars if matches!(value, Value::Matrix { .. }) => {
                 ("grid", "文字の二次元配列", "Vec<Vec<char>>", "".into())
             }

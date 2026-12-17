@@ -44,7 +44,11 @@ export function detail(e: Event) {
         "[" +
         e.index +
         "] = " +
-        (e.layout === "chars" ? charText(e.value) : e.value)
+        (e.layout === "bool"
+          ? String(Boolean(e.value))
+          : e.layout === "chars"
+            ? charText(e.value)
+            : e.value)
       );
     case "ArrayRemove":
       return e.name + "[" + e.index + "] → " + e.value;
@@ -56,7 +60,12 @@ export function detail(e: Event) {
         "] " +
         (e.value === null
           ? "削除"
-          : "← " + (e.layout === "chars" ? charText(e.value) : e.value))
+          : "← " +
+            (e.layout === "bool"
+              ? String(Boolean(e.value))
+              : e.layout === "chars"
+                ? charText(e.value)
+                : e.value))
       );
     case "Comparison":
       return (
@@ -73,6 +82,8 @@ export function detail(e: Event) {
     case "ArrayCreated":
       if (e.hint?.fields.kind === pairDeque && Array.isArray(e.value))
         return e.name + " = [" + edgeLabels(e.value).join(", ") + "]";
+      if (e.hint?.fields.kind === "Vec<bool>" && Array.isArray(e.value))
+        return e.name + " = [" + e.value.map(Boolean).join(", ") + "]";
       if (!Array.isArray(e.value))
         return (
           e.name +

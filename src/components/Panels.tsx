@@ -257,10 +257,18 @@ export function Console({ state }: { state: State }) {
                     ? "実行履歴を記録しました　" + events.length + " ステップ"
                     : "F5 でコードを実行"}
               </div>
-              {state.outputs.map((i) => {
-                const e = events[i];
-                return e.kind === "Output" ? <pre key={i}>{e.text}</pre> : null;
-              })}
+              {state.outputs.length > 0 && (
+                <pre>
+                  {state.outputs
+                    .map((i) => {
+                      const e = events[i];
+                      return e.kind === "Output"
+                        ? e.text + (e.layout === "inline" ? "" : "\n")
+                        : "";
+                    })
+                    .join("")}
+                </pre>
+              )}
               {current?.kind === "ExecutionFinished" && (
                 <div className="success">
                   <Check size={14} />

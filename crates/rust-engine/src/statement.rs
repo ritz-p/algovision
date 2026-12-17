@@ -138,7 +138,11 @@ impl Machine<'_> {
                     self.statement(e, tail && semi.is_none() && index + 1 == stmts.len())?
                 }
                 Stmt::Macro(m) if input::macro_path(&m.mac.path) => self.input_macro(&m.mac)?,
-                Stmt::Macro(m) if m.mac.path.is_ident("println") => self.print(&m.mac)?,
+                Stmt::Macro(m)
+                    if m.mac.path.is_ident("println") || m.mac.path.is_ident("print") =>
+                {
+                    self.print(&m.mac)?
+                }
                 _ => return Err(err(s, "未対応の文です")),
             }
             if self.control.is_some() || self.returning.is_some() {
@@ -349,13 +353,20 @@ impl Machine<'_> {
                         | BinOp::MulAssign(_)
                         | BinOp::DivAssign(_)
                         | BinOp::RemAssign(_)
+                        | BinOp::BitAndAssign(_)
+                        | BinOp::BitOrAssign(_)
+                        | BinOp::BitXorAssign(_)
+                        | BinOp::ShlAssign(_)
+                        | BinOp::ShrAssign(_)
                 ) =>
             {
                 self.assign(&b.left, &b.right, Some(&b.op))?
             }
             Expr::MethodCall(m) => self.method(m)?,
             Expr::Macro(m) if input::macro_path(&m.mac.path) => self.input_macro(&m.mac)?,
-            Expr::Macro(m) if m.mac.path.is_ident("println") => self.print(&m.mac)?,
+            Expr::Macro(m) if m.mac.path.is_ident("println") || m.mac.path.is_ident("print") => {
+                self.print(&m.mac)?
+            }
             _ => {
                 return Err(err(
                     s,
@@ -386,6 +397,21 @@ impl Machine<'_> {
             };
             self.pending.operands = operands;
             let mut v = match self.variable(&name, s)?.shape {
+                Shape::Bools => match value {
+                    Value::Bool(b)
+                        if matches!(
+                            op,
+                            None | Some(
+                                BinOp::BitAndAssign(_)
+                                    | BinOp::BitOrAssign(_)
+                                    | BinOp::BitXorAssign(_)
+                            )
+                        ) =>
+                    {
+                        i64::from(b)
+                    }
+                    _ => return Err(err(s, "bool の要素には真偽値が必要です")),
+                },
                 Shape::Map => return Err(err(s, "HashMap の更新は insert を使用してください")),
                 Shape::Chars | Shape::Segments(RowKind::Chars, _) => match value {
                     Value::Character(c) if op.is_none() => c as i64,
@@ -629,7 +655,16 @@ impl Machine<'_> {
                     .and_then(|r| r.split_once('}'))
                     .ok_or_else(|| err(m.span(), "書式文字列の波括弧が対応していません"))?;
                 rest = suffix;
-                let key = field.strip_suffix(":?").unwrap_or(field);
+                let (key, spec) = field.split_once(':').unwrap_or((field, ""));
+                let width = match spec {
+                    "" | "?" => 0,
+                    _ if spec.starts_with('0') => spec
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|n| *n <= 1024)
+                        .ok_or_else(|| err(m.span(), "ゼロ埋めの幅は 1024 以下です"))?,
+                    _ => return Err(err(m.span(), "未対応の書式です")),
+                };
                 let captured;
                 let arg = if key.is_empty() {
                     iter.next()
@@ -653,10 +688,19 @@ impl Machine<'_> {
                 text.push_str(&match value {
                     Value::Text(t) => t,
                     Value::Character(c) => c.to_string(),
-                    Value::Int(i) => i.to_string(),
+                    Value::Int(i) => format!("{i:0width$}"),
                     Value::Bool(b) => b.to_string(),
                     Value::Optional(v) => format!("{v:?}"),
                     Value::Outcome(v) => format!("{v:?}"),
+                    Value::Array(a) if shape == Shape::Bools => {
+                        format!("{:?}", a.iter().map(|x| *x != 0).collect::<Vec<_>>())
+                    }
+                    Value::Matrix { data, cols } if shape == Shape::Bools => format!(
+                        "{:?}",
+                        data.chunks(cols)
+                            .map(|row| row.iter().map(|x| *x != 0).collect::<Vec<_>>())
+                            .collect::<Vec<_>>()
+                    ),
                     Value::Array(a) if shape == Shape::PairDeque => format!(
                         "{:?}",
                         a.as_chunks::<2>()
@@ -733,6 +777,11 @@ impl Machine<'_> {
                 return Err(err(m.span(), "println! の引数が多すぎます"));
             }
         }
-        self.emit(m.span(), Action::Output { text })
+        self.emit_event(
+            m.span(),
+            Action::Output { text },
+            None,
+            m.path.is_ident("print"),
+        )
     }
 }

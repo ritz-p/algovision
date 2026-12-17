@@ -76,9 +76,9 @@ impl Machine<'_> {
 
     // A row copied into a matrix needs the writers at the time of the copy.
     // Limit this expansion to array elements rather than every array read.
-    fn eval_element(&mut self, expr: &Expr) -> Result<Value> {
+    fn eval_element(&mut self, expr: &Expr, shape: &mut Shape) -> Result<Value> {
         if let Expr::Paren(p) = expr {
-            return self.eval_element(&p.expr);
+            return self.eval_element(&p.expr, shape);
         }
         if let Expr::Struct(_) = expr {
             return Ok(self.initializer(expr)?.0);
@@ -87,7 +87,14 @@ impl Machine<'_> {
             return self.list(t.elems.iter(), expr.span());
         }
         let before = self.events.len();
-        let value = self.eval(expr)?;
+        let (value, kind) = self.eval_shaped(expr)?;
+        if let Value::Bool(b) = value {
+            *shape = Shape::Bools;
+            return Ok(Value::Int(b.into()));
+        }
+        if kind == Shape::Bools {
+            *shape = kind;
+        }
         if let Value::Array(row) = &value {
             if let Some(source) = flow::binding_source(expr) {
                 self.capture_row(&ident(source)?);
@@ -110,12 +117,26 @@ impl Machine<'_> {
     }
 
     pub fn list<'a>(&mut self, items: impl Iterator<Item = &'a Expr>, s: Span) -> Result<Value> {
+        self.list_shaped(items, s, None)
+    }
+    pub fn list_shaped<'a>(
+        &mut self,
+        items: impl Iterator<Item = &'a Expr>,
+        s: Span,
+        shape: Option<&mut Shape>,
+    ) -> Result<Value> {
+        let mut bools = None;
         let mut values = vec![];
         let mut width = None;
         let mut cells = vec![];
         for expr in items {
             let outer = std::mem::take(&mut self.pending);
-            let value = self.eval_element(expr)?;
+            let mut kind = Shape::Plain;
+            let value = self.eval_element(expr, &mut kind)?;
+            let flag = kind == Shape::Bools;
+            if (flag && shape.is_none()) || bools.replace(flag).is_some_and(|prev| prev != flag) {
+                return Err(err(s, "整数と真偽値は混在できません"));
+            }
             let inputs = std::mem::replace(&mut self.pending, outer);
             self.merge_inputs(&inputs);
             match value {
@@ -151,13 +172,18 @@ impl Machine<'_> {
         if cells.iter().any(|c| !c.is_empty()) {
             self.pending.cells = cells
         }
+        if bools == Some(true) {
+            if let Some(dest) = shape {
+                *dest = Shape::Bools;
+            }
+        }
         Ok(match width {
             Some(cols) => Value::Matrix { data: values, cols },
             None => Value::Array(values),
         })
     }
-    pub fn repeat(&mut self, r: &syn::ExprRepeat) -> Result<Value> {
-        let v = self.eval_element(&r.expr)?;
+    pub fn repeat(&mut self, r: &syn::ExprRepeat, shape: Option<&mut Shape>) -> Result<Value> {
+        let v = self.eval_element(&r.expr, shape.unwrap_or(&mut Shape::Plain))?;
         let n = self.index(&r.len)?;
         match v {
             Value::Int(x) if n <= self.array_limit() => Ok(Value::Array(vec![x; n])),

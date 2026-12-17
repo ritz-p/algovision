@@ -140,11 +140,15 @@ export async function scan(
           }
         } else if (check) {
           const output = result.Ok.flatMap((e) =>
-            e.kind === "Output" ? [e.text] : [],
-          ).join("\n");
+            e.kind === "Output"
+              ? [e.text + (e.layout === "inline" ? "" : "\n")]
+              : [],
+          )
+            .join("")
+            .replace(/\r\n?/g, "\n")
+            .replace(/\n$/, "");
           row.status =
-            output.replace(/\r\n?/g, "\n") ===
-            expected.replace(/\r\n?/g, "\n").replace(/\n$/, "")
+            output === expected.replace(/\r\n?/g, "\n").replace(/\n$/, "")
               ? "出力一致"
               : "出力差";
         } else row.status = "完走";

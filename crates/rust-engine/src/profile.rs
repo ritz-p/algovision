@@ -181,7 +181,7 @@ impl Recorder {
     pub fn stopped(&self) -> bool {
         self.report.stopped
     }
-    pub fn record(&mut self, s: Span, a: &Action, char_cell: bool) -> Result<()> {
+    pub fn record(&mut self, s: Span, a: &Action, char_cell: bool, inline: bool) -> Result<()> {
         let cfg = &self.config;
         let r = &mut self.report;
         if r.steps >= cfg.steps || self.start.elapsed().as_millis() >= cfg.timeout as u128 {
@@ -199,7 +199,9 @@ impl Recorder {
                 return Err(err(s, "出力の上限は 1 MiB です"));
             }
             r.output.push_str(text);
-            r.output.push('\n');
+            if !inline {
+                r.output.push('\n');
+            }
         }
         if !cfg.light {
             return Ok(());

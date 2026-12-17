@@ -2,25 +2,41 @@
 // WebView profile keeps test files and IndexedDB separate from user sessions.
 const { chromium } = require("playwright-core");
 const { spawn } = require("node:child_process");
-const { mkdtemp, readFile, writeFile, mkdir } = require("node:fs/promises");
+const { mkdtemp, readdir, writeFile, mkdir } = require("node:fs/promises");
+const { createServer } = require("node:net");
+const { execFileSync } = require("node:child_process");
 const { tmpdir } = require("node:os");
 const { resolve, join } = require("node:path");
 const assert = require("node:assert/strict");
 const delay = (ms) => new Promise((done) => setTimeout(done, ms));
 
+async function testPort() {
+  const socket = createServer();
+  await new Promise((resolve, reject) => {
+    socket.once("error", reject);
+    socket.listen(0, "127.0.0.1", resolve);
+  });
+  const port = socket.address().port;
+  await new Promise((resolve) => socket.close(resolve));
+  return port;
+}
+
 async function test() {
   if (process.platform !== "win32")
     throw Error("Windows with WebView2 is required");
-  const dir = await mkdtemp(join(tmpdir(), "algovision-ui-"));
+  const dir = await mkdtemp(
+    join(process.env.RUNNER_TEMP || tmpdir(), "algovision-ui-"),
+  );
   const profile = join(dir, "profile");
   const exe = resolve(process.argv[2] || "target/release/algovision.exe");
+  const port = await testPort();
+  const endpoint = "http://127.0.0.1:" + port;
   const app = spawn(exe, [], {
-    windowsHide: true,
+    stdio: "inherit",
     env: {
       ...process.env,
       WEBVIEW2_USER_DATA_FOLDER: profile,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
-        "--remote-debugging-port=0 --remote-debugging-address=127.0.0.1 --disable-gpu",
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1 --disable-gpu`,
     },
   });
   let browser, page, launchError;
@@ -28,26 +44,35 @@ async function test() {
     launchError = e;
   });
   try {
-    let port;
-    for (let i = 0; i < 180 && !port; i++) {
+    for (let i = 0; i < 180; i++) {
       if (launchError) throw launchError;
       if (app.exitCode !== null)
         throw Error("Application exited: " + app.exitCode);
-      for (const path of [
-        join(profile, "EBWebView", "DevToolsActivePort"),
-        join(profile, "DevToolsActivePort"),
-      ]) {
-        try {
-          port = Number((await readFile(path, "utf8")).split("\n")[0]);
-          if (port) break;
-        } catch {}
+      const ready = await fetch(endpoint + "/json/version", {
+        signal: AbortSignal.timeout(750),
+      }).catch(() => undefined);
+      if (ready?.ok) {
+        await ready.json();
+        browser = await chromium.connectOverCDP(endpoint, { timeout: 15000 });
+        break;
       }
-      if (!port) await delay(200);
+      await delay(200);
     }
-    if (!port) throw Error("WebView2 did not open its isolated test profile");
-    browser = await chromium.connectOverCDP("http://127.0.0.1:" + port, {
-      timeout: 15000,
-    });
+    if (!browser) {
+      console.error("Profile entries:", await readdir(profile).catch(() => []));
+      if (process.env.GITHUB_ACTIONS === "true") {
+        execFileSync(
+          "powershell.exe",
+          [
+            "-NoProfile",
+            "-Command",
+            "Get-Process -Name algovision,msedgewebview2 -ErrorAction SilentlyContinue | Select-Object Name,Id,Responding,MainWindowTitle | Format-Table; Get-ChildItem target/release -File | Select-Object Name,Length; exit 0",
+          ],
+          { stdio: "inherit", windowsHide: true },
+        );
+      }
+      throw Error("No WebView2 debugging endpoint on the test port");
+    }
     const context = browser.contexts()[0];
     page =
       context.pages()[0] ??
@@ -60,13 +85,11 @@ async function test() {
     await button("デバッグ").click();
     const source =
       'fn twice(x:i64)->i64 {\n    x*2\n}\nfn main(){\n    let a=3;\n    let b=twice(a);\n    println!("{b}");\n}';
-    await page
-      .locator(".files input[type=file]")
-      .setInputFiles({
-        name: "example.rs",
-        mimeType: "text/plain",
-        buffer: Buffer.from(source),
-      });
+    await page.locator(".files input[type=file]").setInputFiles({
+      name: "example.rs",
+      mimeType: "text/plain",
+      buffer: Buffer.from(source),
+    });
     await page
       .locator(".file-scroll .selected")
       .getByText("example.rs")

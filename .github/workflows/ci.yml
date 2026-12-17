@@ -57,17 +57,26 @@ jobs:
             if (!(Find-WebViewRuntime)) { throw "WebView2 setup failed ($($install.ExitCode))" }
           }
           Find-WebViewRuntime | Select-Object FullName
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: rust-cache
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: windows-msvc-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          key: windows-msvc-${{ hashFiles('Cargo.lock') }}-v1
           restore-keys: |
             windows-msvc-${{ hashFiles('Cargo.lock') }}-
       - run: npm ci
       - run: npm run build
       - run: cargo build --locked --release -p algovision --features custom-protocol
+      - uses: actions/cache/save@v4
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
       - name: Exercise the Windows desktop with WebView2
         run: node scripts/windows-ui.cjs target/release/algovision.exe

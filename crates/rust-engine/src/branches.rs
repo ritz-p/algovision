@@ -10,13 +10,34 @@ impl Machine<'_> {
         }
         Ok(())
     }
-    pub(super) fn variant_method(&mut self, m: &syn::ExprMethodCall) -> Result<Value> {
+    pub(super) fn variant_method(
+        &mut self,
+        m: &syn::ExprMethodCall,
+        dest: Option<&mut Shape>,
+    ) -> Result<Value> {
         let s = m.span();
         let op = m.method.to_string();
         if m.args.len() != usize::from(op == "unwrap_or" || op == "ok_or") {
             return Err(err(s, "引数が正しくありません"));
         }
-        let v = self.eval(&m.receiver)?;
+        let (v, kind) = self.eval_shaped(&m.receiver)?;
+        if kind == Shape::RefOption && op == "unwrap" {
+            if let Some(dest) = dest {
+                *dest = Shape::Reference;
+            }
+        }
+        if let (Value::Optional(None), Shape::TupleOption(width)) = (&v, kind) {
+            if op == "unwrap_or_default" {
+                return Ok(Value::Array(vec![0; width]));
+            }
+            if op == "unwrap_or" {
+                let (fallback, kind) = self.initializer(&m.args[0])?;
+                if kind != Shape::Tuple(width) {
+                    return Err(err(s, "既定値のタプル型が一致しません"));
+                }
+                return Ok(fallback);
+            }
+        }
         let value = match (v, op.as_str()) {
             (Value::SomeTuple(row), "unwrap_or") => {
                 let (_, kind) = self.initializer(&m.args[0])?;
@@ -32,7 +53,9 @@ impl Machine<'_> {
                 }
                 return Err(err(s, "整数またはタプルが必要です"));
             }
-            (Value::SomeTuple(row), "unwrap") => return Ok(Value::Array(row)),
+            (Value::SomeTuple(row), "unwrap" | "unwrap_or_default") => {
+                return Ok(Value::Array(row))
+            }
             (Value::SomeTuple(_), "is_some") => return Ok(Value::Bool(true)),
             (Value::SomeTuple(_), "is_none") => return Ok(Value::Bool(false)),
             (Value::Optional(x), "ok_or") => {

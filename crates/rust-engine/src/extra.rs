@@ -226,6 +226,7 @@ impl Machine<'_> {
             || matches!(
                 kind,
                 Shape::Plain
+                    | Shape::RefItems
                     | Shape::EmptyDeque
                     | Shape::Deque
                     | Shape::Pairs

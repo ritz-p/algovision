@@ -23,6 +23,14 @@ impl Machine<'_> {
         } else {
             pat
         };
+        if matches!(p, Pat::Wild(_)) {
+            self.sequence += 1;
+            self.frames.push(Frame {
+                id: self.sequence,
+                ..Default::default()
+            });
+            return Ok(());
+        }
         if let Pat::Tuple(t) = p {
             self.sequence += 1;
             self.frames.push(Frame {
@@ -82,6 +90,29 @@ impl Machine<'_> {
         }
         Ok(keys)
     }
+    fn sort_inputs(&mut self, name: &str, row: &[i128], i: usize, s: Span) -> Result<Inputs> {
+        self.pending = Inputs::default();
+        let mut cells = Vec::new();
+        for (k, &value) in row.iter().enumerate() {
+            self.emit(
+                s,
+                Action::ArrayRead {
+                    name: name.to_owned(),
+                    index: i * row.len() + k,
+                    value,
+                },
+            )?;
+            cells.push(vec![Origin {
+                step: self.events.len(),
+                ..Default::default()
+            }]);
+        }
+        let mut inputs = std::mem::take(&mut self.pending);
+        if row.len() > 1 {
+            inputs.cells = cells;
+        }
+        Ok(inputs)
+    }
     pub(super) fn custom_sort(&mut self, m: &ExprMethodCall) -> Result<()> {
         let s = m.span();
         let name = ident(&m.receiver)?;
@@ -104,6 +135,7 @@ impl Machine<'_> {
         if keys {
             let mut decorated = Vec::new();
             for (i, row) in rows.iter().enumerate() {
+                self.pending = self.sort_inputs(&name, row, i, s)?;
                 self.bind_row(&c.inputs[0], row)?;
                 decorated.push((self.row_key(&c.body)?, i));
                 self.leave_binding(s)?;
@@ -116,7 +148,11 @@ impl Machine<'_> {
                 let (mut lo, mut hi) = (0, order.len());
                 while lo < hi {
                     let mid = (lo + hi) / 2;
+                    let first = self.sort_inputs(&name, row, i, s)?;
+                    let second = self.sort_inputs(&name, &rows[order[mid]], order[mid], s)?;
+                    self.pending = first;
                     self.bind_row(&c.inputs[0], row)?;
+                    self.pending = second;
                     self.bind_row(&c.inputs[1], &rows[order[mid]])?;
                     let less = self.cmp_expr(&c.body)? == Ordering::Less;
                     self.leave_binding(s)?;
@@ -241,6 +277,7 @@ impl Machine<'_> {
         while let Expr::Paren(p) = base {
             base = &p.expr;
         }
+        let mut borrowed = false;
         let values = if let Expr::Range(r) = base {
             let (Some(start), Some(end)) = (&r.start, &r.end) else {
                 return Err(err(s, "有限の範囲を指定してください"));
@@ -260,6 +297,7 @@ impl Machine<'_> {
             values
         } else {
             let it = self.iterator(base)?;
+            borrowed = it.borrowed;
             if it.indexed
                 || it.indices.len() > MAX_ARRAY
                 || !matches!(
@@ -295,7 +333,15 @@ impl Machine<'_> {
                 let bind = !matches!(*f.pat, Pat::Wild(_));
                 if bind {
                     let row = indices.iter().map(|&i| values[i]).collect();
-                    self.push_binding(&f.pat, Value::Array(row))?;
+                    self.push_shaped_item(
+                        &f.pat,
+                        Value::Array(row),
+                        if borrowed {
+                            Shape::RefItems
+                        } else {
+                            Shape::Plain
+                        },
+                    )?;
                     self.block(&f.body, false)?;
                     self.leave_binding(s)?;
                 } else {

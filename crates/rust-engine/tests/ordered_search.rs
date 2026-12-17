@@ -74,3 +74,28 @@ fn borrowed_tuple_keys() {
         ["1"]
     );
 }
+
+#[test]
+fn references_wildcards_and_inputs() {
+    assert_eq!(
+        run(
+            r#"let mut s=BTreeSet::new();s.insert(4);let first=s.first().unwrap();println!("{}",*first);
+let mut a=vec![3,2];a.sort_by_key(|_|0);println!("{}",a.partition_point(|_|true));
+for p in a.iter().combinations(2){let x=p[0];println!("{} {}",*x,*p[1]);}"#
+        ),
+        ["4", "2", "3 2"]
+    );
+    let events = execute("fn main(){let mut a=vec![3,1];a.sort_by_key(|&x|x);}").unwrap();
+    let mut count = 0;
+    for event in &events {
+        if matches!(&event.action,Action::VariableDeclared{name,..} if name=="x") {
+            let origins = &event.flow.as_ref().unwrap().data.inputs;
+            assert_eq!(origins.len(), 1);
+            assert!(
+                matches!(&events[origins[0].step-1].action,Action::ArrayRead{index,..} if *index==count)
+            );
+            count += 1;
+        }
+    }
+    assert_eq!(count, 2);
+}

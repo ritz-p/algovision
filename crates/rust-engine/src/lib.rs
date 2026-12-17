@@ -102,6 +102,7 @@ struct Variable {
 struct Frame {
     id: usize,
     moved: std::collections::HashSet<String>,
+    reference_params: std::collections::HashSet<String>,
     loans: HashMap<String, Vec<bool>>,
     versions: HashMap<String, flow::Writers>,
     // A hidden &mut parameter still owns the value to copy back on return.
@@ -122,7 +123,7 @@ struct Machine<'a> {
     calls: Vec<usize>,
     base: usize,
     control: Option<Control>,
-    returning: Option<(Span, Option<Value>)>,
+    returning: Option<(Span, Option<(Value, Shape)>)>,
     events: Vec<Event>,
     frames: Vec<Frame>,
     sequence: usize,
@@ -336,7 +337,7 @@ impl Machine<'_> {
                 return Err(err(s, format!("{n} は借用中です")));
             }
             if let Some(old) = frame.vars.remove(&n) {
-                if old.mutable && old.shape == Shape::Reference {
+                if frame.reference_params.remove(&n) && old.mutable {
                     let last = frame.versions.get(&n).map(|writer| writer.last);
                     frame
                         .hidden_refs

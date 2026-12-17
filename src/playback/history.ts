@@ -31,6 +31,15 @@ function swap<T>(a: T[], i: number, j: number) {
 export function apply(s: State, e: Event) {
   switch (e.kind) {
     case "FunctionEntered":
+      for (const [index, arg] of (e.flow?.args ?? []).entries()) {
+        if (!arg.moved) continue;
+        const [name, scope] = arg.moved;
+        s.vars = s.vars.map((v) =>
+          v.scope === scope && v.name === name
+            ? { ...v, movedTo: e.args[index][0] }
+            : v,
+        );
+      }
       s.calls.push({ entry: e, caller: s.vars });
       s.vars = e.args.map(([name, value], arg) => ({
         arg,
@@ -41,13 +50,15 @@ export function apply(s: State, e: Event) {
         name,
         value,
         changed: e.step,
-        type: Array.isArray(value)
-          ? "Vec<int>"
-          : typeof value === "number"
-            ? "int"
-            : typeof value === "string"
-              ? variantType(value)
-              : "bool",
+        type:
+          e.flow?.args?.[arg]?.kind ??
+          (Array.isArray(value)
+            ? "Vec<int>"
+            : typeof value === "number"
+              ? "int"
+              : typeof value === "string"
+                ? variantType(value)
+                : "bool"),
         keys: Array.isArray(value) ? value.map((_, i) => i) : undefined,
       }));
       break;
@@ -133,6 +144,7 @@ export function apply(s: State, e: Event) {
       if (e.kind === "VariableChanged") {
         next.value = e.value;
         next.type = sequenceType(e.layout) ?? next.type;
+        if (sequenceType(e.layout)) next.cols = undefined;
         if (e.layout === "weighted") next.type = weightedRows;
         if (e.layout === "minPairs")
           next.type = "BinaryHeap<Reverse<(int,int)>>";

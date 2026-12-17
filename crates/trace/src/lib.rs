@@ -112,6 +112,10 @@ pub struct Borrow {
 }
 #[derive(Debug, Default, Serialize)]
 pub struct Argument {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moved: Option<(String, usize)>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub direct_binding: bool,
     pub inputs: Vec<Origin>,

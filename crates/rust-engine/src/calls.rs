@@ -12,8 +12,8 @@ pub fn cost(v: &Value) -> usize {
     }
 }
 
-#[derive(Clone, Copy)]
 enum Kind {
+    Container(Shape),
     Text,
     Character,
     Int,
@@ -33,7 +33,22 @@ fn referenced(t: &syn::TypeReference) -> Result<Kind> {
     }
     kind(&t.elem)
 }
+fn tuple_width(t: &Type) -> Option<usize> {
+    if let Type::Tuple(tuple) = t {
+        let w = tuple.elems.len();
+        if (2..=4).contains(&w) && tuple.elems.iter().all(integer_type) {
+            return Some(w);
+        }
+    }
+    None
+}
+
 fn kind(ty: &Type) -> Result<Kind> {
+    if let Type::Tuple(t) = ty {
+        if (1..=64).contains(&t.elems.len()) && t.elems.iter().all(integer_type) {
+            return Ok(Kind::Container(Shape::Tuple(t.elems.len())));
+        }
+    }
     if let Type::Path(p) = ty {
         if let Some(id) = p.path.get_ident() {
             match id.to_string().as_str() {
@@ -46,50 +61,87 @@ fn kind(ty: &Type) -> Result<Kind> {
                 _ => (),
             }
         }
-        if p.path.segments.len() == 1 {
-            let seg = &p.path.segments[0];
+        let path = input::path(&p.path);
+        let name = path.strip_prefix("std::collections::").unwrap_or(&path);
+        if let Some(seg) = p.path.segments.last() {
             if let syn::PathArguments::AngleBracketed(a) = &seg.arguments {
-                if a.args
-                    .iter()
-                    .all(|arg| matches!(arg,syn::GenericArgument::Type(t) if integer_type(t)))
-                {
-                    match (seg.ident.to_string().as_str(), a.args.len()) {
-                        ("Option", 1) => return Ok(Kind::Optional),
-                        ("Result", 2) => return Ok(Kind::Outcome),
-                        _ => (),
+                use syn::GenericArgument::Type as Ty;
+                let args = a.args.iter().collect::<Vec<_>>();
+                let shape = match (name, args.as_slice()) {
+                    ("Option", [Ty(t)]) if integer_type(t) => return Ok(Kind::Optional),
+                    ("Result", [Ty(a), Ty(b)]) if integer_type(a) && integer_type(b) => {
+                        return Ok(Kind::Outcome)
                     }
-                }
-            }
-        }
-        if p.path.segments.len() == 1 && p.path.segments[0].ident == "Vec" {
-            if let syn::PathArguments::AngleBracketed(a) = &p.path.segments[0].arguments {
-                if let Some(syn::GenericArgument::Type(t)) = a.args.first() {
-                    if a.args.len() == 1 && matches!(kind(t)?, Kind::Int) {
-                        return Ok(Kind::Vector);
+                    ("Vec", [Ty(t)]) if integer_type(t) => return Ok(Kind::Vector),
+                    ("Vec", [Ty(t)]) => tuple_width(t).map(Shape::TupleVec),
+                    ("VecDeque", [Ty(t)]) if integer_type(t) => Some(Shape::Deque),
+                    ("VecDeque", [Ty(t)]) => tuple_width(t).map(Shape::TupleDeque),
+                    ("BTreeSet", [Ty(t)]) if integer_type(t) => Some(Shape::OrderedSet(1)),
+                    ("BTreeSet", [Ty(t)]) => tuple_width(t).map(Shape::OrderedSet),
+                    ("HashSet", [Ty(t)]) if integer_type(t) => Some(Shape::Set),
+                    ("BinaryHeap", [Ty(t)]) if integer_type(t) => Some(Shape::Heap),
+                    ("BTreeMap" | "HashMap", [Ty(a), Ty(b)])
+                        if integer_type(a) && integer_type(b) =>
+                    {
+                        Some(if name == "BTreeMap" {
+                            Shape::OrderedMap
+                        } else {
+                            Shape::Map
+                        })
                     }
+                    _ => None,
+                };
+                if let Some(layout) = shape {
+                    return Ok(Kind::Container(layout));
                 }
             }
         }
     }
     Err(err(
         ty.span(),
-        "関数の引数と戻り値には整数、bool、整数の Vec、Option、Result を指定してください",
+        "関数の引数または戻り値に未対応の型が指定されています",
     ))
 }
-fn check(ty: &Type, v: &Value, s: Span) -> Result<()> {
-    if matches!(
-        (kind(ty)?, v),
+
+// A flat array alone does not distinguish maps, queues, tuples and sets.
+// Resolve untyped empty constructors against the signature at the boundary.
+fn checked(kind: Kind, mut v: Value, actual: &Shape, s: Span) -> Result<(Value, Shape)> {
+    let mismatch = || err(s, "関数で指定した型と値が異なります");
+    if let Kind::Container(expected) = kind {
+        if let (Shape::TupleVec(width), Value::Matrix { data, cols }) = (&expected, &mut v) {
+            if width == cols && matches!(actual, Shape::Tuples | Shape::Pairs | Shape::Plain) {
+                v = Value::Array(std::mem::take(data));
+                return Ok((v, expected));
+            }
+        }
+        let Value::Array(data) = &v else {
+            return Err(mismatch());
+        };
+        if *actual == expected
+            || data.is_empty()
+                && matches!(
+                    (actual, &expected),
+                    (Shape::OrderedSet(0), Shape::OrderedSet(_))
+                        | (Shape::EmptyDeque, Shape::Deque | Shape::TupleDeque(_))
+                        | (Shape::Plain, Shape::TupleVec(_))
+                )
+        {
+            return Ok((v, expected));
+        }
+        return Err(mismatch());
+    }
+    if matches!((kind,&v),
         (Kind::Text, Value::Text(_))
             | (Kind::Character, Value::Character(_))
             | (Kind::Optional, Value::Optional(_))
             | (Kind::Outcome, Value::Outcome(_))
             | (Kind::Int, Value::Int(_))
             | (Kind::Bool, Value::Bool(_))
-            | (Kind::Vector, Value::Array(_))
+            | (Kind::Vector, Value::Array(_)) if matches!(actual,Shape::Plain|Shape::Reference)
     ) {
-        Ok(())
+        Ok((v, Shape::Plain))
     } else {
-        Err(err(s, "関数で指定した型と値が異なります"))
+        Err(mismatch())
     }
 }
 pub fn definitions(file: &syn::File) -> Result<HashMap<String, &ItemFn>> {
@@ -203,8 +255,43 @@ impl<'a> LocalFunctions<'a> {
             .find_map(|(_, defs)| defs.get(name).copied())
     }
 }
+fn unparen(mut expr: &Expr) -> &Expr {
+    while let Expr::Paren(p) = expr {
+        expr = &p.expr;
+    }
+    expr
+}
 impl Machine<'_> {
-    pub fn call(&mut self, c: &syn::ExprCall) -> Result<Option<Value>> {
+    pub(super) fn assign_collection(&mut self, name: String, expr: &Expr, s: Span) -> Result<()> {
+        let layout = self.writable(&name, s)?.shape.clone();
+        let (value, shape) = self.initializer(expr)?;
+        let (value, _) = checked(Kind::Container(layout), value, &shape, s)?;
+        self.writable(&name, s)?.value = value.clone();
+        self.emit(s, Action::VariableChanged { name, value })
+    }
+    pub(super) fn reference_param(&self, name: &str) -> bool {
+        self.frames[self.base..]
+            .iter()
+            .rev()
+            .find(|frame| frame.vars.contains_key(name))
+            .is_some_and(|frame| frame.reference_params.contains(name))
+    }
+
+    pub(super) fn call_value(
+        &mut self,
+        c: &syn::ExprCall,
+        dest: Option<&mut Shape>,
+    ) -> Result<Value> {
+        let (v, shape) = self
+            .call(c)?
+            .ok_or_else(|| err(c.span(), "この関数には戻り値がありません"))?;
+        if let Some(out) = dest {
+            *out = shape;
+        }
+        Ok(v)
+    }
+
+    pub fn call(&mut self, c: &syn::ExprCall) -> Result<Option<(Value, Shape)>> {
         let s = c.span();
         let function = ident(&c.func)?;
         let f = self
@@ -239,6 +326,7 @@ impl Machine<'_> {
             let (name, mutable) = binding(&p.pat)?;
             let mut borrow = None;
             let (value, mutable, fixed, shape) = if let Type::Reference(t) = &*p.ty {
+                frame.reference_params.insert(name.clone());
                 let change = t.mutability.is_some();
                 if !change
                     && matches!(referenced(t)?, Kind::Vector)
@@ -253,7 +341,9 @@ impl Machine<'_> {
                     let (original, requested) = match e {
                         Expr::Reference(r) => (ident(&r.expr)?, r.mutability.is_some()),
                         Expr::Path(_)
-                            if self.variable(&ident(e)?, e.span())?.shape == Shape::Reference =>
+                            if self.reference_param(&ident(e)?)
+                                || self.variable(&ident(e)?, e.span())?.shape
+                                    == Shape::Reference =>
                         {
                             (ident(e)?, change)
                         }
@@ -287,23 +377,24 @@ impl Machine<'_> {
                     };
                     let receiver = name == "__av_self"
                         && matches!(&v.shape, Shape::Record(record) if function.starts_with(&format!("__av_{}_{}_",record.len(),record)));
-                    if !(receiver || matches!(v.shape, Shape::Plain | Shape::Reference))
-                        || !matches!(
-                            (referenced(t)?, &v.value),
-                            (Kind::Int, Value::Int(_))
-                                | (Kind::Text, Value::Text(_))
-                                | (Kind::Character, Value::Character(_))
-                                | (Kind::Bool, Value::Bool(_))
-                                | (Kind::Vector, Value::Array(_))
-                        )
-                    {
-                        return Err(err(e.span(), "参照の型と値が異なります"));
-                    }
                     let fixed = v.fixed || matches!(&*t.elem, Type::Slice(_));
+                    let (value, layout) = if receiver {
+                        (v.value.clone(), Shape::Reference)
+                    } else {
+                        let (v, shape) =
+                            checked(referenced(t)?, v.value.clone(), &v.shape, e.span())?;
+                        (
+                            v,
+                            if shape == Shape::Plain {
+                                Shape::Reference
+                            } else {
+                                shape
+                            },
+                        )
+                    };
                     if change {
-                        write_back.push((original.clone(), name.clone()))
+                        write_back.push((original.clone(), name.clone(), layout.clone()))
                     }
-                    let value = v.value.clone();
                     let owner = self.frames[self.base..]
                         .iter_mut()
                         .rev()
@@ -315,12 +406,29 @@ impl Machine<'_> {
                         .or_default()
                         .push(change);
                     borrowed.push(original);
-                    (value, change, fixed, Shape::Reference)
+                    (value, change, fixed, layout)
                 }
             } else {
-                let v = self.eval(e)?;
-                check(&p.ty, &v, e.span())?;
-                (v, mutable, false, Shape::Plain)
+                let (v, source) = self.initializer(e)?;
+                let (v, layout) = checked(kind(&p.ty)?, v, &source, e.span())?;
+                if !matches!(layout, Shape::Plain | Shape::Tuple(_)) {
+                    if let Expr::Path(_) = unparen(e) {
+                        let src = ident(unparen(e))?;
+                        let owner = self.frames[self.base..]
+                            .iter_mut()
+                            .rev()
+                            .find(|f| f.vars.contains_key(&src))
+                            .ok_or_else(|| err(e.span(), "コレクションが見つかりません"))?;
+                        if owner.reference_params.contains(&src)
+                            || owner.loans.get(&src).is_some_and(|v| !v.is_empty())
+                        {
+                            return Err(err(e.span(), "借用中のコレクションは移動できません"));
+                        }
+                        owner.moved.insert(src.clone());
+                        self.pending.moved = Some((src, owner.id));
+                    }
+                }
+                (v, mutable, false, layout)
             };
             let data = std::mem::take(&mut self.pending);
             let cost_inputs = flow::input_cost(&data);
@@ -329,6 +437,10 @@ impl Machine<'_> {
                 .checked_sub(cost_inputs)
                 .ok_or_else(|| err(s, "引数の記録上限に達しました"))?;
             sources.push(algovision_trace::Argument {
+                kind: shape
+                    .hint(&self.records, &value)
+                    .and_then(|hint| hint.fields.get("kind").cloned()),
+                moved: data.moved,
                 direct_binding: flow::binding_source(e).is_some(),
                 cells: data.cells,
                 inputs: data.inputs,
@@ -388,17 +500,19 @@ impl Machine<'_> {
             .returning
             .take()
             .unwrap_or((f.block.brace_token.span.close(), None));
-        match (output, &result) {
-            (ReturnType::Type(_, ty), Some(v)) => check(ty, v, end)?,
-            (ReturnType::Default, None) => (),
+        let result = match (output, result) {
+            (ReturnType::Type(_, ty), Some((v, shape))) => {
+                Some(checked(kind(ty)?, v, &shape, end)?)
+            }
+            (ReturnType::Default, None) => None,
             _ => return Err(err(end, "関数の戻り値と宣言が一致しません")),
-        }
+        };
         self.emit(
             end,
             Action::FunctionReturned {
                 id,
                 function,
-                result: result.clone(),
+                result: result.as_ref().map(|(v, _)| v.clone()),
             },
         )?;
         let frame = self
@@ -412,7 +526,7 @@ impl Machine<'_> {
         self.guard = caller_guard;
         self.calls.pop();
         self.base = caller_base;
-        for (name, param) in write_back {
+        for (name, param, layout) in write_back {
             let (value, origin) = frame.hidden_refs.get(&param).cloned().unwrap_or_else(|| {
                 (
                     frame.vars[&param].value.clone(),
@@ -420,6 +534,9 @@ impl Machine<'_> {
                 )
             });
             let dst = self.writable(&name, s)?;
+            if layout != Shape::Reference {
+                dst.shape = layout;
+            }
             if dst.value != value {
                 dst.value = value.clone();
                 self.pending = Inputs {

@@ -1,5 +1,5 @@
 import { FlowCompare } from "./FlowCompare";
-import { Writeback } from "./Writeback";
+import { Writeback } from "./WritebackPanel";
 import { useEditor } from "./useEditor";
 import { useEffect, useRef, useState, useMemo } from "react";
 import {

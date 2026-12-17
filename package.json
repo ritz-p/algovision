@@ -7,6 +7,8 @@
     "dev": "vite --port 1420 --strictPort",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
+    "compat": "node --experimental-strip-types scripts/compat.mjs",
+    "test:windows": "node scripts/windows-ui.cjs",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -22,9 +24,9 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^4.4.1",
+    "typescript": "~5.8.3",
     "vite": "^6.3.5",
     "vitest": "^5.1.2",
-    "typescript": "~5.8.3",
     "esbuild": "0.25.12",
     "prettier": "^3.5.3"
   }

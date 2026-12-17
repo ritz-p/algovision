@@ -1,4 +1,7 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(
+    not(any(debug_assertions, feature = "ui-test")),
+    windows_subsystem = "windows"
+)]
 
 mod compiler;
 mod worker;
@@ -6,9 +9,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 #[tauri::command]
-async fn execute(source: String, stdin: Option<String>) -> Result<tauri::ipc::Response, String> {
+async fn execute(
+    source: String,
+    stdin: Option<String>,
+    change: Option<serde_json::Value>,
+) -> Result<tauri::ipc::Response, String> {
     if source.len() > rust_engine::MAX_SOURCE {
         return Err("ソースは 32 KiB 以内にしてください".into());
+    }
+    if change.as_ref().is_some_and(|v| v.to_string().len() > 1024) {
+        return Err("変更の指定が長すぎます".into());
     }
     let stdin = stdin.unwrap_or_default();
     if stdin.len() > rust_engine::MAX_STDIN {
@@ -16,7 +26,7 @@ async fn execute(source: String, stdin: Option<String>) -> Result<tauri::ipc::Re
     }
     let id = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     tauri::async_runtime::spawn_blocking(move || {
-        worker::run(source, stdin, None, || {
+        worker::run(source, stdin, None, change, || {
             GENERATION.load(Ordering::SeqCst) != id
         })
     })
@@ -36,7 +46,7 @@ async fn profile(
     }
     let id = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     tauri::async_runtime::spawn_blocking(move || {
-        worker::run(source, stdin, Some(config), || {
+        worker::run(source, stdin, Some(config), None, || {
             GENERATION.load(Ordering::SeqCst) != id
         })
     })
@@ -61,7 +71,20 @@ fn cancel() {
     GENERATION.fetch_add(1, Ordering::SeqCst);
 }
 
+#[cfg(feature = "ui-test")]
+#[tauri::command]
+fn ui_test_result(success: bool, detail: String) {
+    println!("WebView2: {detail}");
+    std::process::exit(if success { 0 } else { 1 });
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--change") {
+        if worker::change().is_err() {
+            std::process::exit(1)
+        }
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("--profile") {
         if worker::profile().is_err() {
             std::process::exit(1)
@@ -74,7 +97,30 @@ fn main() {
         }
         return;
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(feature = "ui-test")]
+    if std::env::args().nth(1).as_deref() == Some("--ui-test") {
+        assert!(std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_some());
+        builder
+            .on_page_load(|webview, payload| {
+                if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                    webview
+                        .eval(include_str!("../../scripts/webview-test.js"))
+                        .unwrap();
+                }
+            })
+            .invoke_handler(tauri::generate_handler![
+                execute,
+                profile,
+                compile_wasi,
+                cancel,
+                ui_test_result
+            ])
+            .run(tauri::generate_context!())
+            .expect("test WebView2");
+        std::process::exit(1);
+    }
+    builder
         .invoke_handler(tauri::generate_handler![
             execute,
             profile,

@@ -15,7 +15,12 @@ import {
 import { atStep, measurements } from "../src/comparison/metrics";
 import { History } from "../src/playback/history";
 import { infer } from "../src/visualization/infer";
-import { knownDistance, overlay, preview } from "../src/visualization/model";
+import {
+  distanceSum,
+  knownDistance,
+  overlay,
+  preview,
+} from "../src/visualization/model";
 import {
   layoutLinks,
   parentChange,
@@ -278,4 +283,14 @@ it("交換時の軌道と経路描画は開始位置と終了位置に一致す�
   expect(drawSegment(0, 2, 0.5, false)).toBe(0);
   expect(drawSegment(1, 2, 0.5, true)).toBe(-1);
   expect(drawSegment(1, 2, 1, false)).toBe(0);
+});
+
+it("安全整数範囲外の有限距離と評価値を十進のまま表示する", () => {
+  const distance = ["1152921504606846976", "-1152921504606846976"];
+  expect(knownDistance({ distance, reached: [] }, 0)).toBe(true);
+  expect(knownDistance({ distance, reached: [] }, 1)).toBe(false);
+  expect(knownDistance({ distance, reached: [0, 1] }, 0)).toBe(false);
+  expect(knownDistance({ distance, reached: [0, 1] }, 1)).toBe(true);
+  expect(distanceSum(distance[0], 3)).toBe("1152921504606846979");
+  expect(distanceSum(distance[0], distance[1])).toBe("0");
 });

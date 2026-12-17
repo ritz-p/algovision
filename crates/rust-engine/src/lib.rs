@@ -141,6 +141,15 @@ impl Machine<'_> {
         self.emit_with_address(s, a, None)
     }
     fn emit_with_address(&mut self, s: Span, a: Action, address: Option<Inputs>) -> Result<()> {
+        self.emit_event(s, a, address, false)
+    }
+    fn emit_event(
+        &mut self,
+        s: Span,
+        a: Action,
+        address: Option<Inputs>,
+        inline: bool,
+    ) -> Result<()> {
         if self.profile.is_none()
             && (self.events.len() >= MAX_EVENTS || self.start.elapsed().as_secs() >= 2)
         {
@@ -197,7 +206,7 @@ impl Machine<'_> {
                 .budget
                 .checked_sub(cost)
                 .ok_or_else(|| err(s, "累積データ量の上限に達しました"))?;
-            recorder.record(s, &a, char_cell)?;
+            recorder.record(s, &a, char_cell, inline)?;
             let end = self.frames.len() - usize::from(matches!(a, Action::FunctionReturned { .. }));
             recorder.checkpoint(&self.frames[..end]);
             if recorder.stopped() {
@@ -234,6 +243,12 @@ impl Machine<'_> {
             .ok_or_else(|| err(s, "メモリ使用量の上限に達しました"))?;
         self.events.push(Event {
             layout: match &a {
+                _ if inline => Some("inline".into()),
+                Action::ArrayRead { name, .. } | Action::ArrayWrite { name, .. }
+                    if self.variable(name, s)?.shape == Shape::Bools =>
+                {
+                    Some("bool".into())
+                }
                 _ if char_cell => Some("chars".into()),
                 Action::VariableChanged { name, .. } => match self.variable(name, s)?.shape {
                     Shape::PairDeque => Some("dequePairs".into()),

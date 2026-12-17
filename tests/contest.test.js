@@ -25,7 +25,7 @@ import { inputGraph } from "../src/editor/inputGraph";
 import { makeInput, validGenerated } from "../src/editor/experiments";
 import { fitsFor } from "../src/comparison/estimate";
 import { structures, inspect, coverage } from "../src/editor/structures";
-import { runCases, newCase } from "../src/editor/inputLab";
+import { runCases, newCase, stdout, outputStep } from "../src/editor/inputLab";
 function trace(source, stdin = "") {
   const r = JSON.parse(
     execFileSync(
@@ -369,4 +369,21 @@ it("整数のペアをキューの一要素として記録し前後に移動で�
   expect(variableText(queue(0))).toBe("[(3, 5)]");
   expect(variableText(queue(1))).toBe("[(1, 2), (3, 5)]");
   expect(events.find((e) => e.kind === "Output").text).toBe("3 5");
+});
+
+it("print! の途中と行末、bool の更新を再生する", () => {
+  const events = trace(
+    'fn main(){let mut a=vec![vec![false;2];2];a[1][0]=true;print!("x");println!("{:03}",4);print!("y");}',
+  );
+  const h = new History(events);
+  expect(
+    variableText(h.at(events.length).vars.find((v) => v.name === "a")),
+  ).toBe("[[false, false], [true, false]]");
+  expect(stdout(events)).toBe("x004\ny");
+  expect(outputStep(events, 1)).toBe(
+    events.find((e) => e.kind === "Output" && e.text === "004").step,
+  );
+  expect(outputStep(events, 2)).toBe(
+    events.find((e) => e.kind === "Output" && e.text === "y").step,
+  );
 });

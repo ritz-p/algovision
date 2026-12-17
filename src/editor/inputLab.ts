@@ -79,11 +79,20 @@ function words(
   return { status: "AC", actual };
 }
 export function outputStep(events: Event[], line: number) {
+  let last;
   for (const e of events)
     if (e.kind === "Output") {
-      line -= e.text.replace(/\r\n?/g, "\n").split("\n").length;
+      last = e.step;
+      line -=
+        e.text.replace(/\r\n?/g, "\n").split("\n").length -
+        Number(e.layout === "inline");
       if (line <= 0) return e.step;
     }
+  if (
+    line === 1 &&
+    events.findLast((e) => e.kind === "Output")?.layout === "inline"
+  )
+    return last;
 }
 
 export function compareOutput(
@@ -129,7 +138,11 @@ export function compareOutput(
   return { status: "AC", actual };
 }
 export function stdout(events: Event[]) {
-  return events.map((e) => (e.kind === "Output" ? e.text + "\n" : "")).join("");
+  return events
+    .map((e) =>
+      e.kind === "Output" ? e.text + (e.layout === "inline" ? "" : "\n") : "",
+    )
+    .join("");
 }
 export async function runCases(
   source: string,

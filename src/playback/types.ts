@@ -68,7 +68,7 @@ type Action =
 export type Event = Action & {
   input_span?: [number, number];
   row_offsets?: number[];
-  layout?: "dequePairs" | "minPairs" | "weighted" | "chars";
+  layout?: "bool" | "inline" | "dequePairs" | "minPairs" | "weighted" | "chars";
   flow?: Flow;
   step: number;
   scope: number;
@@ -124,6 +124,8 @@ export function charText(code: number) {
     : JSON.stringify(ch).slice(1, -1).replace(/\\"/g, '"');
 }
 export function cellText(type: string, value: number) {
+  if (type === "Vec<bool>" || type === "Vec<Vec<bool>>")
+    return String(Boolean(value));
   return type === "Vec<char>" ||
     type === "Vec<Vec<char>>" ||
     type === "Vec<String>"
@@ -159,6 +161,17 @@ export function previousText(v: Variable) {
 }
 export function variableText(v: Variable) {
   const data = v.value;
+  if (
+    (v.type === "Vec<bool>" || v.type === "Vec<Vec<bool>>") &&
+    Array.isArray(data)
+  ) {
+    const row = (a: number[]) => "[" + a.map(Boolean).join(", ") + "]";
+    if (!v.cols) return row(data);
+    const rows = [];
+    for (let i = 0; i < data.length; i += v.cols)
+      rows.push(row(data.slice(i, i + v.cols)));
+    return "[" + rows.join(", ") + "]";
+  }
   if (v.type === pairDeque && Array.isArray(data))
     return "[" + edgeLabels(data).join(", ") + "]";
   if (v.type === "Vec<char>" && Array.isArray(data)) return charsText(data);

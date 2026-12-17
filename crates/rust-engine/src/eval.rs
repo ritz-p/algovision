@@ -50,12 +50,14 @@ pub fn math(op: &B, a: i64, b: i64, s: Span) -> Result<i64> {
         B::Mul(_) | B::MulAssign(_) => a.checked_mul(b),
         B::Div(_) | B::DivAssign(_) => a.checked_div(b),
         B::Rem(_) | B::RemAssign(_) => a.checked_rem(b),
-        B::BitAnd(_) => Some(a & b),
-        B::BitOr(_) => Some(a | b),
-        B::BitXor(_) => Some(a ^ b),
-        B::Shl(_) if (0..64).contains(&b) => i64::try_from((a as i128) << b).ok(),
-        B::Shr(_) if (0..64).contains(&b) => Some(a >> b),
-        B::Shr(_) | B::Shl(_) => return Err(err(s, "シフト数は 0 ～ 63 で指定してください")),
+        B::BitAnd(_) | B::BitAndAssign(_) => Some(a & b),
+        B::BitOr(_) | B::BitOrAssign(_) => Some(a | b),
+        B::BitXor(_) | B::BitXorAssign(_) => Some(a ^ b),
+        B::Shl(_) | B::ShlAssign(_) if (0..64).contains(&b) => i64::try_from((a as i128) << b).ok(),
+        B::Shr(_) | B::ShrAssign(_) if (0..64).contains(&b) => Some(a >> b),
+        B::Shr(_) | B::ShrAssign(_) | B::Shl(_) | B::ShlAssign(_) => {
+            return Err(err(s, "シフト数は 0 ～ 63 で指定してください"))
+        }
         _ => return Err(err(s, "未対応の演算子です")),
     };
     x.filter(|i| i.unsigned_abs() <= MAX_INT as u64)
@@ -597,7 +599,7 @@ impl Machine<'_> {
                 }
                 Ok(var.value.clone())
             }
-            Expr::Array(a) => self.list(a.elems.iter(), s),
+            Expr::Array(a) => self.list_shaped(a.elems.iter(), s, shape),
             Expr::Call(c)
                 if c.args.is_empty()
                     && matches!(&*c.func,Expr::Path(p) if p.path.segments.len()==2 && p.path.segments[0].ident=="Vec" && p.path.segments[1].ident=="new") =>
@@ -613,9 +615,9 @@ impl Machine<'_> {
                 group.set_span(s);
                 let array = syn::parse2::<Expr>(proc_macro2::TokenTree::Group(group).into())
                     .map_err(syntax)?;
-                self.eval(&array)
+                self.eval_into(&array, hint, shape)
             }
-            Expr::Repeat(r) => self.repeat(r),
+            Expr::Repeat(r) => self.repeat(r, shape),
             Expr::Field(f) => {
                 if let Some(v) = self.tree_field(f)? {
                     return Ok(v);
@@ -679,11 +681,15 @@ impl Machine<'_> {
                 let value = *data
                     .get(index)
                     .ok_or_else(|| err(s, format!("添字 {index} は配列の範囲外です")))?;
+                let is_bool = self.variable(&name, s)?.shape == Shape::Bools;
                 let is_char = matches!(
                     self.variable(&name, s)?.shape,
                     Shape::Chars | Shape::Segments(RowKind::Chars, _)
                 );
                 self.emit_with_address(s, Action::ArrayRead { name, index, value }, Some(address))?;
+                if is_bool {
+                    return Ok(Value::Bool(value != 0));
+                }
                 if is_char {
                     return u32::try_from(value)
                         .ok()

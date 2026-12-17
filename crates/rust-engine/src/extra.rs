@@ -44,7 +44,7 @@ impl Machine<'_> {
             ("pop", 0, _) => 0,
             _ => return Err(invalid()),
         };
-        if matches!(shape, Shape::Set | Shape::OrderedSet) && op == "contains" {
+        if shape == Shape::Set && op == "contains" {
             return Ok(Some(Value::Bool(self.array(n, s)?.contains(&arg))));
         }
         let Value::Array(a) = &mut self.writable(n, s)?.value else {
@@ -72,11 +72,7 @@ impl Machine<'_> {
             let i = a.iter().position(|&x| x == arg);
             match (op.as_str(), i) {
                 ("insert", None) if a.len() < MAX_ARRAY => {
-                    if shape == Shape::OrderedSet {
-                        a.insert(a.partition_point(|&x| x < arg), arg);
-                    } else {
-                        a.push(arg);
-                    }
+                    a.push(arg);
                 }
                 ("remove", Some(j)) => {
                     a.remove(j);

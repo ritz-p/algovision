@@ -133,15 +133,16 @@ impl Machine<'_> {
                 self.variable(&name, m.span())
                     .is_ok_and(|v| matches!(v.shape, Shape::Tuple(_)))
             });
-        let subject = if tuple {
-            self.initializer(&m.expr)?.0
+        let (subject, subject_kind) = if tuple {
+            self.initializer(&m.expr)?
         } else {
-            self.eval(&m.expr)?
+            self.eval_shaped(&m.expr)?
         };
         for arm in &m.arms {
             let s = arm.pat.span();
             let mut bind = Vec::new();
             let mut tuple_bind = None;
+            let mut ref_binding = false;
             let result = match (&arm.pat, &subject) {
                 (Pat::Wild(_), _) => true,
                 (Pat::Tuple(t), Value::Array(items)) if tuple && t.elems.len() == items.len() => {
@@ -200,7 +201,14 @@ impl Machine<'_> {
                     match (value, &t.elems[0]) {
                         (None, _) => false,
                         (Some(_), Pat::Wild(_)) => true,
+                        (Some(x), Pat::Reference(r)) if subject_kind == Shape::RefOption => {
+                            if !matches!(*r.pat, Pat::Wild(_)) {
+                                bind.push((binding(&r.pat)?, x));
+                            }
+                            true
+                        }
                         (Some(x), p @ Pat::Ident(_)) => {
+                            ref_binding = subject_kind == Shape::RefOption;
                             bind.push((binding(p)?, x));
                             true
                         }
@@ -241,7 +249,11 @@ impl Machine<'_> {
                         value: Value::Int(x),
                         mutable,
                         fixed: false,
-                        shape: Shape::Plain,
+                        shape: if ref_binding {
+                            Shape::Reference
+                        } else {
+                            Shape::Plain
+                        },
                     },
                     s,
                 )?;

@@ -19,7 +19,7 @@ pub(super) enum Shape {
     RefItems,
     RefOption,
     OrderedMap,
-    OrderedSet,
+    OrderedSet(usize),
     EmptyDeque,
     Deque,
     TupleDeque(usize),
@@ -62,7 +62,17 @@ impl Shape {
                 "".into(),
             ),
             Self::OrderedMap => ("record", "キー順のマップ", "BTreeMap", "".into()),
-            Self::OrderedSet => ("cells", "昇順の集合", "BTreeSet", "".into()),
+            Self::OrderedSet(w @ 2..=4) => (
+                "list",
+                "辞書順の集合",
+                match w {
+                    2 => "BTreeSet<(int,int)>",
+                    3 => "BTreeSet<(int,int,int)>",
+                    _ => "BTreeSet<(int,int,int,int)>",
+                },
+                "".into(),
+            ),
+            Self::OrderedSet(_) => ("cells", "昇順の集合", "BTreeSet", "".into()),
             Self::Set => ("cells", "HashSet の重複しない要素", "HashSet", "".into()),
             Self::Tuple(n) => (
                 "record",
@@ -335,10 +345,20 @@ impl Machine<'_> {
                     .map(|k| k.ident.to_string())
                     .collect::<Vec<_>>()
                     .join("::");
+                if c.args.len() == 1
+                    && path.strip_prefix("std::collections::").unwrap_or(&path) == "BTreeSet::from"
+                {
+                    return self.set_from(&c.args[0], btree::width(&p.path)?);
+                }
                 if c.args.is_empty() {
                     match path.strip_prefix("std::collections::").unwrap_or(&path) {
                         "BinaryHeap::new" => return Ok((Value::Array(vec![]), Shape::Heap)),
-                        "BTreeSet::new" => return Ok((Value::Array(vec![]), Shape::OrderedSet)),
+                        "BTreeSet::new" => {
+                            return Ok((
+                                Value::Array(vec![]),
+                                Shape::OrderedSet(btree::width(&p.path)?),
+                            ))
+                        }
                         "BTreeMap::new" => return Ok((Value::Array(vec![]), Shape::OrderedMap)),
                         "HashSet::new" => return Ok((Value::Array(vec![]), Shape::Set)),
                         "HashMap::new" => return Ok((Value::Array(vec![]), Shape::Map)),
@@ -427,7 +447,10 @@ impl Machine<'_> {
         {
             return self.min_pairs(m, &name, unwrap);
         }
-        if matches!(shape, Shape::Heap | Shape::Set | Shape::OrderedSet) {
+        if let Shape::OrderedSet(w) = shape {
+            return self.set_method(m, &name, w, unwrap);
+        }
+        if matches!(shape, Shape::Heap | Shape::Set) {
             return self.extra_method(m, &name, shape, unwrap);
         }
         if matches!(shape, Shape::Map | Shape::OrderedMap) {
@@ -544,6 +567,8 @@ pub(super) fn queue_loop(w: &syn::ExprWhile) -> Option<(&syn::Pat, &syn::ExprMet
         && call.args.is_empty()
         && (call.method == "pop_front"
             || call.method == "pop_back"
+            || call.method == "pop_first"
+            || call.method == "pop_last"
             || call.method == "pop"
             || call.method == "next")
     {

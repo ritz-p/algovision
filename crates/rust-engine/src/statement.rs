@@ -22,6 +22,16 @@ impl Machine<'_> {
             _ => None,
         };
         let (value, mut shape) = self.initializer_with_hint(expr, hint.as_deref())?;
+        if let (Shape::OrderedSet(w), Pat::Type(t)) = (&mut shape, pat) {
+            if let syn::Type::Path(p) = &*t.ty {
+                let declared = btree::width(&p.path)?;
+                if *w == 0 {
+                    *w = declared;
+                } else if declared != 0 && declared != *w {
+                    return Err(err(s, "集合のキーの型が一致しません"));
+                }
+            }
+        }
         if shape.is_deque() {
             if let Pat::Type(t) = pat {
                 if let syn::Type::Path(p) = &*t.ty {
@@ -279,9 +289,15 @@ impl Machine<'_> {
                     return self.priority_loop(w, pat, call, &name);
                 }
                 if !(call.method == "pop" && *shape == Shape::Heap
-                    || call.method != "pop" && shape.is_deque())
+                    || matches!(call.method.to_string().as_str(), "pop_front" | "pop_back")
+                        && shape.is_deque()
+                    || matches!(call.method.to_string().as_str(), "pop_first" | "pop_last")
+                        && matches!(shape, Shape::OrderedSet(_)))
                 {
-                    return Err(err(s, "VecDeque または BinaryHeap の取り出しが必要です"));
+                    return Err(err(
+                        s,
+                        "VecDeque、BTreeSet または BinaryHeap の取り出しが必要です",
+                    ));
                 }
                 self.emit(s, Action::LoopStarted { depth: 1 })?;
                 loop {
@@ -834,6 +850,22 @@ impl Machine<'_> {
                     Value::SomeTuple(row) => algovision_trace::some_tuple_label(&row),
                     Value::Optional(v) => format!("{v:?}"),
                     Value::Outcome(v) => format!("{v:?}"),
+                    Value::Array(a) if matches!(shape, Shape::OrderedSet(_)) => {
+                        let Shape::OrderedSet(w) = shape else {
+                            unreachable!()
+                        };
+                        let rows = a
+                            .chunks(w.max(1))
+                            .map(|r| {
+                                if w == 1 {
+                                    r[0].to_string()
+                                } else {
+                                    tuple_text(r)
+                                }
+                            })
+                            .collect::<Vec<_>>();
+                        format!("{{{}}}", rows.join(", "))
+                    }
                     Value::Array(a) if shape == Shape::Bools => {
                         format!("{:?}", a.iter().map(|x| *x != 0).collect::<Vec<_>>())
                     }

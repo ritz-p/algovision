@@ -1,0 +1,102 @@
+use algovision_trace::Action;
+use rust_engine::execute;
+fn run(body: &str) -> Vec<String> {
+    let src = format!("use std::collections::BTreeSet; fn main(){{{body}}}");
+    execute(&src)
+        .unwrap()
+        .into_iter()
+        .filter_map(|e| match e.action {
+            Action::Output { text } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+#[test]
+fn sorted_unique_and_endpoints() {
+    assert_eq!(
+        run(r#"
+let mut s=BTreeSet::from([5,1,5,2]);
+println!("{s:?} {} {}",*s.get(&2).unwrap(),s.get(&3).is_none());
+let x=s.pop_first();println!("{} {}",x.unwrap(),s.pop_last().unwrap());
+while let Some(n)=s.pop_last(){println!("{n}");}
+println!("{}",s.pop_first().is_none());
+"#),
+        ["{1, 2, 5} 2 true", "1 5", "2", "true"]
+    );
+}
+#[test]
+fn tuple_ranges_lookups_and_draining() {
+    assert_eq!(
+        run(r#"
+let mut s=BTreeSet::from([(2,0),(1,3),(1,2),(1,3)]);
+let key=(2,1);s.insert(key);
+println!("{s:?} {} {}",s.len(),s.contains(&(2,1)));
+let p=s.get(&(1,3));println!("{}",p.unwrap().1);
+for &(x,y) in s.range((1,3)..=(2,0)){println!("{x} {y}");}
+println!("{}",s.range(..(2,1)).next_back().unwrap().0);
+s.remove(&(1,2));
+let (a,b)=s.pop_last().unwrap();println!("{a} {b}");
+while let Some((x,y))=s.pop_first(){println!("{x} {y}");}
+println!("{:?}",s.pop_first().unwrap_or_default());
+"#),
+        [
+            "{(1, 2), (1, 3), (2, 0), (2, 1)} 4 true",
+            "3",
+            "1 3",
+            "2 0",
+            "2",
+            "2 1",
+            "1 3",
+            "2 0",
+            "(0, 0)"
+        ]
+    );
+}
+#[test]
+fn key_width_and_layout() {
+    let events = execute(
+        "use std::collections::BTreeSet;fn main(){let mut s=BTreeSet::new();s.insert((1,2,3));}",
+    )
+    .unwrap();
+    assert!(events
+        .iter()
+        .any(|e| e.layout.as_deref() == Some("setTriples")));
+    assert_eq!(
+        run(
+            r#"let mut s:BTreeSet<(i32,i32)>=BTreeSet::new();s.insert((2,3));println!("{:?}",s.first().unwrap());"#
+        ),
+        ["(2, 3)"]
+    );
+    for body in [
+        "let mut s=BTreeSet::<i32>::new();s.insert((2,3));",
+        "let mut s=BTreeSet::new();s.insert((1,2));s.pop_first();s.insert(1);",
+        "let s=BTreeSet::from([(1,2),3]);",
+        "let s=BTreeSet::from([(1,2)]);s.pop_first();",
+    ] {
+        assert!(execute(&format!(
+            "use std::collections::BTreeSet;fn main(){{{body}}}"
+        ))
+        .is_err());
+    }
+}
+
+#[test]
+fn borrowed_get_keeps_key_and_value_history() {
+    assert_eq!(
+        run(
+            r#"let s=BTreeSet::from([4,2]); if let Some(&x)=s.get(&2){println!("{x}");} if let Some(x)=s.get(&4){println!("{}",*x);}"#
+        ),
+        ["2", "4"]
+    );
+    let trace=execute("use std::collections::BTreeSet;fn main(){let s=BTreeSet::from([(1,2),(3,4)]);let k=(3,4);let got=s.get(&k);}").unwrap();
+    let reads = trace
+        .iter()
+        .filter(|e| matches!(e.action, Action::ArrayRead { .. }))
+        .collect::<Vec<_>>();
+    assert_eq!(reads.len(), 2);
+    for (i, e) in reads.iter().enumerate() {
+        let data = &e.flow.as_ref().unwrap().data;
+        assert_eq!(data.inputs[0].index, Some(2 + i));
+        assert_eq!(data.indices.len(), 1);
+    }
+}

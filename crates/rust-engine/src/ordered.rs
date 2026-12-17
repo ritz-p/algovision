@@ -107,25 +107,36 @@ impl Machine<'_> {
         };
         let s = e.span();
         let shape = &self.variable(&name, s)?.shape;
+        let map = matches!(shape, Shape::OrderedMap | Shape::Map);
         let width = match shape {
             Shape::OrderedMap | Shape::Map => 2,
-            Shape::OrderedSet | Shape::Set => 1,
+            Shape::OrderedSet(w) => (*w).max(1),
+            Shape::Set => 1,
             _ => return Ok(None),
         };
-        if projection.is_some() && width != 2
+        if projection.is_some() && !map
             || range.is_some() && matches!(shape, Shape::Map | Shape::Set)
         {
             return Err(err(s, "コレクションの種類を確認してください"));
         }
+        let key_width = if map { 1 } else { width };
         let (mut lo, mut hi, mut inclusive) = (None, None, false);
         if let Some(r) = range {
             let Expr::Range(r) = r else {
                 return Err(err(s, "範囲が必要です"));
             };
-            lo = r.start.as_deref().map(|v| self.integer(v)).transpose()?;
-            hi = r.end.as_deref().map(|v| self.integer(v)).transpose()?;
+            lo = r
+                .start
+                .as_deref()
+                .map(|v| self.set_key(v, key_width))
+                .transpose()?;
+            hi = r
+                .end
+                .as_deref()
+                .map(|v| self.set_key(v, key_width))
+                .transpose()?;
             inclusive = matches!(r.limits, syn::RangeLimits::Closed(_));
-            if matches!((lo,hi),(Some(a),Some(b)) if a>b) {
+            if matches!((&lo,&hi),(Some(a),Some(b)) if a>b) {
                 return Err(err(s, "範囲の始点が終点を超えています"));
             }
         }
@@ -135,8 +146,11 @@ impl Machine<'_> {
             .chunks_exact(width)
             .enumerate()
             .filter(|(_, r)| {
-                lo.is_none_or(|n| r[0] >= n)
-                    && hi.is_none_or(|n| r[0] < n || inclusive && r[0] == n)
+                let key = &r[..key_width];
+                lo.as_deref().is_none_or(|n| key >= n)
+                    && hi
+                        .as_deref()
+                        .is_none_or(|n| key < n || inclusive && key == n)
             })
             .map(|(i, _)| {
                 let start = i * width;

@@ -291,6 +291,26 @@ impl Machine<'_> {
                     .ok_or_else(|| err(m.span(), "戻り値がありません"));
             }
             match m.method.to_string().as_str() {
+                "get" | "pop_first" | "pop_last"
+                    if ident(&m.receiver).is_ok_and(|n| {
+                        self.variable(&n, m.span())
+                            .is_ok_and(|v| matches!(v.shape, Shape::OrderedSet(_)))
+                    }) =>
+                {
+                    let name = ident(&m.receiver)?;
+                    if let (Some(out), Shape::OrderedSet(w)) =
+                        (shape, &self.variable(&name, m.span())?.shape)
+                    {
+                        if *w > 1 {
+                            *out = Shape::TupleOption(*w)
+                        } else if m.method == "get" {
+                            *out = Shape::RefOption
+                        }
+                    }
+                    return self
+                        .container_method(m, false)?
+                        .ok_or_else(|| err(m.span(), "集合の要素が必要です"));
+                }
                 "or_insert" | "or_default" => {
                     let (name, index) = self.entry_slot(m)?;
                     return self.iter_read(&name, index, m.span()).map(Value::Int);
@@ -324,8 +344,13 @@ impl Machine<'_> {
                         if items.width == 1
                             && (items.borrowed || matches!(&*m.receiver, Expr::Path(_)))
                         {
-                            if let Some(dest) = shape {
+                            if let Some(dest) = shape.as_deref_mut() {
                                 *dest = Shape::RefOption;
+                            }
+                        }
+                        if row.is_none() && items.width > 1 {
+                            if let Some(dest) = shape.as_deref_mut() {
+                                *dest = Shape::TupleOption(items.width);
                             }
                         }
                         let row = row
@@ -583,6 +608,7 @@ impl Machine<'_> {
                     | Shape::Tuples
                     | Shape::Deque
                     | Shape::EmptyDeque
+                    | Shape::OrderedSet(_)
                     | Shape::TupleDeque(_)
                     | Shape::TupleVec(_)
                     | Shape::TupleOption(_)
@@ -881,7 +907,7 @@ impl Machine<'_> {
             Expr::MethodCall(m)
                 if m.method == "is_empty"
                     || m.method == "contains_key"
-                    || matches!(&*m.receiver,Expr::Path(_) if matches!(self.variable(&ident(&m.receiver)?,s)?.shape,Shape::OrderedMap|Shape::OrderedSet|Shape::Map|Shape::Heap|Shape::MinPairs|Shape::Set|Shape::Record(_))) =>
+                    || matches!(&*m.receiver,Expr::Path(_) if matches!(self.variable(&ident(&m.receiver)?,s)?.shape,Shape::OrderedMap|Shape::OrderedSet(_)|Shape::Map|Shape::Heap|Shape::MinPairs|Shape::Set|Shape::Record(_))) =>
             {
                 self.container_method(m, false)?
                     .ok_or_else(|| err(s, "値を返す操作が必要です"))

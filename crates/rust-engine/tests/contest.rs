@@ -24,6 +24,39 @@ fn vector_record_methods_preserve_length_changes() {
     }
 }
 #[test]
+fn shadowed_record_initializers_use_the_outer_fields() {
+    verify(
+        r#"struct S { a: Vec<i32>, b: Vec<i32> }
+        fn main() {
+            let s = S { a: vec![1], b: vec![2] };
+            {
+                let mut s = S { a: s.b.clone(), b: s.a.clone() };
+                s.a.push(3);
+                println!("{:?} {:?}", s.a, s.b);
+            }
+            println!("{:?} {:?}", s.a, s.b);
+        }"#,
+        "",
+        "[2, 3] [1]\n[1] [2]",
+    );
+}
+#[test]
+fn weighted_rows_iterate_by_edge() {
+    verify(
+        r#"fn main() {
+            let mut g = vec![vec![]; 2];
+            g[0].push((1, 7));
+            g[0].push((0, 4));
+            for row in &g {
+                println!("{} {:?}", row.len(), row);
+                for &(to, cost) in row { println!("{} {}", to, cost); }
+            }
+        }"#,
+        "",
+        "2 [(1, 7), (0, 4)]\n1 7\n0 4\n0 []",
+    );
+}
+#[test]
 fn typed_vector_record_bindings() {
     verify(
         r#"struct S { data: Vec<i32> }

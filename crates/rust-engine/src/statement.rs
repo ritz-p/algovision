@@ -3,6 +3,58 @@ use crate::eval::{args, int, math};
 use syn::{BinOp, Stmt};
 
 impl Machine<'_> {
+    fn prepare_local(&mut self, pat: &Pat, expr: &Expr, s: Span) -> Result<(String, Variable)> {
+        let (name, mutable) = binding(pat)?;
+        let fixed = match expr {
+            Expr::Array(_) | Expr::Repeat(_) => true,
+            Expr::Path(p) if p.path.is_ident("None") => false,
+            Expr::MethodCall(m) if m.method == "clone" => {
+                self.variable(&ident(clone_source(&m.receiver))?, s)?.fixed
+            }
+            Expr::Path(_) => self.variable(&ident(expr)?, s)?.fixed,
+            _ => false,
+        };
+        self.pending = flow::expression(expr);
+        let (value, shape) = if let Some(value) = self.io_local(expr, pat)? {
+            (value, Shape::Plain)
+        } else {
+            self.initializer(expr)?
+        };
+        if shape == Shape::Chars
+            && matches!(value, Value::Array(_))
+            && matches!(pat, Pat::Type(t) if !eval::char_vec_type(&t.ty))
+        {
+            return Err(err(s, "文字配列の型には Vec<char> を指定してください"));
+        }
+        if matches!(expr, Expr::Path(_))
+            && !fixed
+            && shape == Shape::Plain
+            && matches!(
+                value,
+                Value::Text(_) | Value::Array(_) | Value::Matrix { .. }
+            )
+        {
+            let src = ident(expr)?;
+            if self.variable(&src, s)?.shape == Shape::Plain {
+                let owner = self.frames[self.base..]
+                    .iter_mut()
+                    .rev()
+                    .find(|f| f.vars.contains_key(&src))
+                    .unwrap();
+                owner.moved.insert(src.clone());
+                self.pending.moved = Some((src, owner.id));
+            }
+        }
+        Ok((
+            name,
+            Variable {
+                value,
+                mutable,
+                fixed,
+                shape,
+            },
+        ))
+    }
     pub fn block(&mut self, b: &syn::Block, tail: bool) -> Result<()> {
         self.statements(&b.stmts, tail)
     }
@@ -19,6 +71,29 @@ impl Machine<'_> {
                         .filter(|i| i.diverge.is_none())
                         .ok_or_else(|| err(s, "未対応: let には初期値を指定してください"))?;
                     if let Pat::TupleStruct(t) = &l.pat {
+                        if t.path.is_ident("__av_vec_fields") {
+                            let Expr::Tuple(values) = &*init.expr else {
+                                return Err(err(s, "フィールドの初期値が必要です"));
+                            };
+                            if values.elems.len() != t.elems.len() {
+                                return Err(err(s, "フィールド数が一致しません"));
+                            }
+                            let mut staged = Vec::new();
+                            for (pat, expr) in t.elems.iter().zip(&values.elems) {
+                                let (name, variable) = self.prepare_local(pat, expr, pat.span())?;
+                                staged.push((
+                                    name,
+                                    variable,
+                                    pat.span(),
+                                    std::mem::take(&mut self.pending),
+                                ));
+                            }
+                            for (name, variable, span, inputs) in staged {
+                                self.pending = inputs;
+                                self.bind_local(name, variable, span)?;
+                            }
+                            continue;
+                        }
                         if t.path.is_ident("Reverse") && t.elems.len() == 1 {
                             if let Pat::Tuple(pattern) = &t.elems[0] {
                                 let (Value::Array(pair), Shape::Tuple(2)) =
@@ -44,57 +119,8 @@ impl Machine<'_> {
                         self.unpack(pattern, &values)?;
                         continue;
                     }
-                    let (name, mutable) = binding(&l.pat)?;
-                    let fixed = match &*init.expr {
-                        Expr::Array(_) | Expr::Repeat(_) => true,
-                        Expr::Path(p) if p.path.is_ident("None") => false,
-                        Expr::MethodCall(m) if m.method == "clone" => {
-                            self.variable(&ident(clone_source(&m.receiver))?, s)?.fixed
-                        }
-                        Expr::Path(_) => self.variable(&ident(&init.expr)?, s)?.fixed,
-                        _ => false,
-                    };
-                    self.pending = flow::expression(&init.expr);
-                    let (value, shape) = if let Some(value) = self.io_local(&init.expr, &l.pat)? {
-                        (value, Shape::Plain)
-                    } else {
-                        self.initializer(&init.expr)?
-                    };
-                    if shape == Shape::Chars
-                        && matches!(value, Value::Array(_))
-                        && matches!(&l.pat, Pat::Type(t) if !eval::char_vec_type(&t.ty))
-                    {
-                        return Err(err(s, "文字配列の型には Vec<char> を指定してください"));
-                    }
-                    if matches!(&*init.expr, Expr::Path(_))
-                        && !fixed
-                        && shape == Shape::Plain
-                        && matches!(
-                            value,
-                            Value::Text(_) | Value::Array(_) | Value::Matrix { .. }
-                        )
-                    {
-                        let src = ident(&init.expr)?;
-                        if self.variable(&src, s)?.shape == Shape::Plain {
-                            let owner = self.frames[self.base..]
-                                .iter_mut()
-                                .rev()
-                                .find(|f| f.vars.contains_key(&src))
-                                .unwrap();
-                            owner.moved.insert(src.clone());
-                            self.pending.moved = Some((src, owner.id));
-                        }
-                    }
-                    self.bind_local(
-                        name,
-                        Variable {
-                            value,
-                            mutable,
-                            fixed,
-                            shape,
-                        },
-                        s,
-                    )?
+                    let (name, variable) = self.prepare_local(&l.pat, &init.expr, s)?;
+                    self.bind_local(name, variable, s)?
                 }
                 Stmt::Expr(e, semi) => {
                     self.statement(e, tail && semi.is_none() && index + 1 == stmts.len())?

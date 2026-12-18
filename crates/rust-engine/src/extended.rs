@@ -500,8 +500,16 @@ impl Machine<'_> {
             );
         let typed =
             ordinary && matches!(self.variable(&name, s)?.shape, Shape::Chars | Shape::Bools);
-        if (tuple || compound) && !matches!(stages.last(),Some((op,..)) if op=="map") {
+        if tuple && !matches!(stages.last(),Some((op,..)) if op=="map") {
             return Err(err(s, "タプル列には map で変換を指定してください"));
+        }
+        if compound
+            && (stages.is_empty()
+                || !stages
+                    .iter()
+                    .any(|(op, ..)| matches!(op.as_str(), "map" | "filter_map")))
+        {
+            return Err(err(s, "複合型には map で整数への変換を指定してください"));
         }
         if typed && !stages.iter().any(|(op, ..)| op == "map") && m.method != "count" {
             return Err(err(s, "整数への変換が必要です"));
@@ -569,7 +577,7 @@ impl Machine<'_> {
                 if *skipped {
                     continue;
                 }
-                if std::mem::take(&mut compound_item) {
+                if compound_item {
                     self.bind_composite_item(&name, i, &c.inputs[0], borrowed, s)?;
                 } else if let Some(values) = pair.take() {
                     self.push_pair(&c.inputs[0], values)?;
@@ -593,6 +601,7 @@ impl Machine<'_> {
                 if op == "map" || op == "filter_map" {
                     borrowed = false;
                     typed_item = false;
+                    compound_item = false;
                 }
                 if op == "filter_map" {
                     let Value::Optional(item) = value else {

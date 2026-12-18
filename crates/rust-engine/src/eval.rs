@@ -301,7 +301,11 @@ impl Machine<'_> {
         if let Expr::MethodCall(m) = e {
             if let Some(value) = self.composite_method(m)? {
                 if let Some(out) = shape {
-                    *out = composite::item_kind(&value);
+                    *out = if m.method == "get" {
+                        Shape::RefOption
+                    } else {
+                        composite::item_kind(&value)
+                    };
                 }
                 return Ok(value);
             }

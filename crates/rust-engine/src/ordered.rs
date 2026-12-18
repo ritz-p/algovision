@@ -83,7 +83,7 @@ impl Machine<'_> {
                 return Err(bad());
             }
             let len = c.items.len();
-            let i = composite_ops::put(&mut c.items, key, Value::Int(init), false, s)?;
+            let (i, _) = composite_ops::put(&mut c.items, key, Value::Int(init), false, s)?;
             if len != c.items.len() {
                 self.commit_composite(&name, s)?;
             }

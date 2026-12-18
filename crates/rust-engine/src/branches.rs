@@ -32,7 +32,11 @@ impl Machine<'_> {
                             self.eval(&m.args[0])?;
                         }
                         if let Some(out) = dest {
-                            *out = composite::item_kind(&value);
+                            *out = if kind == Shape::RefOption {
+                                Shape::Reference
+                            } else {
+                                composite::item_kind(&value)
+                            };
                         }
                         Ok(value)
                     }
@@ -301,7 +305,7 @@ impl Machine<'_> {
             });
             let bound = !bind.is_empty() || tuple_bind.is_some() || composite_bind.is_some();
             if let Some((pat, value)) = composite_bind {
-                self.bind_composite(pat, value, false, false)?;
+                self.bind_composite(pat, value, subject_kind == Shape::RefOption, false)?;
             }
             if let Some(((name, mutable), row)) = tuple_bind {
                 self.declare(

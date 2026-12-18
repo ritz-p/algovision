@@ -39,10 +39,25 @@ pub enum Form {
     Map,
     Some,
 }
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Composite {
     pub form: Form,
     pub items: Vec<Value>,
+}
+impl PartialEq for Composite {
+    fn eq(&self, other: &Self) -> bool {
+        if self.form != other.form || self.items.len() != other.items.len() {
+            return false;
+        }
+        match self.form {
+            Form::Set => self.items.iter().all(|item| other.items.contains(item)),
+            Form::Map => self
+                .items
+                .chunks(2)
+                .all(|pair| other.items.chunks(2).any(|p| p == pair)),
+            _ => self.items == other.items,
+        }
+    }
 }
 impl Composite {
     pub fn display(&self) -> String {

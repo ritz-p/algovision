@@ -591,7 +591,7 @@ impl Machine<'_> {
             } else if matches!(var.value, Value::Optional(None))
                 && matches!(rhs_shape, Shape::TupleOption(_) | Shape::RefTupleOption(_))
             {
-                var.shape = rhs_shape;
+                var.shape = rhs_shape.clone();
             }
             let tuple_option = matches!(
                 (&var.value, &value),
@@ -601,6 +601,19 @@ impl Machine<'_> {
             if !tuple_option && std::mem::discriminant(&var.value) != std::mem::discriminant(&value)
             {
                 return Err(err(s, "代入する値の型が異なります"));
+            }
+            if matches!((&var.value, &value), (Value::Array(_), Value::Array(_)))
+                && (var.shape == Shape::Chars || rhs_shape == Shape::Chars)
+                && var.shape != rhs_shape
+            {
+                if var.shape == Shape::Plain
+                    && !var.fixed
+                    && matches!(&var.value,Value::Array(v) if v.is_empty())
+                {
+                    var.shape = Shape::Chars;
+                } else {
+                    return Err(err(s, "文字配列の型が一致しません"));
+                }
             }
             if let (Value::Array(a), Value::Array(b)) = (&var.value, &value) {
                 if var.fixed && a.len() != b.len() {
@@ -645,7 +658,7 @@ impl Machine<'_> {
         let shape = &self.variable(&name, s)?.shape;
         let tuple_push = m.method == "push"
             && m.args.len() == 1
-            && matches!(shape, Shape::TupleVec(_) | Shape::Plain);
+            && matches!(shape, Shape::TupleVec(_) | Shape::Plain | Shape::Chars);
         if matches!(shape, Shape::Plain | Shape::Reference | Shape::Chars)
             && m.args.is_empty()
             && matches!(
@@ -729,6 +742,19 @@ impl Machine<'_> {
                 let (v, kind) = self.initializer(arg)?;
                 if let (Value::Array(row), Shape::Tuple(_)) = (&v, kind) {
                     return self.push_tuple(name, row.clone(), false, s);
+                }
+                if let Value::Character(ch) = v {
+                    let var = self.writable(&name, s)?;
+                    if var.fixed
+                        || !(var.shape == Shape::Chars
+                            || var.shape == Shape::Plain
+                                && matches!(&var.value,Value::Array(a) if a.is_empty()))
+                    {
+                        return Err(err(s, "文字の Vec が必要です"));
+                    }
+                    var.shape = Shape::Chars;
+                    params.push(ch as i128);
+                    continue;
                 }
                 if self.variable(&name, s)?.shape != Shape::Plain {
                     return Err(err(s, "整数タプルが必要です"));

@@ -145,6 +145,7 @@ impl Machine<'_> {
                 a.partial_cmp(c).ok_or_else(|| err(s, "比較できません"))? as i128,
                 0,
             ),
+            (Value::Optional(a), Value::Optional(c)) if comparison => (a.cmp(c) as i128, 0),
             (Value::Character(a), Value::Character(c)) if comparison => (*a as i128, *c as i128),
             (Value::Text(a), Value::Text(c)) if comparison => (a.cmp(c) as i128, 0),
             (Value::Int(a), Value::Int(c)) => (*a, *c),
@@ -294,6 +295,9 @@ impl Machine<'_> {
         mut shape: Option<&mut Shape>,
     ) -> Result<Value> {
         if let Expr::MethodCall(m) = e {
+            if let Some(value) = self.character_method(m, hint, shape.as_deref_mut())? {
+                return Ok(value);
+            }
             if let Some(call) = self.record_call(m) {
                 return self.call_value(&call, shape);
             }
@@ -449,6 +453,7 @@ impl Machine<'_> {
                 }
                 let v = match self.eval(&c.expr)? {
                     Value::Bool(flag) => return Ok(Value::Int(i128::from(flag))),
+                    Value::Character(c) => c as i128,
                     Value::Int(v) => v,
                     Value::Float(f) => return numeric::cast_float(f, &c.ty, s),
                     _ => return Err(err(s, "整数または bool が必要です")),
@@ -471,38 +476,6 @@ impl Machine<'_> {
                     return Err(err(s, "整数の範囲超過です"));
                 }
                 Ok(Value::Int(n))
-            }
-            Expr::MethodCall(m)
-                if m.method == "collect"
-                    && m.args.is_empty()
-                    && matches!(&*m.receiver, Expr::MethodCall(c) if c.method == "chars") =>
-            {
-                let Expr::MethodCall(c) = &*m.receiver else {
-                    unreachable!()
-                };
-                if let Some(args) = &m.turbofish {
-                    let valid = args.args.len() == 1
-                        && matches!(args.args.first(), Some(syn::GenericArgument::Type(t)) if char_vec_type(t));
-                    if !valid {
-                        return Err(err(s, "chars() の収集先には Vec<char> を指定してください"));
-                    }
-                }
-                let text = self.chars(c)?;
-                let data: Vec<i128> = text
-                    .chars()
-                    .take(self.array_limit() + 1)
-                    .map(|c| c as i128)
-                    .collect();
-                if data.len() > self.array_limit() {
-                    return Err(err(
-                        s,
-                        format!("文字配列は {} 要素までです", self.array_label()),
-                    ));
-                }
-                if let Some(out) = shape {
-                    *out = Shape::Chars;
-                }
-                Ok(Value::Array(data))
             }
             Expr::Lit(l) => match &l.lit {
                 Lit::Float(f) => numeric::float(f.base10_parse().map_err(syntax)?, s),
@@ -803,7 +776,7 @@ impl Machine<'_> {
                         | "err"
                         | "unwrap_err"
                 ) && !(m.method == "unwrap"
-                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"map"|"map_err"|"and_then"|"find"|"reduce"|"ok"|"ok_or"|"err"|"min"|"max"|"first"|"last"|"next"|"next_back"|"first_key_value"|"last_key_value"|"binary_search"|"binary_search_by"|"binary_search_by_key"))) =>
+                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"nth"|"to_digit"|"map"|"map_err"|"and_then"|"find"|"reduce"|"ok"|"ok_or"|"err"|"min"|"max"|"first"|"last"|"next"|"next_back"|"first_key_value"|"last_key_value"|"binary_search"|"binary_search_by"|"binary_search_by_key"))) =>
             {
                 let value = self.variant_method(m, shape.as_deref_mut())?;
                 if let (Value::Array(row), Some(out)) = (&value, shape) {

@@ -21,6 +21,24 @@ impl Machine<'_> {
             return Err(err(s, "引数が正しくありません"));
         }
         let (v, kind) = self.eval_shaped(&m.receiver)?;
+        if let (Shape::CharOption, Value::Optional(ch)) = (&kind, &v) {
+            let fallback = match op.as_str() {
+                "unwrap_or" => match self.eval(&m.args[0])? {
+                    Value::Character(c) => Some(c),
+                    _ => return Err(err(s, "文字が必要です")),
+                },
+                "unwrap_or_default" => Some(char::default()),
+                _ => None,
+            };
+            if op == "unwrap" || fallback.is_some() {
+                return match ch {
+                    Some(x) => eval::character(*x, s),
+                    None => fallback
+                        .map(Value::Character)
+                        .ok_or_else(|| err(s, "文字がありません")),
+                };
+            }
+        }
         if op == "unwrap" {
             if let Some(dest) = dest {
                 match kind {
@@ -257,7 +275,11 @@ impl Machine<'_> {
                 self.declare(
                     name,
                     Variable {
-                        value: Value::Int(x),
+                        value: if subject_kind == Shape::CharOption {
+                            eval::character(x, s)?
+                        } else {
+                            Value::Int(x)
+                        },
                         mutable,
                         fixed: false,
                         shape: if ref_binding {

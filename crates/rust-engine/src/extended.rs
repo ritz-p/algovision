@@ -215,9 +215,9 @@ impl Machine<'_> {
             }
             lo * width..hi * width
         } else {
-            if var.shape == Shape::Bools {
+            if matches!(var.shape, Shape::Bools | Shape::Chars) {
                 if let Some(dest) = shape {
-                    *dest = Shape::Bools;
+                    *dest = var.shape.clone();
                 }
             }
             lo..hi

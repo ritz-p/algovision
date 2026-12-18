@@ -14,6 +14,7 @@ mod syntax_ext;
 mod vector_record;
 use containers::Shape;
 mod algorithms;
+mod characters;
 mod collection;
 mod eval;
 mod extended;

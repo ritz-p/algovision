@@ -367,3 +367,7 @@ fn main() {
 ### 数値
 
 `usize::MAX`、`i64::MAX`、`1usize << 60` を整数のまま計算します。usize / isize は 64 ビットです。有限の f64 スカラーはリテラル、標準入力、四則演算、剰余、比較、整数との as 変換、sqrt / powi / powf / hypot / abs / floor / ceil / round / sin / cos / tan、`{:.3}` などの出力に対応します。NaN・無限大は診断で停止します。f32 や小数の配列、任意の関数シグネチャは対象外です。ウォッチ式など JavaScript 上の整数計算には安全な整数範囲の制限があります。
+
+### 文字の部分列と再結合
+
+文字配列の `let part = &s[l..r];` は文字の型を保ちます。`part.iter().rev().collect::<String>()` は文字列、`part.iter().copied().collect::<Vec<char>>()` は文字配列を作ります。文字列には `chars().nth(i)`、文字には `as u32` や `to_digit(10)` が使えます。文字の Vec には `push('猫')` で追加できます。文字配列の添字は文字単位、String の範囲は UTF-8 のバイト単位です。

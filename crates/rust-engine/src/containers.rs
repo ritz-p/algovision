@@ -9,6 +9,7 @@ pub(super) enum Shape {
     Lines,
     LineResult,
     Chars,
+    CharOption,
     Bools,
     Pairs,
     Tuples,

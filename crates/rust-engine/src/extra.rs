@@ -164,7 +164,7 @@ impl Machine<'_> {
         }
     }
     // Numeric pipelines must not treat character codes or tuple fields as integers.
-    fn iteration(&mut self, e: &Expr, allow_non_numeric: bool) -> Result<Iteration> {
+    pub(super) fn iteration(&mut self, e: &Expr, allow_non_numeric: bool) -> Result<Iteration> {
         let (mut current, indexed) = Self::split_enumerate(e);
         let mut borrowed = false;
         let mut copied = false;

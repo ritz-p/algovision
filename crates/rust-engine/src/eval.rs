@@ -296,14 +296,14 @@ impl Machine<'_> {
         mut shape: Option<&mut Shape>,
     ) -> Result<Value> {
         if let Expr::MethodCall(m) = e {
-            if let Some(value) = self.range_method(m, shape.as_deref_mut())? {
+            if let Some(call) = self.record_call(m) {
+                return self.call_value(&call, shape);
+            }
+            if let Some(value) = self.range_method(m, hint, shape.as_deref_mut())? {
                 return Ok(value);
             }
             if let Some(value) = self.character_method(m, hint, shape.as_deref_mut())? {
                 return Ok(value);
-            }
-            if let Some(call) = self.record_call(m) {
-                return self.call_value(&call, shape);
             }
             match m.method.to_string().as_str() {
                 "pop"

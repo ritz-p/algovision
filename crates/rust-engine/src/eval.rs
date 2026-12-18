@@ -149,6 +149,13 @@ impl Machine<'_> {
             (Value::Composite(a), Value::Composite(c)) if matches!(b.op, B::Eq(_) | B::Ne(_)) => {
                 (i128::from(a != c), 0)
             }
+            (Value::Composite(c), Value::Optional(n))
+            | (Value::Optional(n), Value::Composite(c))
+                if c.form == Form::Some && matches!(b.op, B::Eq(_) | B::Ne(_)) =>
+            {
+                let equal = matches!((c.items.as_slice(),n),([Value::Int(x)],Some(y)) if x==y);
+                (i128::from(!equal), 0)
+            }
             (Value::Optional(a), Value::Optional(c)) if comparison => (a.cmp(c) as i128, 0),
             (Value::Character(a), Value::Character(c)) if comparison => (*a as i128, *c as i128),
             (Value::Text(a), Value::Text(c)) if comparison => (a.cmp(c) as i128, 0),
@@ -303,6 +310,8 @@ impl Machine<'_> {
                 if let Some(out) = shape {
                     *out = if m.method == "get" {
                         Shape::RefOption
+                    } else if matches!(value, Value::Optional(None)) {
+                        Shape::Composite
                     } else {
                         composite::item_kind(&value)
                     };
@@ -862,6 +871,21 @@ impl Machine<'_> {
                     if let Value::Array(row) = value {
                         return Ok(Value::SomeTuple(row));
                     }
+                }
+                if ident(&c.func)? == "Some"
+                    && matches!(
+                        value,
+                        Value::Character(_)
+                            | Value::Bool(_)
+                            | Value::Text(_)
+                            | Value::Float(_)
+                            | Value::Composite(_)
+                    )
+                {
+                    if let Some(out) = shape {
+                        *out = Shape::Composite;
+                    }
+                    return Ok(composite::group(Form::Some, vec![value]));
                 }
                 let v = int(value, s)?;
                 Ok(match ident(&c.func)?.as_str() {

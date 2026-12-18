@@ -156,3 +156,53 @@ fn map_overwrite_lookup_and_unordered_equality() {
         "1\n2\ntrue true\ntrue\n",
     );
 }
+
+#[test]
+fn composite_option_checks_patterns_before_binding() {
+    check(
+        r#"use std::collections::{HashMap,VecDeque};
+fn main(){
+    let mut m=HashMap::new();m.insert('a',1);
+    match m.get(&'a'){Some(&2)=>println!("bad"),Some(&1)=>println!("borrowed"),_=>{}}
+    match m.remove(&'a'){Some(2)=>println!("bad"),Some(1)=>println!("hit"),_=>{}}
+    m.insert('a',5);
+    match m.remove(&'a'){Some(1..=3)=>println!("bad"),_=>println!("miss")}
+    let mut q=VecDeque::new();q.push_back(('猫',2));
+    match q.pop_front(){Some((x,3))=>println!("{x}"),Some(('猫',n))=>println!("{n}"),_=>{}}
+}"#,
+        "",
+        "borrowed\nhit\nmiss\n2\n",
+    );
+}
+#[test]
+fn missing_composite_entries_use_typed_defaults() {
+    check(
+        r#"use std::collections::{HashMap,VecDeque};
+fn main(){
+    let mut m=HashMap::new();m.insert('a','b');
+    let missing=m.remove(&'z');
+    println!("{} {} {}",missing.unwrap_or('x'),m.remove(&'z').unwrap_or('y'),m.remove(&'a').unwrap_or('z'));
+    let mut words=HashMap::new();words.insert(1,String::from("word"));
+    println!("{}",words.remove(&2).unwrap_or(String::from("empty")));
+    let mut q=VecDeque::new();q.push_back(('a',1));q.pop_front();
+    let (ch,n)=q.pop_front().unwrap_or(('b',2));println!("{ch} {n}");
+}"#,
+        "",
+        "x y b\nempty\nb 2\n",
+    );
+}
+#[test]
+fn composite_option_equality_in_both_orders() {
+    check(
+        r#"use std::collections::HashMap;
+fn main(){
+    let mut m=HashMap::new();m.insert('a',1);
+    println!("{}",Some(1)==m.insert('a',2));
+    let old=m.remove(&'a');
+    println!("{} {} {} {}",old==Some(2),Some(3)!=old,old!=None,None==m.remove(&'a'));
+    let mut c=HashMap::new();c.insert(1,'x');println!("{}",c.remove(&1)==Some('x'));
+}"#,
+        "",
+        "true\ntrue true true true\ntrue\n",
+    );
+}

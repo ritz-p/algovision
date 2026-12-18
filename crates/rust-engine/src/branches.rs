@@ -21,6 +21,24 @@ impl Machine<'_> {
             return Err(err(s, "引数が正しくありません"));
         }
         let (v, kind) = self.eval_shaped(&m.receiver)?;
+        // Composite containers return the same None value as integer options.
+        // Keep the shape of an explicit fallback, including borrowed lookups.
+        if op == "unwrap_or"
+            && matches!(v, Value::Optional(None))
+            && matches!(kind, Shape::Composite | Shape::RefOption)
+        {
+            let borrowed = kind == Shape::RefOption;
+            let arg = if borrowed {
+                composite::inner(&m.args[0])
+            } else {
+                &m.args[0]
+            };
+            let (fallback, layout) = self.initializer(arg)?;
+            if let Some(out) = dest {
+                *out = if borrowed { Shape::Reference } else { layout };
+            }
+            return Ok(fallback);
+        }
         if let Value::Composite(c) = &v {
             if c.form == Form::Some {
                 return match op.as_str() {
@@ -29,7 +47,15 @@ impl Machine<'_> {
                     "unwrap" | "unwrap_or_default" | "unwrap_or" => {
                         let value = c.items[0].clone();
                         if op == "unwrap_or" {
-                            self.eval(&m.args[0])?;
+                            let arg = if kind == Shape::RefOption {
+                                composite::inner(&m.args[0])
+                            } else {
+                                &m.args[0]
+                            };
+                            let fallback = self.typed_value(arg)?;
+                            if !composite::same_kind(&value, &fallback) {
+                                return Err(err(s, "Option の要素型が異なります"));
+                            }
                         }
                         if let Some(out) = dest {
                             *out = if kind == Shape::RefOption {
@@ -151,6 +177,38 @@ impl Machine<'_> {
             .ok_or_else(|| err(s, "None / Err を unwrap できません"))
     }
 
+    // Test the whole payload before creating any bindings. A literal in a
+    // tuple can disqualify the arm even after earlier fields have matched.
+    fn payload_matches<'p>(
+        &mut self,
+        pat: &'p Pat,
+        value: &Value,
+        borrowed: bool,
+        bindings: &mut Vec<(&'p Pat, Value, bool)>,
+    ) -> Result<bool> {
+        match (pat, value) {
+            (Pat::Wild(_), _) => Ok(true),
+            (Pat::Ident(_), _) => {
+                bindings.push((pat, value.clone(), borrowed));
+                Ok(true)
+            }
+            (Pat::Reference(r), v) => self.payload_matches(&r.pat, v, false, bindings),
+            (Pat::Tuple(t), Value::Composite(c))
+                if c.form == Form::Tuple && c.items.len() == t.elems.len() =>
+            {
+                for (p, v) in t.elems.iter().zip(&c.items) {
+                    if !self.payload_matches(p, v, borrowed, bindings)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            (_, Value::Int(n)) => self.integer_pattern(pat, *n),
+            (Pat::Lit(l), v) => Ok(self.eval(&Expr::Lit(l.clone()))? == *v),
+            _ => Err(err(pat.span(), "未対応の Option パターンです")),
+        }
+    }
+
     // None denotes a value context. Statement arms inherit the function's tail position.
     fn integer_pattern(&mut self, pat: &Pat, value: i128) -> Result<bool> {
         match pat {
@@ -202,7 +260,7 @@ impl Machine<'_> {
             let mut bind = Vec::new();
             let mut tuple_bind = None;
             let mut ref_binding = false;
-            let mut composite_bind = None;
+            let mut composite_bind = vec![];
             let result = match (&arm.pat, &subject) {
                 (Pat::Wild(_), _) => true,
                 (Pat::Ident(id), Value::Composite(c))
@@ -213,8 +271,12 @@ impl Machine<'_> {
                 (Pat::TupleStruct(t), Value::Composite(c))
                     if t.path.is_ident("Some") && t.elems.len() == 1 && c.form == Form::Some =>
                 {
-                    composite_bind = Some((&t.elems[0], c.items[0].clone()));
-                    true
+                    self.payload_matches(
+                        &t.elems[0],
+                        &c.items[0],
+                        subject_kind == Shape::RefOption,
+                        &mut composite_bind,
+                    )?
                 }
                 (Pat::Tuple(t), Value::Array(items)) if tuple && t.elems.len() == items.len() => {
                     ref_binding = matches!(subject_kind, Shape::RefTuple(_));
@@ -303,9 +365,9 @@ impl Machine<'_> {
                 id,
                 ..Default::default()
             });
-            let bound = !bind.is_empty() || tuple_bind.is_some() || composite_bind.is_some();
-            if let Some((pat, value)) = composite_bind {
-                self.bind_composite(pat, value, subject_kind == Shape::RefOption, false)?;
+            let bound = !bind.is_empty() || tuple_bind.is_some() || !composite_bind.is_empty();
+            for (pat, value, borrowed) in composite_bind {
+                self.bind_composite(pat, value, borrowed, false)?;
             }
             if let Some(((name, mutable), row)) = tuple_bind {
                 self.declare(

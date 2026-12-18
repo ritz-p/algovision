@@ -168,3 +168,50 @@ fn child_vector_mismatches_are_rejected() {
         );
     }
 }
+
+#[test]
+fn empty_char_and_bool_grids_keep_offsets_and_element_types() {
+    check(
+        r#"fn chars(g:Vec<Vec<char>>)->usize{g.len()}
+fn flags(g:Vec<Vec<bool>>)->usize{g.len()}
+fn make()->Vec<Vec<char>>{vec![vec![];3]}
+fn mark(g:&mut Vec<Vec<bool>>){g[1].push(false);g[1][0]=true;}
+fn main(){
+    println!("{} {}",chars(vec![vec![];2]),flags(vec![vec![];2]));
+    let mut c=make();c[2].push('猫');println!("{} {} {}",c.len(),c[1].len(),c[2][0]);
+    let mut b=vec![vec![];3];mark(&mut b);
+    println!("{} {} {b:?}",b.len(),b[1][0]);
+    for x in b[1].iter().rev(){println!("{}",*x);}
+}"#,
+        "",
+        "2 2\n3 0 猫\n3 true [[], [true], []]\ntrue\n",
+    );
+    assert!(execute(
+        "fn f(g:Vec<Vec<char>>){}fn main(){let mut g=vec![vec![];2];g[1].push(1);f(g);}"
+    )
+    .is_err());
+    assert!(execute(
+        "fn f(g:Vec<Vec<bool>>){}fn main(){let mut g=vec![vec![];2];g[1].push('x');f(g);}"
+    )
+    .is_err());
+}
+
+#[test]
+fn vectors_extracted_from_maps_cross_function_boundaries() {
+    check(
+        r#"use std::collections::HashMap;
+fn chars()->Vec<char>{let mut m=HashMap::new();m.insert('x',vec!['猫']);m[&'x'].clone()}
+fn first(v:Vec<char>)->char{v[0]}
+fn flags(m:&HashMap<char,Vec<bool>>)->Vec<bool>{m[&'x'].clone()}
+fn invert(mut v:Vec<bool>)->Vec<bool>{v[0]=!v[0];v}
+fn main(){
+    let mut m=HashMap::new();m.insert('x',vec![true]);
+    let b=invert(m[&'x'].clone());let orig=flags(&m);
+    let mut c=HashMap::new();c.insert('y',vec!['a']);
+    println!("{} {} {} {}",first(chars()),first(c[&'y'].clone()),b[0],orig[0]);
+}"#,
+        "",
+        "猫 a false true\n",
+    );
+    assert!(execute("use std::collections::HashMap;fn f()->Vec<char>{let mut m=HashMap::new();m.insert('x',vec![true]);m[&'x'].clone()}fn main(){let a=f();}").is_err());
+}

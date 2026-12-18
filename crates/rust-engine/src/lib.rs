@@ -273,7 +273,7 @@ impl Machine<'_> {
             layout: match &a {
                 _ if inline => Some("inline".into()),
                 Action::ArrayRead { name, .. } | Action::ArrayWrite { name, .. }
-                    if self.variable(name, s)?.shape == Shape::Bools =>
+                    if self.row_kind(name, s)? == Shape::Bools =>
                 {
                     Some("bool".into())
                 }

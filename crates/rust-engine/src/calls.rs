@@ -192,44 +192,30 @@ impl Kind {
 fn checked(kind: Kind, mut v: Value, actual: &Shape, s: Span) -> Result<(Value, Shape)> {
     let mismatch = || err(s, "関数で指定した型と値が異なります");
     if let Kind::Grid(expected) = &kind {
-        // Empty Vec constructors carry no row type or column count. A
-        // segmented grid with a single offset has zero rows. Boolean matrices
-        // use a nonzero stride even when there are no cells to index.
-        if *actual == Shape::Plain && matches!(&v,Value::Array(a) if a.is_empty()) {
-            let row = match expected {
-                Shape::Plain => RowKind::Numbers,
-                Shape::Chars => RowKind::Chars,
-                Shape::TupleVec(2) => RowKind::Weighted,
-                Shape::Bools => {
-                    return Ok((
-                        Value::Matrix {
-                            data: vec![],
-                            cols: 1,
-                        },
-                        Shape::Bools,
-                    ))
+        // Empty rows have offsets but no cells to infer the element type from.
+        let row = match expected {
+            Shape::Plain => RowKind::Numbers,
+            Shape::Chars => RowKind::Chars,
+            Shape::Bools => RowKind::Bools,
+            Shape::TupleVec(2) => RowKind::Weighted,
+            _ => return Err(mismatch()),
+        };
+        if let Value::Array(data) = &v {
+            if data.is_empty() {
+                match actual {
+                    Shape::Plain => return Ok((v, Shape::Segments(row, vec![0]))),
+                    Shape::Segments(RowKind::Numbers, offsets) => {
+                        return Ok((v, Shape::Segments(row, offsets.clone())))
+                    }
+                    _ => (),
                 }
-                _ => return Err(mismatch()),
-            };
-            return Ok((v, Shape::Segments(row, vec![0])));
-        }
-        // vec![vec![]; n] starts as numeric rows until the first edge is
-        // inserted. An empty graph has no cells from which to infer its width.
-        if let (Shape::Segments(RowKind::Numbers, offsets), Value::Array(data)) = (actual, &v) {
-            if data.is_empty() && *expected == Shape::TupleVec(2) {
-                return Ok((v, Shape::Segments(RowKind::Weighted, offsets.clone())));
             }
         }
         let valid = match (&v, actual) {
             (Value::Matrix { .. }, Shape::Plain | Shape::Chars | Shape::Bools) => {
                 actual == expected
             }
-            (Value::Array(_), Shape::Segments(row, _)) => matches!(
-                (row, expected),
-                (RowKind::Numbers, Shape::Plain)
-                    | (RowKind::Chars, Shape::Chars)
-                    | (RowKind::Weighted, Shape::TupleVec(2))
-            ),
+            (Value::Array(_), Shape::Segments(kind, _)) => *kind == row,
             _ => false,
         };
         return if valid {
@@ -267,6 +253,23 @@ fn checked(kind: Kind, mut v: Value, actual: &Shape, s: Span) -> Result<(Value, 
         };
     }
     if let Kind::Container(expected) = kind {
+        // Nested vectors carry tagged elements. Standalone vectors use a flat
+        // array plus an element shape, including after cloning a map entry.
+        if let (Shape::Chars | Shape::Bools, Value::Composite(c)) = (&expected, &v) {
+            if c.form != Form::Vector {
+                return Err(mismatch());
+            }
+            let cells = c
+                .items
+                .iter()
+                .map(|item| match (&expected, item) {
+                    (Shape::Chars, Value::Character(ch)) => Ok(*ch as i128),
+                    (Shape::Bools, Value::Bool(b)) => Ok(i128::from(*b)),
+                    _ => Err(mismatch()),
+                })
+                .collect::<Result<_>>()?;
+            return Ok((Value::Array(cells), expected));
+        }
         if let (Shape::TupleVec(width), Value::Matrix { data, cols }) = (&expected, &mut v) {
             if width == cols && matches!(actual, Shape::Tuples | Shape::Pairs | Shape::Plain) {
                 v = Value::Array(std::mem::take(data));

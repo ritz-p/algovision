@@ -571,7 +571,7 @@ impl Machine<'_> {
             };
             self.pending.operands = operands;
             let mut v = match self.variable(&name, s)?.shape {
-                Shape::Bools => match value {
+                Shape::Bools | Shape::Segments(RowKind::Bools, _) => match value {
                     Value::Bool(b)
                         if matches!(
                             op,

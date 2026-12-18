@@ -1077,7 +1077,7 @@ impl Machine<'_> {
                         *dest = Shape::Reference;
                     }
                 }
-                let is_bool = self.variable(&name, s)?.shape == Shape::Bools;
+                let is_bool = self.row_kind(&name, s)? == Shape::Bools;
                 let is_char = matches!(
                     self.variable(&name, s)?.shape,
                     Shape::Chars | Shape::Segments(RowKind::Chars, _)

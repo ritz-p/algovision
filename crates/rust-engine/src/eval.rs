@@ -961,7 +961,7 @@ impl Machine<'_> {
                 if ident(&c.func)? == "Some" {
                     if let Value::Character(ch) = value {
                         if let Some(out) = shape {
-                            *out = Shape::CharOption;
+                            *out = Shape::character_payload(kind == Shape::Reference);
                         }
                         return Ok(Value::Optional(Some(ch as i128)));
                     }
@@ -1023,6 +1023,8 @@ impl Machine<'_> {
                         *dest = Shape::SharedChars;
                     } else if !matches!(var.shape, Shape::Reference | Shape::DoubleRef)
                         || matches!(var.value, Value::Composite(_))
+                        || (var.shape == Shape::Reference
+                            && matches!(var.value, Value::Character(_)))
                     {
                         *dest = var.shape.clone();
                     }

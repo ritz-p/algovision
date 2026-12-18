@@ -450,7 +450,7 @@ impl Machine<'_> {
     pub(super) fn pipeline(
         &mut self,
         m: &syn::ExprMethodCall,
-        shape: Option<&mut Shape>,
+        mut shape: Option<&mut Shape>,
     ) -> Result<Value> {
         let s = m.span();
         let mut acc = None;
@@ -620,7 +620,7 @@ impl Machine<'_> {
         let chars =
             pairs.is_none() && !flatten_rows && self.variable(&name, s)?.shape == Shape::Chars;
         if chars && !converts && (m.method == "min" || m.method == "max") {
-            if let Some(dest) = shape {
+            if let Some(dest) = shape.as_deref_mut() {
                 *dest = Shape::character_payload(source_borrowed);
             }
         }
@@ -689,19 +689,16 @@ impl Machine<'_> {
                         matches!(op.as_str(), "filter" | "take_while" | "skip_while"),
                     )?;
                 }
-                let value = if typed_item && op == "filter_map" {
-                    let (value, kind) = self.eval_shaped(&c.body)?;
-                    if kind.char_option() && m.method != "count" {
-                        return Err(err(s, "整数への変換が必要です"));
-                    }
-                    value
+                let (value, result_kind) = if typed_item && op == "filter_map" {
+                    self.eval_shaped(&c.body)?
                 } else {
-                    self.eval(&c.body)?
+                    (self.eval(&c.body)?, Shape::Plain)
                 };
                 self.leave_binding(c.body.span())?;
                 if op == "map" || op == "filter_map" {
-                    borrowed = false;
-                    typed_item = false;
+                    // filter_map may keep a character for a later numeric map.
+                    typed_item = result_kind.char_option();
+                    borrowed = typed_item && result_kind.borrowed_option();
                 }
                 if op == "filter_map" {
                     let Value::Optional(item) = value else {
@@ -737,6 +734,17 @@ impl Machine<'_> {
                     }
                 } else {
                     x = eval::int(value, s)?
+                }
+            }
+            if keep && converts && typed_item {
+                let result = match m.method.to_string().as_str() {
+                    "min" | "max" => Shape::character_payload(borrowed),
+                    "collect" => Shape::Chars,
+                    "count" => Shape::Plain,
+                    _ => return Err(err(s, "整数への変換が必要です")),
+                };
+                if let Some(dest) = shape.as_deref_mut() {
+                    *dest = result;
                 }
             }
             let expanded = if let Some(c) = flat.filter(|_| keep) {

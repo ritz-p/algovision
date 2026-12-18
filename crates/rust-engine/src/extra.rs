@@ -50,7 +50,21 @@ impl Machine<'_> {
                 }
             }
             ("push" | "insert", 1, false) => self.integer(&m.args[0])?,
-            ("contains" | "remove", 1, false) => self.map_key(&m.args[0])?,
+            ("contains" | "remove", 1, false) if shape == Shape::Set => {
+                let Expr::Reference(r) = &m.args[0] else {
+                    return Err(err(s, "キーを &key の形で指定してください"));
+                };
+                match self.typed_value(&r.expr)? {
+                    Value::Int(k) => k,
+                    _ if self.array(n, s)?.is_empty() => {
+                        if op == "remove" {
+                            self.writable(n, s)?;
+                        }
+                        return Ok(Some(Value::Bool(false)));
+                    }
+                    _ => return Err(invalid()),
+                }
+            }
             ("pop", 0, _) => 0,
             _ => return Err(invalid()),
         };
@@ -245,7 +259,10 @@ impl Machine<'_> {
             (&source.shape, &source.value),
             (Shape::Chars | Shape::Bools, Value::Array(_))
         );
-        if !(allow_non_numeric && (kind.tuple_width().is_some() || typed_cells)
+        if !(allow_non_numeric
+            && (kind.tuple_width().is_some()
+                || typed_cells
+                || matches!(&source.value,Value::Composite(c) if c.form==Form::Vector))
             || matches!(
                 kind,
                 Shape::Plain
@@ -260,6 +277,7 @@ impl Machine<'_> {
             return Err(err(e.span(), "配列またはキューが必要です"));
         }
         let len = match &source.value {
+            Value::Composite(c) => c.items.len(),
             Value::Array(data) if kind.tuple_width().is_some() => {
                 data.len() / kind.tuple_width().unwrap_or(1)
             }

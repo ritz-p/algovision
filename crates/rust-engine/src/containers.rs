@@ -491,6 +491,21 @@ impl Machine<'_> {
             if args.len() != 1 {
                 return Err(bad());
             }
+            if shape == Shape::Map
+                && self.array(&name, s)?.is_empty()
+                && !unwrap
+                && matches!(op.as_str(), "contains_key" | "get")
+            {
+                let Expr::Reference(r) = &args[0] else {
+                    return Err(err(s, "キーを &key の形で指定してください"));
+                };
+                self.typed_value(&r.expr)?;
+                return Ok(Some(if op == "get" {
+                    Value::Optional(None)
+                } else {
+                    Value::Bool(false)
+                }));
+            }
             let (key, address) = self.address_inputs(|vm| vm.map_key(&args[0]))?;
             let i = self.map_index(&name, key, s)?;
             if op == "contains_key" && !unwrap {

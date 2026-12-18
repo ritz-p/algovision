@@ -108,3 +108,20 @@ fn main(){
         "true 1\n8 犬 6 2\n",
     );
 }
+
+#[test]
+fn queries_before_the_first_insert_and_typed_closures() {
+    check(
+        r#"use std::collections::{HashSet,HashMap};
+fn main(){
+    input!{v:[(char,usize);2],pairs:[(String,String);2]}
+    println!("{} {}",v.iter().any(|(_,n)|*n>1),v.iter().map(|(_,n)|n).sum::<usize>());
+    let mut set=HashSet::new();
+    for (a,b) in &pairs{if !set.contains(&(a,b)){set.insert((a,b));}}
+    let mut m=HashMap::new();if !m.contains_key(&'x'){m.insert('x','猫');}
+    println!("{} {}",set.len(),m[&'x']);
+}"#,
+        "a 1 b 3 x y x y",
+        "true 4\n1 猫\n",
+    );
+}

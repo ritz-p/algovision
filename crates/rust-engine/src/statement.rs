@@ -74,6 +74,9 @@ impl Machine<'_> {
     }
     pub(super) fn statements(&mut self, stmts: &[Stmt], tail: bool) -> Result<()> {
         for (index, stmt) in stmts.iter().enumerate() {
+            if matches!(stmt, Stmt::Item(syn::Item::Fn(_))) {
+                continue;
+            }
             let s = stmt.span();
             self.pending = Inputs::default();
             self.emit(s, Action::LineExecuted)?;

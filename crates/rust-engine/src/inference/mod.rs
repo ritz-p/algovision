@@ -264,25 +264,30 @@ impl Facts<'_> {
 
 // Analyze each executed function against its own AST. Never join a helper's
 // local variables with same-named bindings in the caller.
-pub fn annotate(functions: &HashMap<String, &syn::ItemFn>, events: &mut [Event]) {
-    let mut stack = vec!["main"];
-    let mut groups: HashMap<&str, Vec<&mut Event>> = HashMap::new();
+pub fn annotate(blocks: &HashMap<usize, &Block>, events: &mut [Event]) {
+    // Resolve shadowed names by call ID and combine recursive invocations of
+    // the same definition before inferring its local visualization hints.
+    let mut stack = vec![blocks[&0]];
+    let mut groups: HashMap<usize, (&Block, Vec<&mut Event>)> = HashMap::new();
     for event in events {
         match &event.action {
-            Action::FunctionEntered { function, .. } => {
-                stack.push(functions.get_key_value(function).unwrap().0)
-            }
+            Action::FunctionEntered { id, .. } => stack.push(blocks[id]),
             Action::FunctionReturned { .. } => {
                 stack.pop();
             }
-            _ => groups
-                .entry(stack[stack.len() - 1])
-                .or_default()
-                .push(event),
+            _ => {
+                let block = stack[stack.len() - 1];
+                let key = block.brace_token.span.open().byte_range().start;
+                groups
+                    .entry(key)
+                    .or_insert_with(|| (block, vec![]))
+                    .1
+                    .push(event);
+            }
         }
     }
-    for (name, group) in groups {
-        annotate_function(&functions[name].block, group);
+    for (block, group) in groups.into_values() {
+        annotate_function(block, group);
     }
 }
 fn annotate_function(block: &Block, mut events: Vec<&mut Event>) {

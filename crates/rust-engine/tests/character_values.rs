@@ -597,3 +597,54 @@ fn filter_map_can_keep_characters_until_the_numeric_map() {
         "195 195 b\n",
     );
 }
+
+#[test]
+fn filtered_character_copies_collect_as_characters() {
+    check(
+        r#"fn main(){
+        let s=vec!['a','b'];let v=s[..].to_vec();
+        let selected=v.iter().copied().filter(|&c|(c as u32)==97).collect::<Vec<char>>();
+        let empty=v.iter().copied().filter(|&c|c=='z').collect::<Vec<char>>();
+        let text:String=v.iter().copied().filter(|&c|c!='b').collect();
+        let mapped=v.iter().map(|&c|c).filter(|&c|c=='b').collect::<String>();
+        let last=empty.iter().copied().max().unwrap_or('?');
+        println!("{selected:?} {} {text} {last} {mapped}",selected.iter().collect::<String>());
+    }"#,
+        "",
+        "['a'] a a ? b\n",
+    );
+}
+
+#[test]
+fn filtered_out_character_results_keep_their_option_shape() {
+    let src = r#"fn main(){
+        let v=vec!['a'];
+        let c=v.iter().filter_map(|&c|Some(c)).filter(|&c|c=='z').max().unwrap_or('?');
+        let missing=v.iter().filter_map(|c|Some(c)).filter(|&&c|c=='z').min();
+        let all_none=v.iter().filter_map(|&c|if c=='z'{Some(c)}else{None}).min().unwrap_or('!');
+        println!("{c} {missing:?} {all_none}");
+    }"#;
+    check(src, "", "? None !\n");
+    let events = execute(src).unwrap();
+    let missing = events
+        .iter()
+        .find(|e| matches!(&e.action,Action::VariableDeclared{name,..} if name=="missing"))
+        .unwrap();
+    assert_eq!(missing.layout.as_deref(), Some("refCharOption"));
+}
+
+#[test]
+fn empty_character_pipelines_infer_mappings_without_calling_them() {
+    check(
+        r#"fn main(){
+        let v=vec!['a'];
+        let empty=v.iter().take(0).filter_map(|&c|{println!("unexpected");Some(c)}).collect::<Vec<char>>();
+        let selected=v.iter().filter(|&&c|c=='z').filter_map(|c|{let x=*c;Some(x)}).max().unwrap_or('?');
+        let n=v.iter().take(0).filter_map(|&c|Some(c)).map(|c|c as u32).min().unwrap_or(42);
+        let text=empty.iter().collect::<String>();
+        println!("{} {selected} {n}",text.len());
+    }"#,
+        "",
+        "0 ? 42\n",
+    );
+}

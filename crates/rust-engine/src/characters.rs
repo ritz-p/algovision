@@ -72,7 +72,7 @@ impl Machine<'_> {
         };
         Ok(string)
     }
-    fn checked_text(&self, text: String, s: Span) -> Result<Option<Value>> {
+    fn checked_text(&self, text: String, s: Span) -> Result<Value> {
         let limit = if self.profile.is_some() {
             1024 * 1024
         } else {
@@ -81,7 +81,7 @@ impl Machine<'_> {
         if text.len() > limit {
             return Err(err(s, "文字列の上限を超えました"));
         }
-        Ok(Some(Value::Text(text)))
+        Ok(Value::Text(text))
     }
     fn collect_characters(
         &mut self,
@@ -121,14 +121,16 @@ impl Machine<'_> {
             let text = self.chars(c)?;
             if Self::string_target(m, hint)? {
                 // Reversal preserves UTF-8 byte length. No array of integer cells is needed.
-                return self.checked_text(
-                    if reverse {
-                        text.chars().rev().collect()
-                    } else {
-                        text
-                    },
-                    s,
-                );
+                return self
+                    .checked_text(
+                        if reverse {
+                            text.chars().rev().collect()
+                        } else {
+                            text
+                        },
+                        s,
+                    )
+                    .map(Some);
             }
             data.extend(text.chars().take(self.array_limit() + 1).map(|c| c as i128));
             if reverse {
@@ -154,6 +156,16 @@ impl Machine<'_> {
             }
             self.pending.cells = cells;
         }
+        self.finish_characters(data, m, hint, shape).map(Some)
+    }
+    pub(super) fn finish_characters(
+        &mut self,
+        data: Vec<i128>,
+        m: &syn::ExprMethodCall,
+        hint: Option<&str>,
+        shape: Option<&mut Shape>,
+    ) -> Result<Value> {
+        let s = m.span();
         let string = Self::string_target(m, hint)?;
         if string {
             for inputs in std::mem::take(&mut self.pending.cells) {
@@ -169,6 +181,6 @@ impl Machine<'_> {
         if let Some(dest) = shape {
             *dest = Shape::Chars;
         }
-        Ok(Some(Value::Array(data)))
+        Ok(Value::Array(data))
     }
 }

@@ -539,6 +539,7 @@ impl Machine<'_> {
                 if !matches!(
                     self.variable(&n, s)?.shape,
                     Shape::Plain
+                        | Shape::Chars
                         | Shape::CharOption
                         | Shape::RefOption
                         | Shape::RefTupleOption(_)
@@ -629,7 +630,11 @@ impl Machine<'_> {
                     && matches!(&var.value,Value::Array(v) if v.is_empty())
                 {
                     var.shape = Shape::Chars;
-                } else {
+                } else if !(var.shape == Shape::Chars
+                    && !var.fixed
+                    && rhs_shape == Shape::Plain
+                    && matches!(&value,Value::Array(v) if v.is_empty()))
+                {
                     return Err(err(s, "文字配列の型が一致しません"));
                 }
             }

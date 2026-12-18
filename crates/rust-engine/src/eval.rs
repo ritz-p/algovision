@@ -864,7 +864,7 @@ impl Machine<'_> {
                     || ((m.method == "sum" || m.method == "count")
                         && matches!(&*m.receiver,Expr::MethodCall(c) if matches!(c.method.to_string().as_str(),"map"|"filter"|"filter_map"|"take_while"|"skip_while"|"skip"|"take"|"flat_map"))) =>
             {
-                self.pipeline(m, shape)
+                self.pipeline(m, hint, shape)
             }
             Expr::Paren(p) => self.eval_into(&p.expr, hint, shape),
             Expr::Unary(u) => match u.op {

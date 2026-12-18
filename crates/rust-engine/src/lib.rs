@@ -14,6 +14,7 @@ mod syntax_ext;
 mod vector_record;
 use containers::Shape;
 mod algorithms;
+mod characters;
 mod collection;
 mod eval;
 mod extended;
@@ -92,6 +93,12 @@ fn binding(p: &Pat) -> Result<(String, bool)> {
     }
 }
 
+fn trace_char_option(code: Option<i128>) -> Value {
+    Value::CharOptional(
+        code.and_then(|x| u32::try_from(x).ok())
+            .and_then(char::from_u32),
+    )
+}
 struct Variable {
     shape: Shape,
     value: Value,
@@ -103,6 +110,8 @@ struct Frame {
     id: usize,
     moved: std::collections::HashSet<String>,
     reference_params: std::collections::HashSet<String>,
+    // A mutable binding can change which shared slice it points to, never its contents.
+    shared_slices: std::collections::HashSet<String>,
     loans: HashMap<String, Vec<bool>>,
     versions: HashMap<String, flow::Writers>,
     // A hidden &mut parameter still owns the value to copy back on return.
@@ -154,7 +163,7 @@ impl Machine<'_> {
     fn emit_event(
         &mut self,
         s: Span,
-        a: Action,
+        mut a: Action,
         address: Option<Inputs>,
         inline: bool,
     ) -> Result<()> {
@@ -165,6 +174,24 @@ impl Machine<'_> {
                 s,
                 "実行上限（60,000 ステップまたは 2 秒）に達しました。ループ条件を確認してください",
             ));
+        }
+        // Keep integer-backed options in the interpreter and expose their actual
+        // Rust payload in the trace. None needs a layout tag as well.
+        let mut option_layout = None;
+        if let Action::VariableDeclared { name, value } | Action::VariableChanged { name, value } =
+            &mut a
+        {
+            if let Value::Optional(code) = value {
+                let kind = &self.variable(name, s)?.shape;
+                if kind.char_option() {
+                    *value = trace_char_option(*code);
+                    option_layout = Some(if kind.borrowed_option() {
+                        "refCharOption"
+                    } else {
+                        "charOption"
+                    });
+                }
+            }
         }
         let cost = match &a {
             Action::VariableDeclared {
@@ -251,6 +278,7 @@ impl Machine<'_> {
             .ok_or_else(|| err(s, "メモリ使用量の上限に達しました"))?;
         self.events.push(Event {
             layout: match &a {
+                _ if option_layout.is_some() => option_layout.map(String::from),
                 _ if inline => Some("inline".into()),
                 Action::ArrayRead { name, .. } | Action::ArrayWrite { name, .. }
                     if self.variable(name, s)?.shape == Shape::Bools =>
@@ -259,6 +287,17 @@ impl Machine<'_> {
                 }
                 _ if char_cell => Some("chars".into()),
                 Action::VariableChanged { name, .. } => match self.variable(name, s)?.shape {
+                    Shape::Chars
+                        if matches!(
+                            &a,
+                            Action::VariableChanged {
+                                value: Value::Array(_),
+                                ..
+                            }
+                        ) =>
+                    {
+                        Some("chars".into())
+                    }
                     Shape::OrderedSet(2) => Some("setPairs".into()),
                     Shape::OrderedSet(3) => Some("setTriples".into()),
                     Shape::OrderedSet(4) => Some("setQuads".into()),
@@ -305,6 +344,19 @@ impl Machine<'_> {
             .ok_or_else(|| err(s, format!("変数 {n} が見つかりません")))
     }
     fn writable(&mut self, n: &str, s: Span) -> Result<&mut Variable> {
+        if self.is_shared_slice(n) {
+            return Err(err(s, "共有スライスの内容は変更できません"));
+        }
+        self.writable_binding(n, s)
+    }
+    fn is_shared_slice(&self, n: &str) -> bool {
+        self.frames[self.base..]
+            .iter()
+            .rev()
+            .find(|f| f.vars.contains_key(n))
+            .is_some_and(|f| f.shared_slices.contains(n))
+    }
+    fn writable_binding(&mut self, n: &str, s: Span) -> Result<&mut Variable> {
         self.variable(n, s)?;
         let frame = self.frames[self.base..]
             .iter_mut()
@@ -344,6 +396,7 @@ impl Machine<'_> {
                         .entry(n.clone())
                         .or_insert((old.value, last));
                 }
+                frame.shared_slices.remove(&n);
                 frame.moved.remove(&n);
                 frame.loans.remove(&n);
             }

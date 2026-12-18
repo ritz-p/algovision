@@ -23,23 +23,25 @@ pub(super) fn character(value: i128, s: Span) -> Result<Value> {
         .map(Value::Character)
         .ok_or_else(|| err(s, "文字コードが不正です"))
 }
-pub(super) fn char_vec_type(ty: &syn::Type) -> bool {
-    use syn::{GenericArgument, PathArguments, Type};
-    let Type::Path(path) = ty else {
-        return matches!(ty, Type::Infer(_));
+pub(super) fn vec_element(path: &syn::Path) -> Option<&syn::Type> {
+    let segment = path.segments.iter().find(|seg| seg.ident == "Vec")?;
+    let syn::PathArguments::AngleBracketed(args) = &segment.arguments else {
+        return None;
     };
-    let Some(segment) = path.path.segments.last() else {
-        return false;
-    };
-    let PathArguments::AngleBracketed(args) = &segment.arguments else {
-        return false;
-    };
-    if segment.ident != "Vec" || args.args.len() != 1 {
-        return false;
-    }
     match args.args.first() {
-        Some(GenericArgument::Type(Type::Infer(_))) => true,
-        Some(GenericArgument::Type(Type::Path(t))) => t.path.is_ident("char"),
+        Some(syn::GenericArgument::Type(t)) if args.args.len() == 1 => Some(t),
+        _ => None,
+    }
+}
+pub(super) fn explicit_char_vec(path: &syn::Path) -> bool {
+    matches!(vec_element(path), Some(syn::Type::Path(t)) if t.path.is_ident("char"))
+}
+pub(super) fn char_vec_type(ty: &syn::Type) -> bool {
+    match ty {
+        syn::Type::Infer(_) => true,
+        syn::Type::Path(p) => {
+            explicit_char_vec(&p.path) || matches!(vec_element(&p.path), Some(syn::Type::Infer(_)))
+        }
         _ => false,
     }
 }
@@ -73,6 +75,15 @@ pub fn math(op: &B, a: i128, b: i128, s: Span) -> Result<i128> {
 impl Machine<'_> {
     pub fn integer(&mut self, e: &Expr) -> Result<i128> {
         int(self.eval(e)?, e.span())
+    }
+    pub(super) fn scalar_code(&mut self, expr: &Expr, chars: bool) -> Result<i128> {
+        if !chars {
+            return self.integer(expr);
+        }
+        match self.eval(expr)? {
+            Value::Character(ch) => Ok(ch as i128),
+            _ => Err(err(expr.span(), "文字が必要です")),
+        }
     }
     pub fn index(&mut self, e: &Expr) -> Result<usize> {
         usize::try_from(self.integer(e)?).map_err(|_| err(e.span(), "負の添字は使用できません"))
@@ -145,6 +156,7 @@ impl Machine<'_> {
                 a.partial_cmp(c).ok_or_else(|| err(s, "比較できません"))? as i128,
                 0,
             ),
+            (Value::Optional(a), Value::Optional(c)) if comparison => (a.cmp(c) as i128, 0),
             (Value::Character(a), Value::Character(c)) if comparison => (*a as i128, *c as i128),
             (Value::Text(a), Value::Text(c)) if comparison => (a.cmp(c) as i128, 0),
             (Value::Int(a), Value::Int(c)) => (*a, *c),
@@ -210,6 +222,29 @@ impl Machine<'_> {
         }
         Ok((value, shape))
     }
+    pub(super) fn branch_value(
+        &mut self,
+        tail: &Expr,
+        hint: Option<&str>,
+        shape: Option<&mut Shape>,
+    ) -> Result<Value> {
+        // Keep the same constructor semantics as a direct let binding.
+        // In scalar contexts (e.g. input parsing), retain the type hint.
+        let v = if let Some(dest) = shape {
+            let (value, selected_shape) = self.initializer_with_hint(tail, hint)?;
+            *dest = selected_shape;
+            value
+        } else {
+            self.eval_with_hint(tail, hint)?
+        };
+        // Resolve the selected binding while its local writers are still in scope.
+        if matches!(v, Value::Array(_) | Value::Matrix { .. }) {
+            if let Some(path) = flow::binding_source(tail) {
+                self.capture_row(&ident(path)?);
+            }
+        }
+        Ok(v)
+    }
     fn if_value(
         &mut self,
         branch: &syn::ExprIf,
@@ -248,21 +283,7 @@ impl Machine<'_> {
             self.pending = Inputs::default();
             self.emit(tail.span(), Action::LineExecuted)?;
             self.pending = flow::expression(tail);
-            // Keep the same constructor semantics as a direct let binding.
-            // In scalar contexts (e.g. input parsing), retain the type hint.
-            let v = if let Some(dest) = shape {
-                let (value, selected_shape) = self.initializer_with_hint(tail, hint)?;
-                *dest = selected_shape;
-                value
-            } else {
-                self.eval_with_hint(tail, hint)?
-            };
-            // Resolve the selected binding while its local writers are still in scope.
-            if matches!(v, Value::Array(_) | Value::Matrix { .. }) {
-                if let Some(path) = flow::binding_source(tail) {
-                    self.capture_row(&ident(path)?);
-                }
-            }
+            let v = self.branch_value(tail, hint, shape)?;
             if !prefix.is_empty() {
                 self.leave_binding(b.brace_token.span.close())?;
             }
@@ -296,6 +317,9 @@ impl Machine<'_> {
         if let Expr::MethodCall(m) = e {
             if let Some(call) = self.record_call(m) {
                 return self.call_value(&call, shape);
+            }
+            if let Some(value) = self.character_method(m, hint, shape.as_deref_mut())? {
+                return Ok(value);
             }
             match m.method.to_string().as_str() {
                 "len" | "is_empty"
@@ -449,6 +473,7 @@ impl Machine<'_> {
                 }
                 let v = match self.eval(&c.expr)? {
                     Value::Bool(flag) => return Ok(Value::Int(i128::from(flag))),
+                    Value::Character(c) => c as i128,
                     Value::Int(v) => v,
                     Value::Float(f) => return numeric::cast_float(f, &c.ty, s),
                     _ => return Err(err(s, "整数または bool が必要です")),
@@ -472,38 +497,6 @@ impl Machine<'_> {
                 }
                 Ok(Value::Int(n))
             }
-            Expr::MethodCall(m)
-                if m.method == "collect"
-                    && m.args.is_empty()
-                    && matches!(&*m.receiver, Expr::MethodCall(c) if c.method == "chars") =>
-            {
-                let Expr::MethodCall(c) = &*m.receiver else {
-                    unreachable!()
-                };
-                if let Some(args) = &m.turbofish {
-                    let valid = args.args.len() == 1
-                        && matches!(args.args.first(), Some(syn::GenericArgument::Type(t)) if char_vec_type(t));
-                    if !valid {
-                        return Err(err(s, "chars() の収集先には Vec<char> を指定してください"));
-                    }
-                }
-                let text = self.chars(c)?;
-                let data: Vec<i128> = text
-                    .chars()
-                    .take(self.array_limit() + 1)
-                    .map(|c| c as i128)
-                    .collect();
-                if data.len() > self.array_limit() {
-                    return Err(err(
-                        s,
-                        format!("文字配列は {} 要素までです", self.array_label()),
-                    ));
-                }
-                if let Some(out) = shape {
-                    *out = Shape::Chars;
-                }
-                Ok(Value::Array(data))
-            }
             Expr::Lit(l) => match &l.lit {
                 Lit::Float(f) => numeric::float(f.base10_parse().map_err(syntax)?, s),
                 Lit::Int(i) if i.suffix() == "f64" => {
@@ -525,7 +518,11 @@ impl Machine<'_> {
                 if r.mutability.is_none()
                     && matches!(&*r.expr,Expr::Index(i) if matches!(&*i.index,Expr::Range(_))) =>
             {
-                self.eval_into(&r.expr, None, shape)
+                let value = self.eval_into(&r.expr, None, shape.as_deref_mut())?;
+                if let Some(dest @ Shape::Chars) = shape {
+                    *dest = Shape::SharedChars;
+                }
+                Ok(value)
             }
             Expr::Index(i) if matches!(&*i.index, Expr::Range(_)) => {
                 let Expr::Range(r) = &*i.index else {
@@ -639,7 +636,7 @@ impl Machine<'_> {
                     "map" | "map_err" | "and_then" | "any" | "all" | "find"
                 ) =>
             {
-                self.transform(m)
+                self.transform(m, shape)
             }
             Expr::MethodCall(m) if m.args.is_empty() && m.method == "clone" => {
                 let name = ident(clone_source(&m.receiver))?;
@@ -662,6 +659,8 @@ impl Machine<'_> {
                     | Shape::OrderedSet(_)
                     | Shape::TupleDeque(_)
                     | Shape::TupleVec(_)
+                    | Shape::CharOption
+                    | Shape::RefCharOption
                     | Shape::RefTupleOption(_)
                     | Shape::TupleOption(_)
                     | Shape::Bools
@@ -686,7 +685,11 @@ impl Machine<'_> {
                 }
             }
             Expr::MethodCall(m) if m.args.is_empty() && m.method == "to_vec" => {
-                match self.eval_into(&m.receiver, None, shape)? {
+                let value = self.eval_into(&m.receiver, None, shape.as_deref_mut())?;
+                if let Some(dest @ Shape::SharedChars) = shape {
+                    *dest = Shape::Chars;
+                }
+                match value {
                     v @ Value::Array(_) => Ok(v),
                     _ => Err(err(s, "配列が必要です")),
                 }
@@ -710,11 +713,26 @@ impl Machine<'_> {
                     || ((m.method == "sum" || m.method == "count")
                         && matches!(&*m.receiver,Expr::MethodCall(c) if matches!(c.method.to_string().as_str(),"map"|"filter"|"filter_map"|"take_while"|"skip_while"|"skip"|"take"|"flat_map"))) =>
             {
-                self.pipeline(m, shape)
+                self.pipeline(m, hint, shape)
             }
             Expr::Paren(p) => self.eval_into(&p.expr, hint, shape),
             Expr::Unary(u) => match u.op {
                 syn::UnOp::Deref(_) => match &*u.expr {
+                    Expr::Unary(v)
+                        if matches!(v.op, syn::UnOp::Deref(_))
+                            && self.variable(&ident(&v.expr)?, s)?.shape == Shape::DoubleRef =>
+                    {
+                        self.eval(&v.expr)
+                    }
+                    Expr::Path(_)
+                        if self.variable(&ident(&u.expr)?, s)?.shape == Shape::DoubleRef =>
+                    {
+                        let value = self.eval(&u.expr)?;
+                        if let Some(dest) = shape {
+                            *dest = Shape::Reference;
+                        }
+                        Ok(value)
+                    }
                     Expr::Path(_)
                         if matches!(
                             self.variable(&ident(&u.expr)?, s)?.shape,
@@ -738,7 +756,11 @@ impl Machine<'_> {
                         if self.reference_param(&ident(&u.expr)?)
                             || self.variable(&ident(&u.expr)?, s)?.shape == Shape::Reference =>
                     {
-                        self.eval_into(&u.expr, None, shape)
+                        let value = self.eval_into(&u.expr, None, shape.as_deref_mut())?;
+                        if let Some(dest @ Shape::Reference) = shape {
+                            *dest = Shape::Plain;
+                        }
+                        Ok(value)
                     }
 
                     Expr::MethodCall(m)
@@ -768,7 +790,9 @@ impl Machine<'_> {
                 _ => Err(err(s, "未対応の単項演算です")),
             },
             Expr::Binary(b) => self.binary(b),
-            Expr::Match(m) => self.choose(m, None)?.ok_or_else(|| err(s, "値が必要です")),
+            Expr::Match(m) => self
+                .choose(m, None, hint, shape)?
+                .ok_or_else(|| err(s, "値が必要です")),
             Expr::Path(p) if p.path.is_ident("None") => Ok(Value::Optional(None)),
             Expr::Call(c) if matches!(&*c.func,Expr::Path(p) if p.path.is_ident("Some")||p.path.is_ident("Ok")||p.path.is_ident("Err")) =>
             {
@@ -776,6 +800,14 @@ impl Machine<'_> {
                     return Err(err(s, "整数の引数が必要です"));
                 }
                 let (value, kind) = self.initializer(&c.args[0])?;
+                if ident(&c.func)? == "Some" {
+                    if let Value::Character(ch) = value {
+                        if let Some(out) = shape {
+                            *out = Shape::character_payload(kind == Shape::Reference);
+                        }
+                        return Ok(Value::Optional(Some(ch as i128)));
+                    }
+                }
                 if ident(&c.func)? == "Some" && matches!(kind, Shape::Tuple(_)) {
                     if let Value::Array(row) = value {
                         return Ok(Value::SomeTuple(row));
@@ -803,7 +835,7 @@ impl Machine<'_> {
                         | "err"
                         | "unwrap_err"
                 ) && !(m.method == "unwrap"
-                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"map"|"map_err"|"and_then"|"find"|"reduce"|"ok"|"ok_or"|"err"|"min"|"max"|"first"|"last"|"next"|"next_back"|"first_key_value"|"last_key_value"|"binary_search"|"binary_search_by"|"binary_search_by_key"))) =>
+                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"nth"|"to_digit"|"map"|"map_err"|"and_then"|"find"|"reduce"|"ok"|"ok_or"|"err"|"min"|"max"|"first"|"last"|"next"|"next_back"|"first_key_value"|"last_key_value"|"binary_search"|"binary_search_by"|"binary_search_by_key"))) =>
             {
                 let value = self.variant_method(m, shape.as_deref_mut())?;
                 if let (Value::Array(row), Some(out)) = (&value, shape) {
@@ -818,7 +850,11 @@ impl Machine<'_> {
                 self.note(&name, None);
                 let var = self.variable(&name, s)?;
                 if let Some(dest) = shape {
-                    if var.shape != Shape::Reference {
+                    if self.is_shared_slice(&name) {
+                        *dest = Shape::SharedChars;
+                    } else if !matches!(var.shape, Shape::Reference | Shape::DoubleRef)
+                        || matches!(var.value, Value::Character(_))
+                    {
                         *dest = var.shape.clone();
                     }
                 }
@@ -829,6 +865,11 @@ impl Machine<'_> {
                 if c.args.is_empty()
                     && matches!(&*c.func,Expr::Path(p) if p.path.segments.len()==2 && p.path.segments[0].ident=="Vec" && p.path.segments[1].ident=="new") =>
             {
+                if let (Some(out), Expr::Path(p)) = (shape, &*c.func) {
+                    if explicit_char_vec(&p.path) {
+                        *out = Shape::Chars;
+                    }
+                }
                 Ok(Value::Array(vec![]))
             }
             Expr::Call(c) => self.call_value(c, shape),

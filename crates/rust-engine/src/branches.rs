@@ -21,6 +21,29 @@ impl Machine<'_> {
             return Err(err(s, "引数が正しくありません"));
         }
         let (v, kind) = self.eval_shaped(&m.receiver)?;
+        if let (Shape::CharOption | Shape::RefCharOption, Value::Optional(ch)) = (&kind, &v) {
+            let fallback = match op.as_str() {
+                "unwrap_or" => match self.eval(&m.args[0])? {
+                    Value::Character(c) => Some(c),
+                    _ => return Err(err(s, "文字が必要です")),
+                },
+                "unwrap_or_default" => Some(char::default()),
+                _ => None,
+            };
+            if op == "unwrap" || fallback.is_some() {
+                if kind.borrowed_option() {
+                    if let Some(out) = dest {
+                        *out = Shape::Reference;
+                    }
+                }
+                return match ch {
+                    Some(x) => eval::character(*x, s),
+                    None => fallback
+                        .map(Value::Character)
+                        .ok_or_else(|| err(s, "文字がありません")),
+                };
+            }
+        }
         if op == "unwrap" {
             if let Some(dest) = dest {
                 match kind {
@@ -96,25 +119,27 @@ impl Machine<'_> {
             .ok_or_else(|| err(s, "None / Err を unwrap できません"))
     }
 
-    // None denotes a value context. Statement arms inherit the function's tail position.
     fn integer_pattern(&mut self, pat: &Pat, value: i128) -> Result<bool> {
+        self.scalar_pattern(pat, value, false)
+    }
+    fn scalar_pattern(&mut self, pat: &Pat, value: i128, chars: bool) -> Result<bool> {
         match pat {
-            Pat::Lit(l) => Ok(self.integer(&Expr::Lit(l.clone()))? == value),
+            Pat::Lit(l) => Ok(self.scalar_code(&Expr::Lit(l.clone()), chars)? == value),
             Pat::Or(o) => {
                 let mut matched = false;
                 for p in &o.cases {
-                    matched |= self.integer_pattern(p, value)?;
+                    matched |= self.scalar_pattern(p, value, chars)?;
                 }
                 Ok(matched)
             }
             Pat::Range(r) => {
                 if let Some(lo) = &r.start {
-                    if value < self.integer(lo)? {
+                    if value < self.scalar_code(lo, chars)? {
                         return Ok(false);
                     }
                 }
                 if let Some(hi) = &r.end {
-                    let bound = self.integer(hi)?;
+                    let bound = self.scalar_code(hi, chars)?;
                     return Ok(if matches!(r.limits, syn::RangeLimits::Closed(_)) {
                         value <= bound
                     } else {
@@ -123,13 +148,16 @@ impl Machine<'_> {
                 }
                 Ok(true)
             }
-            _ => Err(err(pat.span(), "整数または範囲が必要です")),
+            _ => Err(err(pat.span(), "整数、文字または範囲が必要です")),
         }
     }
+    // None denotes a value context. Statement arms inherit the function's tail position.
     pub(super) fn choose(
         &mut self,
         m: &syn::ExprMatch,
         tail: Option<bool>,
+        hint: Option<&str>,
+        shape: Option<&mut Shape>,
     ) -> Result<Option<Value>> {
         let tuple = matches!(&*m.expr, Expr::Tuple(_))
             || matches!(&*m.expr,Expr::Index(i) if ident(&i.expr).is_ok_and(|name|self.variable(&name,m.span()).is_ok_and(|v|v.shape==Shape::Tuples||v.shape.tuple_width().is_some())))
@@ -166,6 +194,13 @@ impl Machine<'_> {
                     true
                 }
                 (p @ (Pat::Range(_) | Pat::Or(_)), Value::Int(x)) => self.integer_pattern(p, *x)?,
+                (p @ Pat::Ident(_), Value::Character(ch)) => {
+                    bind.push((binding(p)?, *ch as i128));
+                    true
+                }
+                (p @ (Pat::Lit(_) | Pat::Range(_) | Pat::Or(_)), Value::Character(ch)) => {
+                    self.scalar_pattern(p, *ch as i128, true)?
+                }
                 (Pat::Lit(l), _) => self.eval(&Expr::Lit(l.clone()))? == subject,
                 (Pat::Ident(id), Value::SomeTuple(_)) if id.ident == "None" => false,
                 (Pat::TupleStruct(t), Value::SomeTuple(row))
@@ -208,18 +243,25 @@ impl Machine<'_> {
                     match (value, &t.elems[0]) {
                         (None, _) => false,
                         (Some(_), Pat::Wild(_)) => true,
-                        (Some(x), Pat::Reference(r)) if subject_kind == Shape::RefOption => {
+                        (Some(x), Pat::Reference(r))
+                            if subject_kind.char_option()
+                                && subject_kind.borrowed_option()
+                                && matches!(&*r.pat, Pat::Lit(_) | Pat::Range(_) | Pat::Or(_)) =>
+                        {
+                            self.scalar_pattern(&r.pat, x, true)?
+                        }
+                        (Some(x), Pat::Reference(r)) if subject_kind.borrowed_option() => {
                             if !matches!(*r.pat, Pat::Wild(_)) {
                                 bind.push((binding(&r.pat)?, x));
                             }
                             true
                         }
                         (Some(x), p @ Pat::Ident(_)) => {
-                            ref_binding = subject_kind == Shape::RefOption;
+                            ref_binding = subject_kind.borrowed_option();
                             bind.push((binding(p)?, x));
                             true
                         }
-                        (Some(x), p) => self.integer_pattern(p, x)?,
+                        (Some(x), p) => self.scalar_pattern(p, x, subject_kind.char_option())?,
                     }
                 }
                 _ => return Err(err(s, "未対応の match パターンです")),
@@ -257,10 +299,18 @@ impl Machine<'_> {
                 self.declare(
                     name,
                     Variable {
-                        value: Value::Int(x),
+                        value: if subject_kind.char_option()
+                            || matches!(subject, Value::Character(_))
+                        {
+                            eval::character(x, s)?
+                        } else {
+                            Value::Int(x)
+                        },
                         mutable,
                         fixed: false,
-                        shape: if ref_binding {
+                        shape: if matches!(subject, Value::Character(_)) {
+                            subject_kind.clone()
+                        } else if ref_binding {
                             Shape::Reference
                         } else {
                             Shape::Plain
@@ -286,14 +336,15 @@ impl Machine<'_> {
                 self.statement(&arm.body, tail)?;
                 None
             } else {
-                let value = if let Expr::Block(b) = &*arm.body {
+                let expr = if let Expr::Block(b) = &*arm.body {
                     let [syn::Stmt::Expr(expr, None)] = b.block.stmts.as_slice() else {
                         return Err(err(s, "値を返す分岐には単一の式を指定してください"));
                     };
-                    self.eval(expr)?
+                    expr
                 } else {
-                    self.eval(&arm.body)?
+                    &arm.body
                 };
+                let value = self.branch_value(expr, hint, shape)?;
                 // The consumer is emitted after the enclosing guard is restored.
                 // Keep the arm decision on the result, including individual cells.
                 let decision = Origin {

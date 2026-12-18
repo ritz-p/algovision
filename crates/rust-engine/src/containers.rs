@@ -9,12 +9,17 @@ pub(super) enum Shape {
     Lines,
     LineResult,
     Chars,
+    // Expression result, normalized to Chars when recorded in a local frame.
+    SharedChars,
+    CharOption,
+    RefCharOption,
     Bools,
     Pairs,
     Tuples,
     Cube(usize, usize),
     Segments(RowKind, Vec<usize>),
     Reference,
+    DoubleRef,
     Map,
     RefItems,
     RefOption,
@@ -36,6 +41,19 @@ pub(super) enum Shape {
     Tree(String),
 }
 impl Shape {
+    pub(super) fn borrowed_option(&self) -> bool {
+        matches!(self, Self::RefOption | Self::RefCharOption)
+    }
+    pub(super) fn character_payload(borrowed: bool) -> Self {
+        if borrowed {
+            Self::RefCharOption
+        } else {
+            Self::CharOption
+        }
+    }
+    pub(super) fn char_option(&self) -> bool {
+        matches!(self, Self::CharOption | Self::RefCharOption)
+    }
     pub fn hint(&self, defs: &HashMap<String, Vec<String>>, value: &Value) -> Option<ViewHint> {
         let (mode, reason, kind, labels) = match self {
             Self::Bools if matches!(value, Value::Matrix { .. }) => {

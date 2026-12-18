@@ -161,7 +161,13 @@ impl Recorder {
                 Value::Array(a) => (a, &0),
                 _ => {
                     if self.report.scalars.len() < 128 {
-                        self.report.scalars.push((name, scalar(&v.value)))
+                        let label = match &v.value {
+                            Value::Optional(code) if v.shape.char_option() => {
+                                scalar(&trace_char_option(*code))
+                            }
+                            value => scalar(value),
+                        };
+                        self.report.scalars.push((name, label))
                     }
                     continue;
                 }
@@ -285,6 +291,7 @@ fn scalar(v: &Value) -> String {
         Value::Outcome(o) => format!("{o:?}"),
         Value::SomeTuple(row) => algovision_trace::some_tuple_label(row),
         Value::Optional(o) => format!("{o:?}"),
+        Value::CharOptional(o) => format!("{o:?}"),
     }
 }
 pub fn run_profile(src: &str, stdin: &str, config: Config) -> Result<Report> {

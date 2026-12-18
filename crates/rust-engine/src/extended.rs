@@ -8,8 +8,136 @@ fn value_arg(p: &Pat) -> Result<(String, bool)> {
 }
 
 impl Machine<'_> {
+    // A missing payload must not execute the closure, even to find its result type.
+    // Only inspect syntax and binding metadata, never evaluate a receiver or an index.
+    fn char_result(&self, expr: &Expr, locals: &HashMap<String, Option<Shape>>) -> Option<Shape> {
+        let infer = |e: &Expr| self.char_result(e, locals);
+        let tail = |b: &syn::Block| {
+            let Some((syn::Stmt::Expr(value, None), prefix)) = b.stmts.split_last() else {
+                return None;
+            };
+            // A let initializer sees the previous binding. The new binding only
+            // shadows it for subsequent statements in this branch.
+            let mut scope = locals.clone();
+            for stmt in prefix {
+                if let syn::Stmt::Local(local) = stmt {
+                    let init = local.init.as_ref().map(|i| &*i.expr);
+                    let mut bindings = Vec::new();
+                    self.infer_char_binding(&local.pat, init, &scope, &mut bindings);
+                    scope.extend(bindings);
+                }
+            }
+            self.char_result(value, &scope)
+        };
+        match expr {
+            Expr::Lit(l) => matches!(l.lit, syn::Lit::Char(_)).then_some(Shape::CharOption),
+            Expr::Path(p) => {
+                let name = p.path.get_ident()?.to_string();
+                if let Some(ch) = locals.get(&name) {
+                    return ch.clone();
+                }
+                let v = self.variable(&name, expr.span()).ok()?;
+                if v.shape.char_option() {
+                    Some(v.shape.clone())
+                } else {
+                    matches!(v.value, Value::Character(_))
+                        .then(|| Shape::character_payload(v.shape == Shape::Reference))
+                }
+            }
+            Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => {
+                infer(&u.expr).map(|_| Shape::CharOption)
+            }
+            Expr::Paren(p) => infer(&p.expr),
+            Expr::Block(b) => tail(&b.block),
+            Expr::If(b) => tail(&b.then_branch).or_else(|| infer(&b.else_branch.as_ref()?.1)),
+            Expr::Cast(c) => matches!(&*c.ty,syn::Type::Path(t) if t.path.is_ident("char"))
+                .then_some(Shape::CharOption),
+            Expr::Index(i) => ident(&i.expr)
+                .is_ok_and(|n| {
+                    !locals.contains_key(&n)
+                        && self
+                            .variable(&n, expr.span())
+                            .is_ok_and(|v| v.shape == Shape::Chars)
+                })
+                .then_some(Shape::CharOption),
+            Expr::Call(call) => {
+                let Ok(name) = ident(&call.func) else {
+                    return None;
+                };
+                if name == "Some" {
+                    return call.args.first().and_then(infer);
+                }
+                self.functions.get(&name).is_some_and(|f|matches!(&f.sig.output,syn::ReturnType::Type(_,t) if matches!(&**t,syn::Type::Path(p) if p.path.is_ident("char")))).then_some(Shape::CharOption)
+            }
+            Expr::MethodCall(m) if m.method == "nth" => {
+                matches!(&*m.receiver,Expr::MethodCall(it) if it.method=="chars")
+                    .then_some(Shape::CharOption)
+            }
+            Expr::MethodCall(m)
+                if m.method == "clone"
+                    || m.method == "unwrap"
+                    || m.method == "unwrap_or"
+                    || m.method == "unwrap_or_default" =>
+            {
+                infer(&m.receiver)
+            }
+            _ => None,
+        }
+    }
+
+    fn infer_char_binding(
+        &self,
+        pat: &Pat,
+        init: Option<&Expr>,
+        scope: &HashMap<String, Option<Shape>>,
+        bindings: &mut Vec<(String, Option<Shape>)>,
+    ) {
+        match pat {
+            Pat::Ident(p) => {
+                let ch = init.and_then(|e| self.char_result(e, scope));
+                bindings.push((p.ident.to_string(), ch));
+            }
+            Pat::Type(t) => self.infer_char_binding(&t.pat, init, scope, bindings),
+            Pat::Reference(r) => {
+                let start = bindings.len();
+                self.infer_char_binding(&r.pat, init, scope, bindings);
+                for (_, kind) in &mut bindings[start..] {
+                    if kind.is_some() {
+                        *kind = Some(Shape::CharOption);
+                    }
+                }
+            }
+            Pat::Tuple(t) => {
+                for (i, p) in t.elems.iter().enumerate() {
+                    let field = match init {
+                        Some(Expr::Tuple(v)) => v.elems.get(i),
+                        _ => None,
+                    };
+                    self.infer_char_binding(p, field, scope, bindings);
+                }
+            }
+            _ => (),
+        }
+    }
+
+    fn closure_char_result(&self, c: &syn::ExprClosure, input: Option<Shape>) -> Option<Shape> {
+        let mut scope = HashMap::new();
+        let (pattern, item) = match &c.inputs[0] {
+            Pat::Reference(r) => (&*r.pat, input.map(|_| Shape::CharOption)),
+            p => (p, input),
+        };
+        if let Pat::Ident(p) = pattern {
+            scope.insert(p.ident.to_string(), item);
+        }
+        self.char_result(&c.body, &scope)
+    }
+
     // Accepted closures run synchronously once per selected payload. No escaping values.
-    pub(super) fn transform(&mut self, m: &syn::ExprMethodCall) -> Result<Value> {
+    pub(super) fn transform(
+        &mut self,
+        m: &syn::ExprMethodCall,
+        dest: Option<&mut Shape>,
+    ) -> Result<Value> {
         let s = m.span();
         let [Expr::Closure(c)] = m.args.iter().collect::<Vec<_>>()[..] else {
             return Err(err(s, "クロージャを一つ指定してください"));
@@ -18,25 +146,36 @@ impl Machine<'_> {
             return Err(err(s, "引数 1 個のクロージャを指定してください"));
         }
         let op = m.method.to_string();
-        let invoke = |vm: &mut Self, x: i128| -> Result<Value> {
-            vm.push_binding(&c.inputs[0], Value::Int(x))?;
-            let value = vm.eval(&c.body)?;
-            vm.leave_binding(c.body.span())?;
-            Ok(value)
-        };
         if matches!(op.as_str(), "all" | "any" | "find") {
             let extra::Iteration {
                 name,
                 indices,
                 indexed,
+                borrowed,
                 ..
-            } = self.iterator(&m.receiver)?;
+            } = self.iteration(&m.receiver, true)?;
             if indexed {
                 return Err(err(s, "添字付き反復は未対応です"));
             }
+            if !matches!(&self.variable(&name, s)?.value, Value::Array(_))
+                || self.variable(&name, s)?.shape.tuple_width().is_some()
+            {
+                return Err(err(s, "一次元配列が必要です"));
+            }
+            if let (Some(out), "find") = (dest, op.as_str()) {
+                *out = match self.variable(&name, s)?.shape {
+                    Shape::Chars => Shape::character_payload(borrowed),
+                    _ if borrowed => Shape::RefOption,
+                    _ => Shape::Plain,
+                };
+            }
             for i in indices {
                 let x = self.iter_read(&name, i, s)?;
-                let Value::Bool(test) = invoke(self, x)? else {
+                let value = self.item_value(&name, x, s)?;
+                self.closure_item(&c.inputs[0], value, borrowed, op == "find")?;
+                let result = self.eval(&c.body)?;
+                self.leave_binding(c.body.span())?;
+                let Value::Bool(test) = result else {
                     return Err(err(s, "条件には bool が必要です"));
                 };
                 self.emit(c.body.span(), Action::ConditionEvaluated { result: test })?;
@@ -53,16 +192,43 @@ impl Machine<'_> {
                 Value::Bool(op == "all")
             });
         }
-        let v = self.eval(&m.receiver)?;
+        let (v, kind) = self.eval_shaped(&m.receiver)?;
         let x = match (&v, op.as_str()) {
             (Value::Optional(Some(x)) | Value::Outcome(Ok(x)), "map" | "and_then")
             | (Value::Outcome(Err(x)), "map_err") => *x,
-            (Value::Optional(None) | Value::Outcome(Err(_)), "map" | "and_then")
-            | (Value::Outcome(Ok(_)), "map_err") => return Ok(v),
+            (Value::Optional(None), "map" | "and_then") => {
+                if let Some(dest) = dest {
+                    let input = kind.char_option().then_some(kind);
+                    if let Some(result) = self.closure_char_result(c, input) {
+                        *dest = result;
+                    }
+                }
+                return Ok(v);
+            }
+            (Value::Outcome(Err(_)), "map" | "and_then") | (Value::Outcome(Ok(_)), "map_err") => {
+                return Ok(v)
+            }
             _ => return Err(err(s, "Option / Result の種類を確認してください")),
         };
-        let out = invoke(self, x)?;
+        let item = match kind {
+            Shape::CharOption | Shape::RefCharOption => eval::character(x, s)?,
+            _ => Value::Int(x),
+        };
+        let borrowed = kind.borrowed_option();
+        self.closure_item(&c.inputs[0], item, borrowed, false)?;
+        let (out, output_kind) = self.eval_shaped(&c.body)?;
+        self.leave_binding(c.body.span())?;
+        if let Some(dest) = dest {
+            if op == "and_then" {
+                *dest = output_kind;
+            } else if matches!(out, Value::Character(_)) {
+                *dest = Shape::character_payload(output_kind == Shape::Reference);
+            }
+        }
         match (v, op.as_str(), out) {
+            (Value::Optional(_), "map", Value::Character(y)) => {
+                Ok(Value::Optional(Some(y as i128)))
+            }
             (Value::Optional(_), "map", Value::Int(y)) => Ok(Value::Optional(Some(y))),
             (Value::Outcome(_), "map", Value::Int(y)) => Ok(Value::Outcome(Ok(y))),
             (Value::Outcome(_), "map_err", Value::Int(y)) => Ok(Value::Outcome(Err(y))),
@@ -70,6 +236,33 @@ impl Machine<'_> {
             | (Value::Outcome(_), "and_then", y @ Value::Outcome(_)) => Ok(y),
             _ => Err(err(s, "クロージャの戻り値を確認してください")),
         }
+    }
+    fn item_value(&self, name: &str, x: i128, s: Span) -> Result<Value> {
+        Ok(match self.variable(name, s)?.shape {
+            Shape::Chars => eval::character(x, s)?,
+            _ => Value::Int(x),
+        })
+    }
+    fn closure_item(
+        &mut self,
+        mut p: &Pat,
+        value: Value,
+        borrowed: bool,
+        predicate: bool,
+    ) -> Result<()> {
+        let mut refs = usize::from(borrowed) + usize::from(predicate);
+        while let Pat::Reference(r) = p {
+            refs = refs
+                .checked_sub(1)
+                .ok_or_else(|| err(p.span(), "参照の数が合いません"))?;
+            p = &r.pat;
+        }
+        let kind = match refs {
+            0 => Shape::Plain,
+            1 => Shape::Reference,
+            _ => Shape::DoubleRef,
+        };
+        self.push_shaped_item(p, value, kind)
     }
     pub(super) fn push_binding(&mut self, p: &Pat, value: Value) -> Result<()> {
         self.push_item(p, value, false)
@@ -215,9 +408,9 @@ impl Machine<'_> {
             }
             lo * width..hi * width
         } else {
-            if var.shape == Shape::Bools {
+            if matches!(var.shape, Shape::Bools | Shape::Chars) {
                 if let Some(dest) = shape {
-                    *dest = Shape::Bools;
+                    *dest = var.shape.clone();
                 }
             }
             lo..hi
@@ -252,6 +445,7 @@ impl Machine<'_> {
     pub(super) fn pipeline(
         &mut self,
         m: &syn::ExprMethodCall,
+        hint: Option<&str>,
         shape: Option<&mut Shape>,
     ) -> Result<Value> {
         let s = m.span();
@@ -371,6 +565,9 @@ impl Machine<'_> {
                 }
             }
         }
+        let converts = stages
+            .iter()
+            .any(|(op, ..)| matches!(op.as_str(), "map" | "filter_map"));
         let flatten_rows = matrix.is_some();
         let pairs = self.pairs(source)?;
         let (name, indices, source_borrowed) = if let Some(p) = &pairs {
@@ -396,7 +593,18 @@ impl Machine<'_> {
         } else if let Some(rows) = matrix {
             rows
         } else {
-            let it = self.iterator(source)?;
+            let allow_chars = converts
+                || (flat.is_none()
+                    && matches!(
+                        m.method.to_string().as_str(),
+                        "min" | "max" | "count" | "collect"
+                    ));
+            let it = self.iteration(source, allow_chars)?;
+            if self.variable(&it.name, s)?.shape.tuple_width().is_some()
+                || (it.indexed && allow_chars)
+            {
+                return Err(err(s, "一次元配列が必要です"));
+            }
             (it.name, it.indices, it.borrowed)
         };
         if pairs.is_none()
@@ -407,6 +615,19 @@ impl Machine<'_> {
                 s,
                 "行列には flat_map、タプル配列には for の分解パターンを使用してください",
             ));
+        }
+        let chars =
+            pairs.is_none() && !flatten_rows && self.variable(&name, s)?.shape == Shape::Chars;
+        // Infer the output even when take(0), a predicate, or None skips every value.
+        let mut char_output = chars.then(|| Shape::character_payload(source_borrowed));
+        if chars {
+            for (op, closure, ..) in stages.iter().rev() {
+                if matches!(op.as_str(), "map" | "filter_map") {
+                    if let Some(c) = closure {
+                        char_output = self.closure_char_result(c, char_output);
+                    }
+                }
+            }
         }
         let mut data = Vec::new();
         let mut cells = vec![];
@@ -443,6 +664,7 @@ impl Machine<'_> {
             };
             let mut keep = true;
             let mut borrowed = source_borrowed;
+            let mut typed_item = chars;
             for (op, c, skipped, remaining) in stages.iter_mut().rev() {
                 let Some(c) = c else {
                     if *remaining > 0 {
@@ -460,25 +682,32 @@ impl Machine<'_> {
                 if let Some(values) = pair.take() {
                     self.push_pair(&c.inputs[0], values)?;
                 } else {
-                    // Predicates take an additional reference to the iterator item.
-                    let pat = match &c.inputs[0] {
-                        Pat::Reference(r)
-                            if borrowed
-                                && matches!(
-                                    op.as_str(),
-                                    "filter" | "take_while" | "skip_while"
-                                ) =>
-                        {
-                            &*r.pat
-                        }
-                        p => p,
+                    let value = if typed_item {
+                        self.item_value(&name, x, s)?
+                    } else {
+                        Value::Int(x)
                     };
-                    self.push_item(pat, Value::Int(x), borrowed)?;
+                    self.closure_item(
+                        &c.inputs[0],
+                        value,
+                        borrowed,
+                        matches!(op.as_str(), "filter" | "take_while" | "skip_while"),
+                    )?;
                 }
-                let value = self.eval(&c.body)?;
+                let (value, result_kind) = if chars && matches!(op.as_str(), "map" | "filter_map") {
+                    self.eval_shaped(&c.body)?
+                } else {
+                    (self.eval(&c.body)?, Shape::Plain)
+                };
                 self.leave_binding(c.body.span())?;
                 if op == "map" || op == "filter_map" {
-                    borrowed = false;
+                    if op == "map" && matches!(value, Value::Character(_)) {
+                        typed_item = true;
+                        borrowed = result_kind == Shape::Reference;
+                    } else {
+                        typed_item = result_kind.char_option();
+                        borrowed = typed_item && result_kind.borrowed_option();
+                    }
                 }
                 if op == "filter_map" {
                     let Value::Optional(item) = value else {
@@ -513,7 +742,23 @@ impl Machine<'_> {
                         break;
                     }
                 } else {
-                    x = eval::int(value, s)?
+                    x = match value {
+                        Value::Character(ch) if chars => ch as i128,
+                        value => eval::int(value, s)?,
+                    };
+                }
+            }
+            if keep && chars && converts {
+                // Prefer the observed type for expressions outside the syntax inference subset.
+                char_output = typed_item.then(|| Shape::character_payload(borrowed));
+                if typed_item
+                    && (flat.is_some()
+                        || !matches!(
+                            m.method.to_string().as_str(),
+                            "collect" | "min" | "max" | "count"
+                        ))
+                {
+                    return Err(err(s, "整数への変換が必要です"));
                 }
             }
             let expanded = if let Some(c) = flat.filter(|_| keep) {
@@ -589,6 +834,17 @@ impl Machine<'_> {
             }
         }
         self.pending = outer;
+        if let Some(kind) = char_output {
+            if m.method == "collect" {
+                self.pending.cells = cells;
+                return self.finish_characters(data, m, hint, shape);
+            }
+            if m.method == "min" || m.method == "max" {
+                if let Some(dest) = shape {
+                    *dest = kind;
+                }
+            }
+        }
         if m.method == "fold" {
             Ok(Value::Int(acc.unwrap()))
         } else if m.method == "min" {

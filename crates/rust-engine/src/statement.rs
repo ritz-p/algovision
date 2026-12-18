@@ -2,6 +2,44 @@ use super::*;
 use crate::eval::{args, int, math};
 use syn::{BinOp, Stmt};
 
+fn declared_char_option(pat: &Pat) -> Option<Shape> {
+    use syn::{GenericArgument, PathArguments, Type};
+    let Pat::Type(t) = pat else {
+        return None;
+    };
+    let Type::Path(path) = &*t.ty else {
+        return None;
+    };
+    let seg = path.path.segments.last()?;
+    let PathArguments::AngleBracketed(args) = &seg.arguments else {
+        return None;
+    };
+    if seg.ident != "Option" || args.args.len() != 1 {
+        return None;
+    }
+    match args.args.first()? {
+        GenericArgument::Type(Type::Path(t)) if t.path.is_ident("char") => Some(Shape::CharOption),
+        GenericArgument::Type(Type::Reference(r))
+            if r.mutability.is_none()
+                && matches!(&*r.elem,Type::Path(t) if t.path.is_ident("char")) =>
+        {
+            Some(Shape::RefCharOption)
+        }
+        _ => None,
+    }
+}
+
+fn char_slice_type(ty: &syn::Type) -> bool {
+    use syn::Type;
+    let Type::Reference(r) = ty else { return false };
+    let Type::Slice(slice) = &*r.elem else {
+        return false;
+    };
+    r.mutability.is_none()
+        && (matches!(&*slice.elem,Type::Path(p) if p.path.is_ident("char"))
+            || matches!(&*slice.elem, Type::Infer(_)))
+}
+
 impl Machine<'_> {
     fn prepare_local(&mut self, pat: &Pat, expr: &Expr, s: Span) -> Result<(String, Variable)> {
         let (name, mutable) = binding(pat)?;
@@ -22,6 +60,11 @@ impl Machine<'_> {
             _ => None,
         };
         let (value, mut shape) = self.initializer_with_hint(expr, hint.as_deref())?;
+        if shape == Shape::Plain && matches!(value, Value::Optional(None)) {
+            if let Some(declared) = declared_char_option(pat) {
+                shape = declared;
+            }
+        }
         if let (Shape::OrderedSet(w), Pat::Type(t)) = (&mut shape, pat) {
             if let syn::Type::Path(p) = &*t.ty {
                 let declared = btree::width(&p.path)?;
@@ -44,11 +87,26 @@ impl Machine<'_> {
                 }
             }
         }
-        if shape == Shape::Chars
+        if shape == Shape::Plain
+            && matches!(&value,Value::Array(a) if a.is_empty())
+            && matches!(pat,Pat::Type(t) if matches!(&*t.ty, syn::Type::Path(p) if eval::explicit_char_vec(&p.path)))
+        {
+            shape = Shape::Chars;
+        }
+        let char_slice = matches!(shape, Shape::Chars | Shape::SharedChars)
+            && matches!(pat,Pat::Type(t) if char_slice_type(&t.ty));
+        if matches!(shape, Shape::Chars | Shape::SharedChars)
+            && !char_slice
             && matches!(value, Value::Array(_))
             && matches!(pat, Pat::Type(t) if !eval::char_vec_type(&t.ty))
         {
-            return Err(err(s, "文字配列の型には Vec<char> を指定してください"));
+            return Err(err(
+                s,
+                "文字配列の型には Vec<char> または &[char] を指定してください",
+            ));
+        }
+        if char_slice {
+            shape = Shape::SharedChars;
         }
         if matches!(expr, Expr::Path(_))
             && !fixed
@@ -146,8 +204,14 @@ impl Machine<'_> {
                         self.unpack_items(pattern, &values, matches!(kind, Shape::RefTuple(_)))?;
                         continue;
                     }
-                    let (name, variable) = self.prepare_local(&l.pat, &init.expr, s)?;
-                    self.bind_local(name, variable, s)?
+                    let (name, mut variable) = self.prepare_local(&l.pat, &init.expr, s)?;
+                    if variable.shape == Shape::SharedChars {
+                        variable.shape = Shape::Chars;
+                        self.bind_local(name.clone(), variable, s)?;
+                        self.frames.last_mut().unwrap().shared_slices.insert(name);
+                    } else {
+                        self.bind_local(name, variable, s)?;
+                    }
                 }
                 Stmt::Expr(e, semi) => {
                     self.statement(e, tail && semi.is_none() && index + 1 == stmts.len())?
@@ -230,7 +294,7 @@ impl Machine<'_> {
         }
         match e {
             Expr::Match(m) => {
-                self.choose(m, Some(tail))?;
+                self.choose(m, Some(tail), None, None)?;
             }
             Expr::Break(b) if b.label.is_none() && b.expr.is_none() => {
                 self.control = Some(Control::Break)
@@ -533,6 +597,9 @@ impl Machine<'_> {
                 if !matches!(
                     self.variable(&n, s)?.shape,
                     Shape::Plain
+                        | Shape::Chars
+                        | Shape::CharOption
+                        | Shape::RefCharOption
                         | Shape::RefOption
                         | Shape::RefTupleOption(_)
                         | Shape::TupleOption(_)
@@ -558,7 +625,15 @@ impl Machine<'_> {
                 value = Value::Int(math(op, a, b, s)?);
                 self.pending.operands = Some([a, b]);
             }
-            let var = self.writable(&name, s)?;
+            if self.is_shared_slice(&name) != (rhs_shape == Shape::SharedChars) {
+                return Err(err(s, "文字の共有スライスと所有する配列は区別してください"));
+            }
+            let rhs_shape = if rhs_shape == Shape::SharedChars {
+                Shape::Chars
+            } else {
+                rhs_shape
+            };
+            let var = self.writable_binding(&name, s)?;
             match (&var.shape, &rhs_shape) {
                 (Shape::TupleVec(w), Shape::TupleVec(other)) if w == other => (),
                 (Shape::TupleVec(_), Shape::Plain) if matches!(&value,Value::Array(a) if a.is_empty()) =>
@@ -572,6 +647,16 @@ impl Machine<'_> {
                     return Err(err(s, "タプル配列の要素型が一致しません"))
                 }
                 _ => (),
+            }
+            if var.shape.char_option() || rhs_shape.char_option() {
+                if var.shape == Shape::Plain && matches!(var.value, Value::Optional(None)) {
+                    var.shape = rhs_shape.clone();
+                }
+                if var.shape != rhs_shape
+                    && !(rhs_shape == Shape::Plain && matches!(value, Value::Optional(None)))
+                {
+                    return Err(err(s, "Option の要素型が異なります"));
+                }
             }
             if var.shape == Shape::RefOption {
                 if !(rhs_shape == Shape::RefOption
@@ -591,7 +676,7 @@ impl Machine<'_> {
             } else if matches!(var.value, Value::Optional(None))
                 && matches!(rhs_shape, Shape::TupleOption(_) | Shape::RefTupleOption(_))
             {
-                var.shape = rhs_shape;
+                var.shape = rhs_shape.clone();
             }
             let tuple_option = matches!(
                 (&var.value, &value),
@@ -601,6 +686,23 @@ impl Machine<'_> {
             if !tuple_option && std::mem::discriminant(&var.value) != std::mem::discriminant(&value)
             {
                 return Err(err(s, "代入する値の型が異なります"));
+            }
+            if matches!((&var.value, &value), (Value::Array(_), Value::Array(_)))
+                && (var.shape == Shape::Chars || rhs_shape == Shape::Chars)
+                && var.shape != rhs_shape
+            {
+                if var.shape == Shape::Plain
+                    && !var.fixed
+                    && matches!(&var.value,Value::Array(v) if v.is_empty())
+                {
+                    var.shape = Shape::Chars;
+                } else if !(var.shape == Shape::Chars
+                    && !var.fixed
+                    && rhs_shape == Shape::Plain
+                    && matches!(&value,Value::Array(v) if v.is_empty()))
+                {
+                    return Err(err(s, "文字配列の型が一致しません"));
+                }
             }
             if let (Value::Array(a), Value::Array(b)) = (&var.value, &value) {
                 if var.fixed && a.len() != b.len() {
@@ -645,7 +747,7 @@ impl Machine<'_> {
         let shape = &self.variable(&name, s)?.shape;
         let tuple_push = m.method == "push"
             && m.args.len() == 1
-            && matches!(shape, Shape::TupleVec(_) | Shape::Plain);
+            && matches!(shape, Shape::TupleVec(_) | Shape::Plain | Shape::Chars);
         if matches!(shape, Shape::Plain | Shape::Reference | Shape::Chars)
             && m.args.is_empty()
             && matches!(
@@ -710,12 +812,12 @@ impl Machine<'_> {
             }
             return Ok(());
         }
-        if matches!(shape, Shape::TupleVec(_)) && m.method == "remove" {
+        if matches!(shape, Shape::TupleVec(_) | Shape::Chars) && m.method == "remove" {
             self.remove(m)?;
             return Ok(());
         }
-        let char_swap = *shape == Shape::Chars && m.method == "swap";
-        if !matches!(shape, Shape::Plain | Shape::Reference) && !char_swap && !tuple_push {
+        let char_op = *shape == Shape::Chars && (m.method == "swap" || m.method == "pop");
+        if !matches!(shape, Shape::Plain | Shape::Reference) && !char_op && !tuple_push {
             self.container_method(m, false)?;
             return Ok(());
         }
@@ -729,6 +831,19 @@ impl Machine<'_> {
                 let (v, kind) = self.initializer(arg)?;
                 if let (Value::Array(row), Shape::Tuple(_)) = (&v, kind) {
                     return self.push_tuple(name, row.clone(), false, s);
+                }
+                if let Value::Character(ch) = v {
+                    let var = self.writable(&name, s)?;
+                    if var.fixed
+                        || !(var.shape == Shape::Chars
+                            || var.shape == Shape::Plain
+                                && matches!(&var.value,Value::Array(a) if a.is_empty()))
+                    {
+                        return Err(err(s, "文字の Vec が必要です"));
+                    }
+                    var.shape = Shape::Chars;
+                    params.push(ch as i128);
+                    continue;
                 }
                 if self.variable(&name, s)?.shape != Shape::Plain {
                     return Err(err(s, "整数タプルが必要です"));
@@ -881,6 +996,13 @@ impl Machine<'_> {
                     }
                     Value::Bool(b) => b.to_string(),
                     Value::SomeTuple(row) => algovision_trace::some_tuple_label(&row),
+                    Value::Optional(Some(x)) if shape.char_option() => {
+                        let Value::Character(ch) = eval::character(x, m.span())? else {
+                            unreachable!()
+                        };
+                        format!("Some({ch:?})")
+                    }
+                    Value::CharOptional(v) => format!("{v:?}"),
                     Value::Optional(v) => format!("{v:?}"),
                     Value::Outcome(v) => format!("{v:?}"),
                     Value::Array(a) if matches!(shape, Shape::OrderedSet(_)) => {

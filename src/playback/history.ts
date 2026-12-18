@@ -82,6 +82,7 @@ export function apply(s: State, e: Event) {
           : undefined;
       const value = matrix?.data ?? (e.value as Variable["value"]);
       const type =
+        optionType(e.layout) ||
         (e.kind === "ArrayCreated" && e.hint?.fields.kind) ||
         (matrix
           ? matrix.data.length / matrix.cols + " × " + matrix.cols
@@ -144,8 +145,9 @@ export function apply(s: State, e: Event) {
       if (e.kind === "VariableChanged") {
         next.value = e.value;
         next.movedTo = undefined;
-        next.type = sequenceType(e.layout) ?? next.type;
+        next.type = optionType(e.layout) ?? sequenceType(e.layout) ?? next.type;
         if (sequenceType(e.layout)) next.cols = undefined;
+        if (e.layout === "chars") next.type = "Vec<char>";
         if (e.layout === "weighted") next.type = weightedRows;
         if (e.layout === "minPairs")
           next.type = "BinaryHeap<Reverse<(int,int)>>";
@@ -155,6 +157,8 @@ export function apply(s: State, e: Event) {
         if (Array.isArray(e.value)) next.keys = e.value.map((_, i) => i);
         s.writes++;
       } else if (Array.isArray(old.value) && old.keys) {
+        if (e.kind === "ArrayWrite" && e.layout === "chars" && !old.value.length)
+          next.type = "Vec<char>";
         const cells = (next.cells = old.cells?.slice() ?? []);
         if (e.kind === "ArraySwap") {
           for (const index of [e.left, e.right])
@@ -360,6 +364,10 @@ export function duration(event: Event | undefined, speed: number) {
               ? 180
               : 85;
   return ms / speed;
+}
+function optionType(layout: Event["layout"]) {
+  if (layout === "charOption") return "Option<char>";
+  if (layout === "refCharOption") return "Option<&char>";
 }
 function variantType(v: string) {
   if (/^-?\d+$/.test(v)) return "int";

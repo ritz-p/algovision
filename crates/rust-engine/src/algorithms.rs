@@ -17,7 +17,7 @@ fn inner(e: &Expr) -> &Expr {
 }
 
 impl Machine<'_> {
-    fn bind_row(&mut self, pat: &Pat, row: &[i128]) -> Result<()> {
+    fn bind_row(&mut self, pat: &Pat, row: &[i128], chars: bool) -> Result<()> {
         let p = if let Pat::Reference(r) = pat {
             &*r.pat
         } else {
@@ -41,7 +41,11 @@ impl Machine<'_> {
         } else if row.len() == 1 {
             self.push_shaped_item(
                 pat,
-                Value::Int(row[0]),
+                if chars {
+                    eval::character(row[0], pat.span())?
+                } else {
+                    Value::Int(row[0])
+                },
                 if matches!(pat, Pat::Reference(_)) {
                     Shape::Plain
                 } else {
@@ -58,6 +62,7 @@ impl Machine<'_> {
                 let a = self.initializer(&c.receiver)?;
                 let b = self.initializer(inner(&c.args[0]))?;
                 return match (a, b) {
+                    ((Value::Character(a), _), (Value::Character(b), _)) => Ok(a.cmp(&b)),
                     ((Value::Int(a), _), (Value::Int(b), _)) => Ok(a.cmp(&b)),
                     ((Value::Array(a), Shape::Tuple(n)), (Value::Array(b), Shape::Tuple(m)))
                         if n == m =>
@@ -66,7 +71,7 @@ impl Machine<'_> {
                     }
                     _ => Err(err(
                         e.span(),
-                        "cmp には整数同士または同じ長さの整数タプルが必要です",
+                        "cmp には文字同士、整数同士または同じ長さの整数タプルが必要です",
                     )),
                 };
             }
@@ -86,7 +91,9 @@ impl Machine<'_> {
             for part in &t.elems {
                 keys.extend(self.row_key(part)?);
             }
-        } else if let Expr::Call(c) = e {
+            return Ok(keys);
+        }
+        if let Expr::Call(c) = e {
             if c.args.len() == 1
                 && matches!(&*c.func,Expr::Path(p) if p.path.segments.last().is_some_and(|x|x.ident=="Reverse"))
             {
@@ -94,12 +101,13 @@ impl Machine<'_> {
                 for x in &mut keys {
                     *x = !*x;
                 }
-            } else {
-                keys.push(self.integer(e)?);
+                return Ok(keys);
             }
-        } else {
-            keys.push(self.integer(e)?);
         }
+        keys.push(match self.eval(e)? {
+            Value::Character(c) => c as i128,
+            v => eval::int(v, e.span())?,
+        });
         Ok(keys)
     }
     fn sort_inputs(&mut self, name: &str, row: &[i128], i: usize, s: Span) -> Result<Inputs> {
@@ -134,13 +142,14 @@ impl Machine<'_> {
         };
         let c = closure(arg, if keys { 1 } else { 2 })?;
         let var = self.writable(&name, s)?;
+        let chars = var.shape == Shape::Chars;
         let (data, width) = match (&var.value, &var.shape) {
-            (Value::Array(a), Shape::Plain | Shape::Reference) => (a, 1),
+            (Value::Array(a), Shape::Plain | Shape::Reference | Shape::Chars) => (a, 1),
             (Value::Array(a), Shape::TupleVec(w)) => (a, *w),
             (Value::Matrix { data, cols }, Shape::Tuples | Shape::Pairs | Shape::Plain) => {
                 (data, *cols)
             }
-            _ => return Err(err(s, "整数またはタプルの配列が必要です")),
+            _ => return Err(err(s, "整数、文字またはタプルの配列が必要です")),
         };
         let rows: Vec<_> = data.chunks(width).map(<[i128]>::to_vec).collect();
         let mut order = Vec::with_capacity(rows.len());
@@ -148,7 +157,7 @@ impl Machine<'_> {
             let mut decorated = Vec::new();
             for (i, row) in rows.iter().enumerate() {
                 self.pending = self.sort_inputs(&name, row, i, s)?;
-                self.bind_row(&c.inputs[0], row)?;
+                self.bind_row(&c.inputs[0], row, chars)?;
                 decorated.push((self.row_key(&c.body)?, i));
                 self.leave_binding(s)?;
             }
@@ -163,9 +172,9 @@ impl Machine<'_> {
                     let first = self.sort_inputs(&name, row, i, s)?;
                     let second = self.sort_inputs(&name, &rows[order[mid]], order[mid], s)?;
                     self.pending = first;
-                    self.bind_row(&c.inputs[0], row)?;
+                    self.bind_row(&c.inputs[0], row, chars)?;
                     self.pending = second;
-                    self.bind_row(&c.inputs[1], &rows[order[mid]])?;
+                    self.bind_row(&c.inputs[1], &rows[order[mid]], chars)?;
                     let less = self.cmp_expr(&c.body)? == Ordering::Less;
                     self.leave_binding(s)?;
                     self.leave_binding(s)?;
@@ -217,8 +226,19 @@ impl Machine<'_> {
         if m.args.len() != 1 + usize::from(key) {
             return Err(err(s, "探索引数を確認してください"));
         }
+        let chars = self.variable(&name, s)?.shape == Shape::Chars;
         let target = if key || m.method == "binary_search" {
-            Some(self.integer(inner(&m.args[0]))?)
+            let needle = inner(&m.args[0]);
+            let value = self.eval(needle)?;
+            let char_key = matches!(value, Value::Character(_));
+            if !key && char_key != chars {
+                return Err(err(needle.span(), "検索値と配列の要素型が一致しません"));
+            }
+            let code = match value {
+                Value::Character(ch) => ch as i128,
+                v => eval::int(v, needle.span())?,
+            };
+            Some((code, char_key))
         } else {
             None
         };
@@ -229,14 +249,21 @@ impl Machine<'_> {
         };
         let var = self.variable(&name, s)?;
         let (len, matrix, width) = match (&var.value, &var.shape) {
-            (Value::Array(a), Shape::Plain | Shape::Reference) => (a.len(), false, 1),
+            (Value::Array(a), Shape::Plain | Shape::Reference | Shape::Chars) => {
+                (a.len(), false, 1)
+            }
             (Value::Array(a), Shape::TupleVec(w)) if c.is_some() => (a.len() / w, false, *w),
             (Value::Matrix { data, cols }, Shape::Pairs | Shape::Tuples | Shape::Plain)
                 if c.is_some() =>
             {
                 (data.len() / cols, true, *cols)
             }
-            _ => return Err(err(s, "探索には整列した整数またはタプル配列が必要です")),
+            _ => {
+                return Err(err(
+                    s,
+                    "探索には整列した整数、文字またはタプル配列が必要です",
+                ))
+            }
         };
         let (mut lo, mut hi) = (0, len);
         while lo < hi {
@@ -252,7 +279,7 @@ impl Machine<'_> {
                 self.sequence_tuple(&name, mid, s)?
             };
             let cmp = if let Some(c) = c {
-                self.bind_row(&c.inputs[0], &row)?;
+                self.bind_row(&c.inputs[0], &row, chars)?;
                 let cmp = if partition {
                     let matches = self.condition(&c.body)?;
                     self.add_origin(Origin {
@@ -264,15 +291,15 @@ impl Machine<'_> {
                     } else {
                         Ordering::Greater
                     }
-                } else if let Some(x) = target {
-                    self.integer(&c.body)?.cmp(&x)
+                } else if let Some((x, char_key)) = target {
+                    self.scalar_code(&c.body, char_key)?.cmp(&x)
                 } else {
                     self.cmp_expr(&c.body)?
                 };
                 self.leave_binding(s)?;
                 cmp
             } else {
-                row[0].cmp(&target.unwrap())
+                row[0].cmp(&target.unwrap().0)
             };
             let probe = std::mem::replace(&mut self.pending, outer);
             self.merge_inputs(&probe);

@@ -59,6 +59,12 @@ impl Machine<'_> {
                 }
             }
         }
+        if shape == Shape::Plain
+            && matches!(&value,Value::Array(a) if a.is_empty())
+            && matches!(pat,Pat::Type(t) if matches!(&*t.ty, syn::Type::Path(p) if eval::explicit_char_vec(&p.path)))
+        {
+            shape = Shape::Chars;
+        }
         let char_slice = matches!(shape, Shape::Chars | Shape::SharedChars)
             && matches!(pat,Pat::Type(t) if char_slice_type(&t.ty));
         if matches!(shape, Shape::Chars | Shape::SharedChars)

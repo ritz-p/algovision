@@ -197,3 +197,36 @@ fn skipped_option_closures_preserve_character_result_types_without_running() {
     );
     assert!(execute(r#"fn main(){let x="".chars().nth(0).map(|c|c).unwrap_or(1);}"#).is_err());
 }
+
+#[test]
+fn skipped_closure_inference_uses_lexical_bindings() {
+    check(
+        r#"fn main(){
+        let x='a';let n:Option<i32>=None;
+        let y=n.map(|_| if true {let x=1; x} else {0}).unwrap_or(0);
+        let z=n.map(|x| if true {let x='猫';let t=x;t} else {'b'}).unwrap_or('?');
+        let c="".chars().nth(0);
+        let i=c.map(|ch| if true {let ch=ch.to_string().len();ch} else {1}).unwrap_or(5);
+        let j=n.map(|_| if true {let x=1;let x='x';x} else {x}).unwrap_or('z');
+        let k=n.map(|_| {let (x,t)=(1,x);t}).unwrap_or('k');
+        println!("{y} {z} {i} {j} {k}");
+    }"#,
+        "",
+        "0 ? 5 z k\n",
+    );
+}
+
+#[test]
+fn owned_character_slice_copies_can_pop_without_changing_the_source() {
+    check(
+        r#"fn main(){
+        let s=vec!['a','猫'];let mut v=s[..].to_vec();
+        v.pop();println!("{} {} {}",v.len(),v[0],s.len());
+        v.pop();v.pop();println!("{}",v.len());
+    }"#,
+        "",
+        "1 a 2\n0\n",
+    );
+    assert!(execute("fn main(){let s=vec!['a'];let mut v=&s[..];v.pop();}").is_err());
+    assert!(execute("fn main(){let mut a=['a'];a.pop();}").is_err());
+}

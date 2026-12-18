@@ -15,6 +15,8 @@ pub enum Value {
     Character(char),
     #[serde(serialize_with = "display_variant")]
     Optional(Option<i128>),
+    #[serde(serialize_with = "display_variant")]
+    CharOptional(Option<char>),
     #[serde(serialize_with = "display_tuple")]
     SomeTuple(Vec<i128>),
     #[serde(serialize_with = "display_variant")]
@@ -83,6 +85,7 @@ impl Composite {
                 Value::Bool(x) => x.to_string(),
                 Value::Character(x) => format!("{x:?}"),
                 Value::Optional(x) => format!("{x:?}"),
+                Value::CharOptional(x) => format!("{x:?}"),
                 Value::SomeTuple(x) => some_tuple_label(x),
                 Value::Outcome(x) => format!("{x:?}"),
                 Value::Array(x) => format!("{x:?}"),

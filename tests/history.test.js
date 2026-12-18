@@ -232,3 +232,33 @@ describe("関数から可変参照を書き戻すときの再生", () => {
     expect(variableText(g)).toBe("[[false, true], [false, false]]");
   });
 });
+
+it("文字の Option の型と値を宣言・代入・巻き戻しで復元する", () => {
+  const events = execute(String.raw`fn main(){
+    let mut opt="猫".chars().nth(0);
+    let empty="".chars().nth(0);
+    let number=Some(29483);
+    let letters=vec!['a','猫'];
+    let found=letters.iter().find(|&&c|c=='猫');
+    opt=None;
+    opt=Some('🦀');
+  }`);
+  const h = new History(events);
+  const changes = events.filter((e) => e.name === "opt");
+  const read = (step, name) => h.at(step).vars.find((v) => v.name === name);
+  const last = changes[2].step;
+  expect(read(last, "opt")).toMatchObject({
+    type: "Option<char>", value: "Some('🦀')", previous: "None",
+  });
+  expect(read(last, "found")).toMatchObject({
+    type: "Option<&char>", value: "Some('猫')",
+  });
+  expect(read(last, "empty")).toMatchObject({ type: "Option<char>", value: "None" });
+  expect(read(last, "number")).toMatchObject({ type: "Option<int>", value: "Some(29483)" });
+  expect(read(changes[1].step, "opt")).toMatchObject({
+    type: "Option<char>", value: "None", previous: "Some('猫')",
+  });
+  expect(read(changes[0].step, "opt")).toMatchObject({
+    type: "Option<char>", value: "Some('猫')",
+  });
+});

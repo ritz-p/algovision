@@ -81,6 +81,8 @@ export type Event = Action & {
   layout?:
     | keyof typeof tupleLayouts
     | "bool"
+    | "charOption"
+    | "refCharOption"
     | "inline"
     | "minPairs"
     | "weighted"

@@ -87,6 +87,7 @@ export function apply(s: State, e: Event) {
       }
       const { value, cols } = decodeValue(e.value);
       const type =
+        optionType(e.layout) ||
         (e.kind === "ArrayCreated" && e.hint?.fields.kind) ||
         (cols && Array.isArray(value)
           ? value.length / cols + " × " + cols
@@ -152,7 +153,7 @@ export function apply(s: State, e: Event) {
         next.value = value;
         if (cols !== undefined) next.cols = cols;
         next.movedTo = undefined;
-        next.type = sequenceType(e.layout) ?? next.type;
+        next.type = optionType(e.layout) ?? sequenceType(e.layout) ?? next.type;
         if (sequenceType(e.layout)) next.cols = undefined;
         if (e.layout === "chars") next.type = "Vec<char>";
         if (e.layout === "bool") next.type = "Vec<bool>";
@@ -377,6 +378,10 @@ export function duration(event: Event | undefined, speed: number) {
               ? 180
               : 85;
   return ms / speed;
+}
+function optionType(layout: Event["layout"]) {
+  if (layout === "charOption") return "Option<char>";
+  if (layout === "refCharOption") return "Option<&char>";
 }
 function variantType(v: string) {
   if (/^-?\d+$/.test(v)) return "int";

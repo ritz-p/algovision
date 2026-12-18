@@ -698,6 +698,14 @@ impl Machine<'_> {
                 }
                 _ => (),
             }
+            // None must not erase an established integer payload type.
+            if var.shape == Shape::Plain
+                && matches!(var.value, Value::Optional(Some(_)))
+                && rhs_shape == Shape::Plain
+                && matches!(value, Value::Optional(None))
+            {
+                var.shape = Shape::Vacant(Box::new(Value::Int(0)));
+            }
             if var.shape.char_option()
                 || var.shape.bool_option()
                 || rhs_shape.char_option()

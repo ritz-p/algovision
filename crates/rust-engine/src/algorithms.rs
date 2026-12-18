@@ -255,8 +255,19 @@ impl Machine<'_> {
         if m.args.len() != 1 + usize::from(key) {
             return Err(err(s, "探索引数を確認してください"));
         }
+        let chars = self.variable(&name, s)?.shape == Shape::Chars;
         let target = if key || m.method == "binary_search" {
-            Some(self.integer(inner(&m.args[0]))?)
+            let needle = inner(&m.args[0]);
+            let value = self.eval(needle)?;
+            let char_key = matches!(value, Value::Character(_));
+            if !key && char_key != chars {
+                return Err(err(needle.span(), "検索値と配列の要素型が一致しません"));
+            }
+            let code = match value {
+                Value::Character(ch) => ch as i128,
+                v => eval::int(v, needle.span())?,
+            };
+            Some((code, char_key))
         } else {
             None
         };
@@ -267,14 +278,21 @@ impl Machine<'_> {
         };
         let var = self.variable(&name, s)?;
         let (len, matrix, width) = match (&var.value, &var.shape) {
-            (Value::Array(a), Shape::Plain | Shape::Reference) => (a.len(), false, 1),
+            (Value::Array(a), Shape::Plain | Shape::Reference | Shape::Chars) => {
+                (a.len(), false, 1)
+            }
             (Value::Array(a), Shape::TupleVec(w)) if c.is_some() => (a.len() / w, false, *w),
             (Value::Matrix { data, cols }, Shape::Pairs | Shape::Tuples | Shape::Plain)
                 if c.is_some() =>
             {
                 (data.len() / cols, true, *cols)
             }
-            _ => return Err(err(s, "探索には整列した整数またはタプル配列が必要です")),
+            _ => {
+                return Err(err(
+                    s,
+                    "探索には整列した整数、文字またはタプル配列が必要です",
+                ))
+            }
         };
         let (mut lo, mut hi) = (0, len);
         while lo < hi {
@@ -290,7 +308,7 @@ impl Machine<'_> {
                 self.sequence_tuple(&name, mid, s)?
             };
             let cmp = if let Some(c) = c {
-                self.bind_row(&c.inputs[0], &row, false)?;
+                self.bind_row(&c.inputs[0], &row, chars)?;
                 let cmp = if partition {
                     let matches = self.condition(&c.body)?;
                     self.add_origin(Origin {
@@ -302,15 +320,15 @@ impl Machine<'_> {
                     } else {
                         Ordering::Greater
                     }
-                } else if let Some(x) = target {
-                    self.integer(&c.body)?.cmp(&x)
+                } else if let Some((x, char_key)) = target {
+                    self.scalar_code(&c.body, char_key)?.cmp(&x)
                 } else {
                     self.cmp_expr(&c.body)?
                 };
                 self.leave_binding(s)?;
                 cmp
             } else {
-                row[0].cmp(&target.unwrap())
+                row[0].cmp(&target.unwrap().0)
             };
             let probe = std::mem::replace(&mut self.pending, outer);
             self.merge_inputs(&probe);

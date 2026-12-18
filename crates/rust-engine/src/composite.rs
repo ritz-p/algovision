@@ -86,6 +86,21 @@ pub(super) fn vacant_shape(v: &Value, shape: &Shape) -> Shape {
     }
 }
 
+pub(super) fn missing_option(var: &Variable) -> Shape {
+    match vacant_shape(&var.value, &var.shape) {
+        Shape::Vacant(v) if matches!(*v, Value::Character(_)) => Shape::CharOption,
+        kind => kind,
+    }
+}
+
+// Collection cells have no Shape slot. Keep the character on the payload.
+pub(super) fn stored_char_option(value: Value, s: Span) -> Result<Value> {
+    match value {
+        Value::Optional(Some(code)) => Ok(group(Form::Some, vec![eval::character(code, s)?])),
+        _ => Ok(value),
+    }
+}
+
 pub(super) fn replacement(current: &Value, next: Value, shape: Shape, s: Span) -> Result<Value> {
     let shape = if matches!(shape, Shape::Vacant(_)) {
         Shape::Composite
@@ -181,6 +196,7 @@ impl Machine<'_> {
     pub(super) fn typed_value(&mut self, e: &Expr) -> Result<Value> {
         let (value, kind) = self.initializer(e)?;
         Ok(match (value, kind) {
+            (v, Shape::CharOption) => stored_char_option(v, e.span())?,
             // Nested values have no separate Shape field, so preserve their scalar tags here.
             (Value::Array(a), Shape::Chars) => group(
                 Form::Vector,

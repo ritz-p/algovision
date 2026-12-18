@@ -519,13 +519,16 @@ impl Machine<'_> {
             if shape == Shape::Map
                 && self.array(&name, s)?.is_empty()
                 && !unwrap
-                && matches!(op.as_str(), "contains_key" | "get")
+                && matches!(op.as_str(), "contains_key" | "get" | "remove")
             {
                 let Expr::Reference(r) = &args[0] else {
                     return Err(err(s, "キーを &key の形で指定してください"));
                 };
+                if op == "remove" {
+                    self.writable(&name, s)?;
+                }
                 self.typed_value(&r.expr)?;
-                return Ok(Some(if op == "get" {
+                return Ok(Some(if op == "get" || op == "remove" {
                     Value::Optional(None)
                 } else {
                     Value::Bool(false)

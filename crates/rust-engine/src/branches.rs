@@ -148,6 +148,8 @@ impl Machine<'_> {
         &mut self,
         m: &syn::ExprMatch,
         tail: Option<bool>,
+        hint: Option<&str>,
+        shape: Option<&mut Shape>,
     ) -> Result<Option<Value>> {
         let tuple = matches!(&*m.expr, Expr::Tuple(_))
             || matches!(&*m.expr,Expr::Index(i) if ident(&i.expr).is_ok_and(|name|self.variable(&name,m.span()).is_ok_and(|v|v.shape==Shape::Tuples||v.shape.tuple_width().is_some())))
@@ -308,14 +310,15 @@ impl Machine<'_> {
                 self.statement(&arm.body, tail)?;
                 None
             } else {
-                let value = if let Expr::Block(b) = &*arm.body {
+                let expr = if let Expr::Block(b) = &*arm.body {
                     let [syn::Stmt::Expr(expr, None)] = b.block.stmts.as_slice() else {
                         return Err(err(s, "値を返す分岐には単一の式を指定してください"));
                     };
-                    self.eval(expr)?
+                    expr
                 } else {
-                    self.eval(&arm.body)?
+                    &arm.body
                 };
+                let value = self.branch_value(expr, hint, shape)?;
                 // The consumer is emitted after the enclosing guard is restored.
                 // Keep the arm decision on the result, including individual cells.
                 let decision = Origin {

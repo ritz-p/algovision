@@ -256,7 +256,7 @@ impl Machine<'_> {
         }
         match e {
             Expr::Match(m) => {
-                self.choose(m, Some(tail))?;
+                self.choose(m, Some(tail), None, None)?;
             }
             Expr::Break(b) if b.label.is_none() && b.expr.is_none() => {
                 self.control = Some(Control::Break)
@@ -774,7 +774,7 @@ impl Machine<'_> {
             }
             return Ok(());
         }
-        if matches!(shape, Shape::TupleVec(_)) && m.method == "remove" {
+        if matches!(shape, Shape::TupleVec(_) | Shape::Chars) && m.method == "remove" {
             self.remove(m)?;
             return Ok(());
         }

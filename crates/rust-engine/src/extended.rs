@@ -569,6 +569,9 @@ impl Machine<'_> {
                 }
             }
         }
+        let converts = stages
+            .iter()
+            .any(|(op, ..)| matches!(op.as_str(), "map" | "filter_map"));
         let flatten_rows = matrix.is_some();
         let pairs = self.pairs(source)?;
         let (name, indices, source_borrowed) = if let Some(p) = &pairs {
@@ -594,11 +597,9 @@ impl Machine<'_> {
         } else if let Some(rows) = matrix {
             rows
         } else {
-            let allow_chars = matches!(m.method.to_string().as_str(), "min" | "max" | "count")
-                && flat.is_none()
-                && !stages
-                    .iter()
-                    .any(|(op, ..)| op == "map" || op == "filter_map");
+            let allow_chars = converts
+                || (flat.is_none()
+                    && matches!(m.method.to_string().as_str(), "min" | "max" | "count"));
             let it = self.iteration(source, allow_chars)?;
             if self.variable(&it.name, s)?.shape.tuple_width().is_some()
                 || (it.indexed && allow_chars)
@@ -618,7 +619,7 @@ impl Machine<'_> {
         }
         let chars =
             pairs.is_none() && !flatten_rows && self.variable(&name, s)?.shape == Shape::Chars;
-        if chars && (m.method == "min" || m.method == "max") {
+        if chars && !converts && (m.method == "min" || m.method == "max") {
             if let Some(dest) = shape {
                 *dest = Shape::character_payload(source_borrowed);
             }
@@ -658,6 +659,7 @@ impl Machine<'_> {
             };
             let mut keep = true;
             let mut borrowed = source_borrowed;
+            let mut typed_item = chars;
             for (op, c, skipped, remaining) in stages.iter_mut().rev() {
                 let Some(c) = c else {
                     if *remaining > 0 {
@@ -674,28 +676,32 @@ impl Machine<'_> {
                 }
                 if let Some(values) = pair.take() {
                     self.push_pair(&c.inputs[0], values)?;
-                } else if chars {
-                    self.closure_item(&c.inputs[0], eval::character(x, s)?, borrowed, true)?;
                 } else {
-                    // Predicates take an additional reference to the iterator item.
-                    let pat = match &c.inputs[0] {
-                        Pat::Reference(r)
-                            if borrowed
-                                && matches!(
-                                    op.as_str(),
-                                    "filter" | "take_while" | "skip_while"
-                                ) =>
-                        {
-                            &*r.pat
-                        }
-                        p => p,
+                    let value = if typed_item {
+                        self.item_value(&name, x, s)?
+                    } else {
+                        Value::Int(x)
                     };
-                    self.push_item(pat, Value::Int(x), borrowed)?;
+                    self.closure_item(
+                        &c.inputs[0],
+                        value,
+                        borrowed,
+                        matches!(op.as_str(), "filter" | "take_while" | "skip_while"),
+                    )?;
                 }
-                let value = self.eval(&c.body)?;
+                let value = if typed_item && op == "filter_map" {
+                    let (value, kind) = self.eval_shaped(&c.body)?;
+                    if kind.char_option() && m.method != "count" {
+                        return Err(err(s, "整数への変換が必要です"));
+                    }
+                    value
+                } else {
+                    self.eval(&c.body)?
+                };
                 self.leave_binding(c.body.span())?;
                 if op == "map" || op == "filter_map" {
                     borrowed = false;
+                    typed_item = false;
                 }
                 if op == "filter_map" {
                     let Value::Optional(item) = value else {

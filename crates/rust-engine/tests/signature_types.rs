@@ -95,3 +95,19 @@ fn signatures_reject_incompatible_shapes() {
 "use std::collections::HashMap; fn f(m:&HashMap<char,char>){}fn main(){let mut m=HashMap::new();m.insert('a',1);f(&m);}",
 ]{assert!(execute(code).is_err(),"{code}");}
 }
+
+#[test]
+fn empty_rows_use_the_signature() {
+    check(
+        r#"fn empty()->Vec<Vec<usize>>{vec![]}
+fn chars()->Vec<Vec<char>>{Vec::new()}
+fn flags(x:&[Vec<bool>])->usize{x.len()}
+fn edges(g:Vec<Vec<(usize,usize)>>)->usize{g.len()}
+fn main(){
+    let v=Vec::new();let c=chars();
+    println!("{} {} {} {}",empty().len(),c.len(),flags(&v),edges(vec![]));
+}"#,
+        "",
+        "0 0 0 0\n",
+    );
+}

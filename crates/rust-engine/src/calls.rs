@@ -185,6 +185,27 @@ impl Kind {
 fn checked(kind: Kind, mut v: Value, actual: &Shape, s: Span) -> Result<(Value, Shape)> {
     let mismatch = || err(s, "関数で指定した型と値が異なります");
     if let Kind::Grid(expected) = &kind {
+        // Empty Vec constructors carry no row type or column count. A
+        // segmented grid with a single offset has zero rows. Boolean matrices
+        // use a nonzero stride even when there are no cells to index.
+        if *actual == Shape::Plain && matches!(&v,Value::Array(a) if a.is_empty()) {
+            let row = match expected {
+                Shape::Plain => RowKind::Numbers,
+                Shape::Chars => RowKind::Chars,
+                Shape::TupleVec(2) => RowKind::Weighted,
+                Shape::Bools => {
+                    return Ok((
+                        Value::Matrix {
+                            data: vec![],
+                            cols: 1,
+                        },
+                        Shape::Bools,
+                    ))
+                }
+                _ => return Err(mismatch()),
+            };
+            return Ok((v, Shape::Segments(row, vec![0])));
+        }
         let valid = match (&v, actual) {
             (Value::Matrix { .. }, Shape::Plain | Shape::Chars | Shape::Bools) => {
                 actual == expected

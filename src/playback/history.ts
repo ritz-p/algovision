@@ -1,6 +1,7 @@
 import { indexCalls } from "./calls";
 import {
   sequenceType,
+  decodeValue,
   weightedRows,
   type Event,
   type State,
@@ -41,26 +42,34 @@ export function apply(s: State, e: Event) {
         );
       }
       s.calls.push({ entry: e, caller: s.vars });
-      s.vars = e.args.map(([name, value], arg) => ({
-        arg,
-        cells: Array.isArray(value)
-          ? value.map((_, index) => ({ step: e.step, arg, index }))
-          : undefined,
-        scope: e.id,
-        name,
-        value,
-        changed: e.step,
-        type:
-          e.flow?.args?.[arg]?.kind ??
-          (Array.isArray(value)
-            ? "Vec<int>"
-            : typeof value === "number"
-              ? "int"
-              : typeof value === "string"
-                ? variantType(value)
-                : "bool"),
-        keys: Array.isArray(value) ? value.map((_, i) => i) : undefined,
-      }));
+      s.vars = e.args.map(([name, raw], arg) => {
+        const { value, cols } = decodeValue(raw);
+        const source = e.flow?.args?.[arg];
+        return {
+          cols,
+          rowOffsets: source?.row_offsets,
+          arg,
+          cells: Array.isArray(value)
+            ? value.map((_, index) => ({ step: e.step, arg, index }))
+            : undefined,
+          scope: e.id,
+          name,
+          value,
+          changed: e.step,
+          type:
+            source?.kind ??
+            (Array.isArray(value)
+              ? cols
+                ? value.length / cols + " × " + cols
+                : "Vec<int>"
+              : typeof value === "number"
+                ? "int"
+                : typeof value === "string"
+                  ? variantType(value)
+                  : "bool"),
+          keys: Array.isArray(value) ? value.map((_, i) => i) : undefined,
+        };
+      });
       break;
     case "FunctionReturned": {
       const saved = s.calls.pop();
@@ -76,15 +85,11 @@ export function apply(s: State, e: Event) {
         const i = s.vars.findIndex((v) => v.name === name && v.scope === scope);
         if (i >= 0) s.vars[i] = { ...s.vars[i], movedTo: e.name };
       }
-      const matrix =
-        e.kind === "ArrayCreated" && !Array.isArray(e.value)
-          ? e.value
-          : undefined;
-      const value = matrix?.data ?? (e.value as Variable["value"]);
+      const { value, cols } = decodeValue(e.value);
       const type =
         (e.kind === "ArrayCreated" && e.hint?.fields.kind) ||
-        (matrix
-          ? matrix.data.length / matrix.cols + " × " + matrix.cols
+        (cols && Array.isArray(value)
+          ? value.length / cols + " × " + cols
           : e.kind === "ArrayCreated"
             ? e.fixed
               ? "[int; " + (value as number[]).length + "]"
@@ -103,14 +108,15 @@ export function apply(s: State, e: Event) {
         scope: e.scope,
         name: e.name,
         value,
-        cols: matrix?.cols,
+        cols,
         rowOffsets:
-          !matrix &&
+          !cols &&
           e.kind === "ArrayCreated" &&
           [
             "Vec<String>",
             "Vec<Vec<int>>",
             "Vec<Vec<char>>",
+            "Vec<Vec<bool>>",
             weightedRows,
           ].includes(type)
             ? e.hint?.fields.labels.split(",").map(Number)
@@ -147,6 +153,8 @@ export function apply(s: State, e: Event) {
         next.type = sequenceType(e.layout) ?? next.type;
         if (sequenceType(e.layout)) next.cols = undefined;
         if (e.layout === "chars") next.type = "Vec<char>";
+        if (e.layout === "boolRows") next.type = "Vec<Vec<bool>>";
+        if (e.layout === "charRows") next.type = "Vec<Vec<char>>";
         if (e.layout === "weighted") next.type = weightedRows;
         if (e.layout === "minPairs")
           next.type = "BinaryHeap<Reverse<(int,int)>>";

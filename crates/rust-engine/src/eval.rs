@@ -84,9 +84,9 @@ impl Machine<'_> {
         self.pending = Inputs::default();
         Ok(result)
     }
-    fn operand(&mut self, e: &Expr) -> Result<(Value, Option<Access>)> {
+    fn operand(&mut self, e: &Expr) -> Result<(Value, Shape, Option<Access>)> {
         let (value, kind) = self.eval_shaped(e)?;
-        let v = composite::normalize_set(value, kind);
+        let v = composite::normalize_set(value, &kind);
         let at = match self.events.last().map(|ev| &ev.action) {
             Some(Action::ArrayRead { name, index, .. }) if matches!(e, Expr::Index(_)) => {
                 Some(Access {
@@ -101,7 +101,7 @@ impl Machine<'_> {
             }
             _ => None,
         };
-        Ok((v, at))
+        Ok((v, kind, at))
     }
     fn binary(&mut self, b: &syn::ExprBinary) -> Result<Value> {
         let s = b.span();
@@ -110,7 +110,7 @@ impl Machine<'_> {
             B::Gt(_) | B::Lt(_) | B::Ge(_) | B::Le(_) | B::Eq(_) | B::Ne(_)
         );
         let outer = comparison.then(|| std::mem::take(&mut self.pending));
-        let (lhs, left) = self.operand(&b.left)?;
+        let (lhs, lhs_shape, left) = self.operand(&b.left)?;
         // Fenwick's low bit is independent of the width of the unsigned type.
         // Do not approximate wrapping_neg() for arbitrary expressions.
         if let (B::BitAnd(_), Expr::Path(p), Expr::MethodCall(m)) = (&b.op, &*b.left, &*b.right) {
@@ -135,7 +135,7 @@ impl Machine<'_> {
             }
             _ => (),
         }
-        let (rhs, right) = self.operand(&b.right)?;
+        let (rhs, rhs_shape, right) = self.operand(&b.right)?;
         if let (Value::Float(a), Value::Float(c)) = (&lhs, &rhs) {
             if !comparison {
                 return numeric::float_math(&b.op, *a, *c, s);
@@ -147,6 +147,23 @@ impl Machine<'_> {
                 a.partial_cmp(c).ok_or_else(|| err(s, "比較できません"))? as i128,
                 0,
             ),
+            (Value::Composite(c), Value::Array(a)) | (Value::Array(a), Value::Composite(c))
+                if matches!(b.op, B::Eq(_) | B::Ne(_)) && c.form == Form::Vector =>
+            {
+                let kind = if matches!(lhs, Value::Array(_)) {
+                    &lhs_shape
+                } else {
+                    &rhs_shape
+                };
+                let equal = if *kind == Shape::Plain && a.is_empty() {
+                    c.items.is_empty()
+                } else {
+                    let cells = composite::vector_cells(c, kind)
+                        .ok_or_else(|| err(s, "配列の要素型が一致しません"))?;
+                    &cells == a
+                };
+                (i128::from(!equal), 0)
+            }
             (Value::Composite(a), Value::Composite(c)) if matches!(b.op, B::Eq(_) | B::Ne(_)) => {
                 (i128::from(a != c), 0)
             }

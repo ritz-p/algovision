@@ -1,3 +1,4 @@
+import { decodeValue } from "../playback/types";
 import type { Event } from "../playback/types";
 import { trackBindings } from "./traceMaps";
 import { reads } from "../explore/explain";
@@ -37,10 +38,11 @@ function* updates(events: Event[]) {
       const key = "call:" + e.function;
       const call = (counts.get(key) ?? 0) + 1;
       counts.set(key, call);
-      for (const [name, value] of e.args) {
+      for (const [name, raw] of e.args) {
+        const { value, cols } = decodeValue(raw);
         active.set(name, {
           id: key + "#" + call + "." + name,
-          cols: 0,
+          cols: cols ?? 0,
           data: Array.isArray(value) ? value.slice() : undefined,
         });
       }

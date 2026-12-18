@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import {
   variableText,
+  format,
   cellText,
   previousText,
   type State,
@@ -61,7 +62,7 @@ export function Variables({
                 {entry.function}(
                 {entry.args
                   .map(([, v]) =>
-                    Array.isArray(v) ? v.length + "件" : String(v),
+                    Array.isArray(v) ? v.length + "件" : format(v),
                   )
                   .join(", ")}
                 )

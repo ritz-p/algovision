@@ -96,7 +96,22 @@ pub(super) fn inner(e: &Expr) -> &Expr {
     }
 }
 
-pub(super) fn normalize_set(value: Value, kind: Shape) -> Value {
+pub(super) fn vector_cells(c: &Composite, expected: &Shape) -> Option<Vec<i128>> {
+    if c.form != Form::Vector
+        || !matches!(expected, Shape::Chars | Shape::SharedChars | Shape::Bools)
+    {
+        return None;
+    }
+    c.items
+        .iter()
+        .map(|item| match (expected, item) {
+            (Shape::Chars | Shape::SharedChars, Value::Character(ch)) => Some(*ch as i128),
+            (Shape::Bools, Value::Bool(b)) => Some(i128::from(*b)),
+            _ => None,
+        })
+        .collect()
+}
+pub(super) fn normalize_set(value: Value, kind: &Shape) -> Value {
     match (value, kind) {
         (Value::Array(a), Shape::Set) => group(Form::Set, a.into_iter().map(Value::Int).collect()),
         (v, _) => v,
@@ -121,7 +136,7 @@ impl Machine<'_> {
                 Form::Vector,
                 a.into_iter().map(|x| Value::Bool(x != 0)).collect(),
             ),
-            (v, kind) => normalize_set(v, kind),
+            (v, kind) => normalize_set(v, &kind),
         })
     }
     pub(super) fn tuple_value(&mut self, t: &syn::ExprTuple) -> Result<(Value, Shape)> {

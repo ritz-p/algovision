@@ -298,6 +298,8 @@ impl Machine<'_> {
                     }
                     Shape::MinPairs => Some("minPairs".into()),
                     Shape::Segments(RowKind::Weighted, _) => Some("weighted".into()),
+                    Shape::Segments(RowKind::Bools, _) => Some("boolRows".into()),
+                    Shape::Segments(RowKind::Chars, _) => Some("charRows".into()),
                     _ => None,
                 },
                 _ => None,

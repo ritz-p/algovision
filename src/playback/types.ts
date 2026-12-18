@@ -1,4 +1,11 @@
 export type Value = number | boolean | string | number[];
+type Matrix = { data: number[]; cols: number };
+export type TraceValue = Value | Matrix;
+export function decodeValue(raw: TraceValue): { value: Value; cols?: number } {
+  return typeof raw === "object" && !Array.isArray(raw)
+    ? { value: raw.data, cols: raw.cols }
+    : { value: raw };
+}
 type Access = { name: string; index: number; label?: string | null };
 export type Origin = { step: number; index?: number; arg?: number };
 export type Borrow = { name: string; scope: number; mutable: boolean };
@@ -16,6 +23,7 @@ export type Flow = {
   partial: boolean;
   args?: {
     kind?: string;
+    row_offsets?: number[];
     moved?: [string, number];
     direct_binding?: boolean;
     inputs: Origin[];
@@ -30,13 +38,13 @@ type Action =
       id: number;
       parent: number;
       function: string;
-      args: [string, Value][];
+      args: [string, TraceValue][];
     }
   | {
       kind: "FunctionReturned";
       id: number;
       function: string;
-      result: Value | null;
+      result: TraceValue | null;
     }
   | {
       kind:
@@ -49,7 +57,7 @@ type Action =
   | {
       kind: "ArrayCreated";
       name: string;
-      value: number[] | { data: number[]; cols: number };
+      value: number[] | Matrix;
       fixed: boolean;
       hint?: { mode: string; reason: string; fields: Record<string, string> };
     }
@@ -76,6 +84,8 @@ export type Event = Action & {
     | "inline"
     | "minPairs"
     | "weighted"
+    | "boolRows"
+    | "charRows"
     | "chars";
   flow?: Flow;
   step: number;
@@ -116,8 +126,22 @@ export type State = {
   writes: number;
   outputs: number[];
 };
-export const format = (value: Value) =>
-  Array.isArray(value) ? "[" + value.join(", ") + "]" : String(value);
+function matrixText(
+  data: number[],
+  cols: number,
+  render: (row: number[]) => string,
+) {
+  const rows = [];
+  if (cols > 0)
+    for (let i = 0; i < data.length; i += cols)
+      rows.push(render(data.slice(i, i + cols)));
+  return "[" + rows.join(", ") + "]";
+}
+export function format(raw: TraceValue): string {
+  const { value, cols } = decodeValue(raw);
+  if (!Array.isArray(value)) return String(value);
+  return cols ? matrixText(value, cols, format) : "[" + value.join(", ") + "]";
+}
 export function charText(code: number) {
   if (
     !Number.isInteger(code) ||
@@ -190,31 +214,28 @@ export function previousText(v: Variable) {
 }
 export function variableText(v: Variable) {
   const data = v.value;
+  const bools = (row: number[]) => "[" + row.map(Boolean).join(", ") + "]";
   if (
-    (v.type === "Vec<bool>" || v.type === "Vec<Vec<bool>>") &&
-    Array.isArray(data)
-  ) {
-    const row = (a: number[]) => "[" + a.map(Boolean).join(", ") + "]";
-    if (!v.cols) return row(data);
-    const rows = [];
-    for (let i = 0; i < data.length; i += v.cols)
-      rows.push(row(data.slice(i, i + v.cols)));
-    return "[" + rows.join(", ") + "]";
-  }
+    Array.isArray(data) &&
+    !v.rowOffsets &&
+    (v.type === "Vec<bool>" || v.type === "Vec<Vec<bool>>")
+  )
+    return v.cols ? matrixText(data, v.cols, bools) : bools(data);
   if (tupleWidth(v.type) > 1 && Array.isArray(data))
     return "[" + edgeLabels(data, tupleWidth(v.type)).join(", ") + "]";
   if (v.type === "Vec<char>" && Array.isArray(data)) return charsText(data);
-  if (v.type === "Vec<Vec<char>>" && v.cols && Array.isArray(data)) {
-    const rows = [];
-    for (let i = 0; i < data.length; i += v.cols)
-      rows.push(charsText(data.slice(i, i + v.cols)));
-    return "[" + rows.join(", ") + "]";
-  }
+  if (v.cols && Array.isArray(data))
+    return matrixText(
+      data,
+      v.cols,
+      v.type === "Vec<Vec<char>>" ? charsText : format,
+    );
   if (!v.rowOffsets || !Array.isArray(data)) return format(data);
   const offsets = v.rowOffsets;
   const rows = offsets.slice(1).map((end, i) => {
     const row = data.slice(offsets[i], end);
     if (v.type === "Vec<Vec<char>>") return charsText(row);
+    if (v.type === "Vec<Vec<bool>>") return bools(row);
     if (v.type === weightedRows) return "[" + edgeLabels(row).join(", ") + "]";
     return v.type === "Vec<Vec<int>>"
       ? format(row)

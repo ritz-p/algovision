@@ -1,3 +1,4 @@
+import { variableText, previousText } from "../src/playback/types";
 import { countAt } from "../src/playback/calls";
 import { stops } from "../src/playback/focus";
 import { describe, expect, it } from "vitest";
@@ -134,5 +135,49 @@ describe("呼び出しの再生", () => {
     );
     expect(mutual.tree.recursive).toBe(true);
     expect(mutual.tree.maxDepth).toBe(3);
+  });
+});
+
+describe("関数の二次元配列", () => {
+  it("行列の列数と各セルの由来を引数に引き継ぐ", () => {
+    const events = execute(
+      `fn f(g:&Vec<Vec<usize>>)->usize{g[1][0]}fn main(){let a=vec![vec![1,2],vec![3,4]];println!("{}",f(&a));}`,
+    );
+    const h = new History(events);
+    const entry = events.find((e) => e.kind === "FunctionEntered");
+    const g = h.at(entry.step).vars[0];
+    expect(g).toMatchObject({
+      name: "g",
+      value: [1, 2, 3, 4],
+      cols: 2,
+      keys: [0, 1, 2, 3],
+    });
+    expect(g.cells[2]).toEqual({ step: entry.step, arg: 0, index: 2 });
+    expect(variableText(g)).toBe("[[1, 2], [3, 4]]");
+    expect(detail(entry)).not.toContain("[object Object]");
+    expect(h.at(events.length).vars[0].name).toBe("a");
+    expect(h.at(entry.step).vars[0]).toEqual(g);
+  });
+  it("戻り値の空行と更新前の真偽値の行を復元する", () => {
+    const events = execute(
+      `fn make()->Vec<Vec<bool>>{vec![vec![];2]}fn main(){let mut g=make();g[1].push(true);println!("{g:?}");}`,
+    );
+    const h = new History(events);
+    const created = events.find(
+      (e) => e.kind === "ArrayCreated" && e.name === "g",
+    );
+    const end = h.at(events.length).vars[0];
+    expect(variableText(end)).toBe("[[], [true]]");
+    expect(previousText(end)).toBe("[[], []]");
+    expect(variableText(h.at(created.step).vars[0])).toBe("[[], []]");
+  });
+  it("可変参照引数の空行と書き戻し後の型を保持する", () => {
+    const events = execute(
+      `fn mark(g:&mut Vec<Vec<bool>>){g[1].push(true);}fn main(){let mut g=vec![vec![];2];mark(&mut g);println!("{g:?}");}`,
+    );
+    const h = new History(events);
+    const entry = events.find((e) => e.kind === "FunctionEntered");
+    expect(variableText(h.at(entry.step).vars[0])).toBe("[[], []]");
+    expect(variableText(h.at(events.length).vars[0])).toBe("[[], [true]]");
   });
 });

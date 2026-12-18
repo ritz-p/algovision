@@ -215,3 +215,29 @@ fn main(){
     );
     assert!(execute("use std::collections::HashMap;fn f()->Vec<char>{let mut m=HashMap::new();m.insert('x',vec![true]);m[&'x'].clone()}fn main(){let a=f();}").is_err());
 }
+
+#[test]
+fn extracted_vectors_compare_to_typed_arrays_in_either_order() {
+    check(
+        r#"use std::collections::HashMap;
+fn main(){
+    let b=vec![true,false];let mut m=HashMap::new();m.insert('x',b.clone());
+    let v=vec!['猫','a'];let mut c=HashMap::new();c.insert('y',v.clone());
+    let other=vec!['a','猫'];
+    println!("{} {} {} {}",m[&'x']==b,b!=m[&'x'],v==c[&'y'],c[&'y']!=other);
+}"#,
+        "",
+        "true false true true\n",
+    );
+    assert!(execute("use std::collections::HashMap;fn main(){let mut m=HashMap::new();m.insert('a',vec![true]);let v=vec![1];let ok=m[&'a']==v;}").is_err());
+}
+
+#[test]
+fn pass_shared_chars_selected_in_a_branch() {
+    check(
+        r#"fn first(v:&[char])->char{v[0]}
+fn main(){let v=vec!['a','猫'];let p=if true{&v[1..]}else{&v[..]};println!("{}",first(p));}"#,
+        "",
+        "猫\n",
+    );
+}

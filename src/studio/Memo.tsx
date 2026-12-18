@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { samples } from "../samples";
+import { format } from "../playback/types";
 import { History } from "../playback/history";
 import { cancel, execute } from "../engine";
 import { countAt } from "../playback/calls";
@@ -128,7 +129,7 @@ function Diagram({
                   fontSize={12}
                   textAnchor="middle"
                 >
-                  f({e.args[0][1]})
+                  f({format(e.args[0][1])})
                 </text>
                 {end && (
                   <text

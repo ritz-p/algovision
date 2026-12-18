@@ -2,12 +2,12 @@ import { useMotion, arc } from "./motion";
 import { useLayoutEffect, useRef, useState } from "react";
 import { countAt, type CallNode } from "../playback/calls";
 import { detail, labels } from "../playback/describe";
-import { format, type State, type Value } from "../playback/types";
+import { format, type State, type TraceValue } from "../playback/types";
 import { useSession } from "../store";
 import "./calls.css";
 
-function short(value: Value) {
-  return Array.isArray(value) ? "[" + value.join(",") + "]" : String(value);
+function short(value: TraceValue) {
+  return Array.isArray(value) ? "[" + value.join(",") + "]" : format(value);
 }
 function caption(node: CallNode) {
   const e = node.entry;

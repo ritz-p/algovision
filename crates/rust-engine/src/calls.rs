@@ -256,18 +256,7 @@ fn checked(kind: Kind, mut v: Value, actual: &Shape, s: Span) -> Result<(Value, 
         // Nested vectors carry tagged elements. Standalone vectors use a flat
         // array plus an element shape, including after cloning a map entry.
         if let (Shape::Chars | Shape::Bools, Value::Composite(c)) = (&expected, &v) {
-            if c.form != Form::Vector {
-                return Err(mismatch());
-            }
-            let cells = c
-                .items
-                .iter()
-                .map(|item| match (&expected, item) {
-                    (Shape::Chars, Value::Character(ch)) => Ok(*ch as i128),
-                    (Shape::Bools, Value::Bool(b)) => Ok(i128::from(*b)),
-                    _ => Err(mismatch()),
-                })
-                .collect::<Result<_>>()?;
+            let cells = composite::vector_cells(c, &expected).ok_or_else(mismatch)?;
             return Ok((Value::Array(cells), expected));
         }
         if let (Shape::TupleVec(width), Value::Matrix { data, cols }) = (&expected, &mut v) {
@@ -532,6 +521,12 @@ impl Machine<'_> {
                         || (is_str(&t.elem) && !matches!(e, Expr::Reference(_) | Expr::Path(_))))
                 {
                     let (value, shape) = self.initializer(e)?;
+                    let shape = if shape == Shape::SharedChars && matches!(&*t.elem, Type::Slice(_))
+                    {
+                        Shape::Chars
+                    } else {
+                        shape
+                    };
                     let (value, shape) = checked(referenced(t)?, value, &shape, e.span())?;
                     (
                         value,
@@ -548,6 +543,8 @@ impl Machine<'_> {
                         Expr::Reference(r) => (ident(&r.expr)?, r.mutability.is_some()),
                         Expr::Path(_)
                             if is_str(&t.elem)
+                                || (matches!(&*t.elem, Type::Slice(_))
+                                    && self.is_shared_slice(&ident(e)?))
                                 || self.reference_param(&ident(e)?)
                                 || matches!(
                                     self.variable(&ident(e)?, e.span())?.shape,
@@ -639,12 +636,18 @@ impl Machine<'_> {
                 (v, mutable, false, layout)
             };
             let data = std::mem::take(&mut self.pending);
-            let cost_inputs = flow::input_cost(&data);
+            let row_offsets = match &shape {
+                Shape::Segments(_, offsets) => Some(offsets.clone()),
+                _ => None,
+            };
+            let cost_inputs =
+                flow::input_cost(&data) + row_offsets.as_ref().map_or(0, |v| v.len() * 8);
             self.budget = self
                 .budget
                 .checked_sub(cost_inputs)
                 .ok_or_else(|| err(s, "引数の記録上限に達しました"))?;
             sources.push(algovision_trace::Argument {
+                row_offsets,
                 kind: shape
                     .hint(&self.records, &value)
                     .and_then(|hint| hint.fields.get("kind").cloned()),

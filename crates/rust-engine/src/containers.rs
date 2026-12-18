@@ -5,6 +5,8 @@ pub(super) enum Shape {
     #[default]
     Plain,
     Composite,
+    // Payload default for an empty typed collection or its missing option.
+    Vacant(Box<Value>),
     Words(input::Cursor, Option<String>),
     Reader,
     Lines,

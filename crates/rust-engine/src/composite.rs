@@ -50,7 +50,48 @@ pub(super) fn same_kind(a: &Value, b: &Value) -> bool {
         _ => std::mem::discriminant(a) == std::mem::discriminant(b),
     }
 }
+// Store only a type's default, never a copy of the last payload. A drained
+// collection and a missing Option otherwise contain no element type tags.
+fn default_value(value: &Value) -> Option<Value> {
+    Some(match value {
+        Value::Int(_) => Value::Int(0),
+        Value::Float(_) => Value::Float(0.0),
+        Value::Bool(_) => Value::Bool(false),
+        Value::Text(_) => Value::Text(String::new()),
+        Value::Character(_) => Value::Character('\0'),
+        Value::Array(_) => Value::Array(vec![]),
+        Value::Optional(_) | Value::SomeTuple(_) => Value::Optional(None),
+        Value::Composite(c) => match c.form {
+            Form::Tuple => group(
+                Form::Tuple,
+                c.items.iter().map(default_value).collect::<Option<_>>()?,
+            ),
+            Form::Some => Value::Optional(None),
+            form => group(form, vec![]),
+        },
+        _ => return None,
+    })
+}
+
+pub(super) fn vacant_shape(v: &Value, shape: &Shape) -> Shape {
+    if let Value::Composite(c) = v {
+        let index = usize::from(c.form == Form::Map);
+        if let Some(default) = c.items.get(index).and_then(default_value) {
+            return Shape::Vacant(Box::new(default));
+        }
+    }
+    match shape {
+        Shape::Vacant(_) => shape.clone(),
+        _ => Shape::Composite,
+    }
+}
+
 pub(super) fn replacement(current: &Value, next: Value, shape: Shape, s: Span) -> Result<Value> {
+    let shape = if matches!(shape, Shape::Vacant(_)) {
+        Shape::Composite
+    } else {
+        shape
+    };
     let mismatch = || err(s, "複合コレクションの種類または要素型が一致しません");
     // A missing entry has no payload from which to recover the element type.
     if matches!(current, Value::Optional(None)) {

@@ -415,3 +415,66 @@ fn integer_tuples_from_collections_compare_with_ordinary_tuples() {
     );
     assert!(execute("use std::collections::HashSet;fn main(){let mut s=HashSet::new();s.insert((1,2));for p in s{let wrong=p==vec![1,2];}}").is_err());
 }
+
+#[test]
+fn missing_composite_options_retain_their_payload_defaults() {
+    check(
+        r#"use std::collections::{HashMap,VecDeque};fn main(){
+        let mut m=HashMap::new();let first=m.insert(1,String::from("x"));
+        println!("{:?} {:?}",first.unwrap_or_default(),m.remove(&2).unwrap_or_default());
+        let absent=m.remove(&3);println!("{:?}",absent.unwrap_or_default());
+        println!("{} {:?}",m.remove(&1).unwrap_or_default(),m.remove(&2).unwrap_or_default());
+        let mut flags=HashMap::new();flags.insert('a',true);
+        println!("{}",flags.remove(&'x').unwrap_or_default());
+        let mut q=VecDeque::new();q.push_back(('a',1));q.pop_front();
+        let p=q.pop_front().unwrap_or_default();println!("{} {}",p.0 as u32,p.1);
+    }"#,
+        "",
+        "\"\" \"\"\n\"\"\nx \"\"\nfalse\n0 0\n",
+    );
+}
+
+#[test]
+fn composite_tuple_fields_evaluate_the_base_once() {
+    check(
+        r#"use std::collections::{VecDeque,HashMap};fn main(){
+        let mut q=VecDeque::new();q.push_back(('a',1));q.push_back(('b',2));
+        println!("{} {}",q.pop_front().unwrap().1,q.len());
+        println!("{}",q.pop_back().unwrap().0);
+        let mut m=HashMap::new();m.insert(1,('猫',true));
+        println!("{} {}",m.get(&1).unwrap().0,m.remove(&1).unwrap().1);
+    }"#,
+        "",
+        "1 1\nb\n猫 true\n",
+    );
+    assert!(execute("use std::collections::VecDeque;fn main(){let mut q=VecDeque::new();q.push_back(('a',1));let x=q.pop_front().unwrap().2;}").is_err());
+}
+
+#[test]
+fn boolean_tuple_queues_accept_both_annotation_forms() {
+    check(
+        r#"use std::collections::VecDeque;fn main(){
+        let mut q:VecDeque<(usize,bool)>=VecDeque::new();q.push_back((1,false));
+        let mut r=VecDeque::<(bool,usize)>::new();r.push_front((true,2));
+        let (n,b)=q.pop_front().unwrap();let (a,k)=r.pop_back().unwrap();
+        println!("{n} {b} {a} {k}");
+    }"#,
+        "",
+        "1 false true 2\n",
+    );
+}
+
+#[test]
+fn defaults_survive_cloning_and_reassignment_after_the_last_removal() {
+    check(
+        r#"use std::collections::HashMap;fn main(){
+        let mut m=HashMap::new();m.insert(1,String::from("x"));
+        let mut old=m.remove(&1);old=None;
+        let mut empty=m.clone();let missing=empty.remove(&1);let copied=missing.clone();
+        println!("{:?} {:?}",old.unwrap_or_default(),copied.unwrap_or_default());
+        empty.insert(2,String::from("y"));println!("{}",empty.remove(&2).unwrap_or_default());
+    }"#,
+        "",
+        "\"\" \"\"\ny\n",
+    );
+}

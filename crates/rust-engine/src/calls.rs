@@ -431,15 +431,24 @@ impl Machine<'_> {
         {
             frame.moved.remove(&name);
         }
-        if target == Shape::Composite {
+        if matches!(target, Shape::Composite | Shape::Vacant(_)) {
             let dst = self.writable(&name, s)?;
             if dst.fixed {
                 return Err(err(s, "固定長配列は置換できません"));
             }
-            dst.value = composite::replacement(&dst.value, value, shape, s)?;
-            if matches!(dst.value, Value::Optional(Some(_))) {
-                dst.shape = Shape::Plain;
-            }
+            let next = composite::replacement(&dst.value, value, shape.clone(), s)?;
+            dst.shape = if matches!(next, Value::Optional(None))
+                || matches!(&next,Value::Composite(c) if c.items.is_empty())
+            {
+                if matches!(shape, Shape::Vacant(_)) {
+                    shape
+                } else {
+                    composite::vacant_shape(&dst.value, &dst.shape)
+                }
+            } else {
+                composite::item_kind(&next)
+            };
+            dst.value = next;
             return self.commit_composite(&name, s);
         }
         let (value, layout) = checked(Kind::Container(target), value, &shape, s)?;

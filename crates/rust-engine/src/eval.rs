@@ -23,23 +23,25 @@ pub(super) fn character(value: i128, s: Span) -> Result<Value> {
         .map(Value::Character)
         .ok_or_else(|| err(s, "文字コードが不正です"))
 }
-pub(super) fn char_vec_type(ty: &syn::Type) -> bool {
-    use syn::{GenericArgument, PathArguments, Type};
-    let Type::Path(path) = ty else {
-        return matches!(ty, Type::Infer(_));
+pub(super) fn vec_element(path: &syn::Path) -> Option<&syn::Type> {
+    let segment = path.segments.iter().find(|seg| seg.ident == "Vec")?;
+    let syn::PathArguments::AngleBracketed(args) = &segment.arguments else {
+        return None;
     };
-    let Some(segment) = path.path.segments.last() else {
-        return false;
-    };
-    let PathArguments::AngleBracketed(args) = &segment.arguments else {
-        return false;
-    };
-    if segment.ident != "Vec" || args.args.len() != 1 {
-        return false;
-    }
     match args.args.first() {
-        Some(GenericArgument::Type(Type::Infer(_))) => true,
-        Some(GenericArgument::Type(Type::Path(t))) => t.path.is_ident("char"),
+        Some(syn::GenericArgument::Type(t)) if args.args.len() == 1 => Some(t),
+        _ => None,
+    }
+}
+pub(super) fn explicit_char_vec(path: &syn::Path) -> bool {
+    matches!(vec_element(path), Some(syn::Type::Path(t)) if t.path.is_ident("char"))
+}
+pub(super) fn char_vec_type(ty: &syn::Type) -> bool {
+    match ty {
+        syn::Type::Infer(_) => true,
+        syn::Type::Path(p) => {
+            explicit_char_vec(&p.path) || matches!(vec_element(&p.path), Some(syn::Type::Infer(_)))
+        }
         _ => false,
     }
 }
@@ -351,17 +353,22 @@ impl Machine<'_> {
                     }
                 }
                 if let Some(out) = shape {
-                    let cloned_lookup = m.method == "clone"
-                        && ident(&m.receiver).is_ok_and(|name| {
-                            self.variable(&name, m.span())
-                                .is_ok_and(|v| v.shape == Shape::RefOption)
-                        });
-                    *out = if m.method == "get" || cloned_lookup {
-                        Shape::RefOption
-                    } else if matches!(value, Value::Optional(None)) {
-                        Shape::Composite
-                    } else {
-                        composite::item_kind(&value)
+                    *out = match m.method.to_string().as_str() {
+                        "get" => Shape::RefOption,
+                        "clone" if matches!(&*m.receiver, Expr::Path(_)) => {
+                            match &self.variable(&ident(&m.receiver)?, m.span())?.shape {
+                                kind @ (Shape::RefOption | Shape::Vacant(_)) => kind.clone(),
+                                _ => composite::item_kind(&value),
+                            }
+                        }
+                        "remove" | "insert" | "pop" | "pop_front" | "pop_back"
+                            if matches!(value, Value::Optional(None)) =>
+                        {
+                            let var = self.variable(&ident(&m.receiver)?, m.span())?;
+                            composite::vacant_shape(&var.value, &var.shape)
+                        }
+                        _ if matches!(value, Value::Optional(None)) => Shape::Composite,
+                        _ => composite::item_kind(&value),
                     };
                 }
                 return Ok(value);
@@ -787,7 +794,7 @@ impl Machine<'_> {
                     // Vec fields are passed to methods by reference. A slice
                     // is fixed and must not become an owned Vec via clone().
                     Shape::Reference => !source.fixed && matches!(source.value, Value::Array(_)),
-                    Shape::RefOption | Shape::Composite => {
+                    Shape::RefOption | Shape::Composite | Shape::Vacant(_) => {
                         matches!(source.value, Value::Optional(None))
                     }
                     Shape::Plain
@@ -1024,6 +1031,11 @@ impl Machine<'_> {
                 if c.args.is_empty()
                     && matches!(&*c.func,Expr::Path(p) if p.path.segments.len()==2 && p.path.segments[0].ident=="Vec" && p.path.segments[1].ident=="new") =>
             {
+                if let (Some(out), Expr::Path(p)) = (shape, &*c.func) {
+                    if explicit_char_vec(&p.path) {
+                        *out = Shape::Chars;
+                    }
+                }
                 Ok(Value::Array(vec![]))
             }
             Expr::Call(c) => self.call_value(c, shape),
@@ -1062,16 +1074,17 @@ impl Machine<'_> {
                 }
                 if let syn::Member::Unnamed(field) = &f.member {
                     if matches!(&*f.base, Expr::Call(_) | Expr::MethodCall(_)) {
-                        let (Value::Array(pair), Shape::Tuple(_) | Shape::RefTuple(_)) =
-                            self.eval_shaped(&f.base)?
-                        else {
-                            return Err(err(s, "整数ペアが必要です"));
-                        };
-                        return pair
-                            .get(field.index as usize)
-                            .copied()
-                            .map(Value::Int)
-                            .ok_or_else(|| err(s, "タプルのフィールドが範囲外です"));
+                        let index = field.index as usize;
+                        return match self.eval_shaped(&f.base)? {
+                            (Value::Array(pair), Shape::Tuple(_) | Shape::RefTuple(_)) => {
+                                pair.get(index).copied().map(Value::Int)
+                            }
+                            (Value::Composite(c), _) if c.form == Form::Tuple => {
+                                c.items.into_iter().nth(index)
+                            }
+                            _ => return Err(err(s, "タプルが必要です")),
+                        }
+                        .ok_or_else(|| err(s, "タプルのフィールドが範囲外です"));
                     }
                 }
                 if let Expr::Index(row) = &*f.base {
@@ -1247,7 +1260,8 @@ impl Machine<'_> {
                 // The first insertion promotes an empty map during this call.
                 if m.method == "insert" && matches!(result, Value::Optional(None)) {
                     if let Some(out) = shape {
-                        *out = Shape::Composite;
+                        let var = self.variable(&ident(&m.receiver)?, s)?;
+                        *out = composite::vacant_shape(&var.value, &var.shape);
                     }
                 }
                 Ok(result)

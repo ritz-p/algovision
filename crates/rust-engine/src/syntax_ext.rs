@@ -26,7 +26,11 @@ impl Lower {
     }
 }
 pub(super) fn visit_macro_args(visitor: &mut impl VisitMut, m: &mut syn::Macro) {
-    if !m.path.is_ident("println") && !m.path.is_ident("print") && !m.path.is_ident("vec") {
+    if !m.path.is_ident("println")
+        && !m.path.is_ident("print")
+        && !m.path.is_ident("format")
+        && !m.path.is_ident("vec")
+    {
         return;
     }
     // Both argument lists and vec![expr; n] can be parsed inside brackets.

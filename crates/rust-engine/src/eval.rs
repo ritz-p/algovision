@@ -736,6 +736,9 @@ impl Machine<'_> {
             Expr::Call(c) => self
                 .call(c)?
                 .ok_or_else(|| err(s, "この関数には戻り値がありません")),
+            Expr::Macro(m) if m.mac.path.is_ident("format") => {
+                self.format_text(&m.mac).map(Value::Text)
+            }
             Expr::Macro(m) if m.mac.path.is_ident("vec") => {
                 let mut group =
                     proc_macro2::Group::new(proc_macro2::Delimiter::Bracket, m.mac.tokens.clone());

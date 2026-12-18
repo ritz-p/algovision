@@ -15,6 +15,8 @@ pub enum Value {
     Character(char),
     #[serde(serialize_with = "display_variant")]
     Optional(Option<i128>),
+    #[serde(serialize_with = "display_variant")]
+    CharOptional(Option<char>),
     #[serde(serialize_with = "display_tuple")]
     SomeTuple(Vec<i128>),
     #[serde(serialize_with = "display_variant")]

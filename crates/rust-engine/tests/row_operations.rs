@@ -248,3 +248,17 @@ fn cloned_character_lookup_keeps_the_borrowed_payload() {
         "猫 true\n",
     );
 }
+
+#[test]
+fn borrowed_characters_match_literal_payloads() {
+    check(
+        r#"fn main(){
+        let v=vec!['猫'];let found=v.iter().find(|p|**p=='猫');
+        let a=match found{Some(&'猫')=>1,_=>0};
+        let b=match found{Some('猫')=>2,_=>0};
+        println!("{a} {b}");
+    }"#,
+        "",
+        "1 2\n",
+    );
+}

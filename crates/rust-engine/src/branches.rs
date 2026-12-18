@@ -245,6 +245,13 @@ impl Machine<'_> {
                     match (value, &t.elems[0]) {
                         (None, _) => false,
                         (Some(_), Pat::Wild(_)) => true,
+                        (Some(x), Pat::Reference(r))
+                            if subject_kind.char_option()
+                                && subject_kind.borrowed_option()
+                                && matches!(&*r.pat, Pat::Lit(_) | Pat::Range(_) | Pat::Or(_)) =>
+                        {
+                            self.scalar_pattern(&r.pat, x, true)?
+                        }
                         (Some(x), Pat::Reference(r)) if subject_kind.borrowed_option() => {
                             if !matches!(*r.pat, Pat::Wild(_)) {
                                 bind.push((binding(&r.pat)?, x));
@@ -256,9 +263,7 @@ impl Machine<'_> {
                             bind.push((binding(p)?, x));
                             true
                         }
-                        (Some(x), p) => {
-                            self.scalar_pattern(p, x, subject_kind == Shape::CharOption)?
-                        }
+                        (Some(x), p) => self.scalar_pattern(p, x, subject_kind.char_option())?,
                     }
                 }
                 _ => return Err(err(s, "未対応の match パターンです")),

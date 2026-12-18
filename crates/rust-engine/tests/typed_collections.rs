@@ -332,3 +332,54 @@ fn while_let_borrows_map_lookups_and_owns_removals() {
     );
     assert!(execute("use std::collections::HashMap;fn main(){let mut m=HashMap::new();m.insert('a',1);while let Some(x)=m.remove(&'a'){let y=*x;}}").is_err());
 }
+
+#[test]
+fn integer_map_options_can_be_reassigned_in_both_directions() {
+    check(
+        r#"use std::collections::HashMap;fn main(){
+        let mut m=HashMap::new();m.insert('a',1);
+        let mut old=m.remove(&'a');old=None;
+        println!("{} {}",old.is_none(),old.unwrap_or(7));
+        old=Some(2);println!("{}",old.unwrap());
+        old=m.insert('a',3);println!("{}",old.is_none());
+        old=m.insert('a',4);println!("{}",old.unwrap());
+        let mut other=Some(5);other=m.remove(&'a');println!("{}",other.unwrap());
+        let mut missing=m.remove(&'z');missing=Some(6);println!("{}",missing.unwrap());
+        let mut chars=HashMap::new();chars.insert(1,'a');
+        let mut ch=chars.remove(&1);ch=None;println!("{}",ch.unwrap_or('z'));
+        ch=Some('b');println!("{}",ch.unwrap());
+    }"#,
+        "",
+        "true 7\n2\ntrue\n3\n4\n6\nz\nb\n",
+    );
+    assert!(execute("use std::collections::HashMap;fn main(){let mut m=HashMap::new();m.insert('a',1);let mut x=m.remove(&'a');x=None;x=Some('b');}").is_err());
+}
+
+#[test]
+fn cloned_map_lookups_keep_borrowed_payloads() {
+    check(
+        r#"use std::collections::HashMap;fn main(){
+        let mut m=HashMap::new();m.insert('a',1);
+        let found=m.get(&'a');let copied=found.clone();let n=copied.unwrap();
+        let absent=m.get(&'b');let other=absent.clone();let k=other.unwrap_or(&7);
+        let again=found.clone().unwrap();
+        println!("{} {} {} {}",*n,*k,found.is_some(),*again);
+    }"#,
+        "",
+        "1 7 true 1\n",
+    );
+}
+
+#[test]
+fn mixed_queue_iterator_maps_borrowed_tuple_fields_in_order() {
+    check(
+        r#"use std::collections::VecDeque;fn main(){
+        let mut q=VecDeque::new();q.push_back(('a',1));q.push_front(('b',2));
+        let total=q.iter().map(|(_,n)| *n).sum::<usize>();
+        let values=q.iter().map(|(_,n)| *n).collect::<Vec<usize>>();
+        println!("{} {} {} {}",total,values[0],values[1],q.len());
+    }"#,
+        "",
+        "3 2 1 2\n",
+    );
+}

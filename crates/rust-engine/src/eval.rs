@@ -308,8 +308,22 @@ impl Machine<'_> {
     ) -> Result<Value> {
         if let Expr::MethodCall(m) = e {
             if let Some(value) = self.composite_method(m)? {
+                // Integer options from owned map operations use the same representation
+                // as Some(n) and None. A lookup instead carries a borrowed payload.
+                if m.method == "remove" || m.method == "insert" {
+                    if let Value::Composite(c) = &value {
+                        if let (Form::Some, [Value::Int(n)]) = (c.form, c.items.as_slice()) {
+                            return Ok(Value::Optional(Some(*n)));
+                        }
+                    }
+                }
                 if let Some(out) = shape {
-                    *out = if m.method == "get" {
+                    let cloned_lookup = m.method == "clone"
+                        && ident(&m.receiver).is_ok_and(|name| {
+                            self.variable(&name, m.span())
+                                .is_ok_and(|v| v.shape == Shape::RefOption)
+                        });
+                    *out = if m.method == "get" || cloned_lookup {
                         Shape::RefOption
                     } else if matches!(value, Value::Optional(None)) {
                         Shape::Composite
@@ -727,6 +741,9 @@ impl Machine<'_> {
                     // Vec fields are passed to methods by reference. A slice
                     // is fixed and must not become an owned Vec via clone().
                     Shape::Reference => !source.fixed && matches!(source.value, Value::Array(_)),
+                    Shape::RefOption | Shape::Composite => {
+                        matches!(source.value, Value::Optional(None))
+                    }
                     Shape::Plain
                     | Shape::Chars
                     | Shape::Pairs
@@ -927,7 +944,7 @@ impl Machine<'_> {
                         | "err"
                         | "unwrap_err"
                 ) && !(m.method == "unwrap"
-                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"nth"|"to_digit"|"map"|"map_err"|"and_then"|"find"|"reduce"|"ok"|"ok_or"|"err"|"min"|"max"|"first"|"last"|"next"|"next_back"|"first_key_value"|"last_key_value"|"binary_search"|"binary_search_by"|"binary_search_by_key"))) =>
+                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"clone"|"nth"|"to_digit"|"map"|"map_err"|"and_then"|"find"|"reduce"|"ok"|"ok_or"|"err"|"min"|"max"|"first"|"last"|"next"|"next_back"|"first_key_value"|"last_key_value"|"binary_search"|"binary_search_by"|"binary_search_by_key"))) =>
             {
                 let value = self.variant_method(m, shape.as_deref_mut())?;
                 if let (Value::Array(row), Some(out)) = (&value, shape) {

@@ -292,6 +292,9 @@ impl Machine<'_> {
                 return Err(err(s, "固定長配列は置換できません"));
             }
             dst.value = composite::replacement(&dst.value, value, shape, s)?;
+            if matches!(dst.value, Value::Optional(Some(_))) {
+                dst.shape = Shape::Plain;
+            }
             return self.commit_composite(&name, s);
         }
         let (value, layout) = checked(Kind::Container(target), value, &shape, s)?;

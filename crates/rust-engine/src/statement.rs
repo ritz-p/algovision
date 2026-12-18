@@ -2,6 +2,17 @@ use super::*;
 use crate::eval::{args, int, math};
 use syn::{BinOp, Stmt};
 
+fn char_slice_type(ty: &syn::Type) -> bool {
+    use syn::Type;
+    let Type::Reference(r) = ty else { return false };
+    let Type::Slice(slice) = &*r.elem else {
+        return false;
+    };
+    r.mutability.is_none()
+        && (matches!(&*slice.elem,Type::Path(p) if p.path.is_ident("char"))
+            || matches!(&*slice.elem, Type::Infer(_)))
+}
+
 impl Machine<'_> {
     fn prepare_local(&mut self, pat: &Pat, expr: &Expr, s: Span) -> Result<(String, Variable)> {
         let (name, mutable) = binding(pat)?;
@@ -48,11 +59,18 @@ impl Machine<'_> {
                 }
             }
         }
+        let char_slice =
+            shape == Shape::Chars && matches!(pat,Pat::Type(t) if char_slice_type(&t.ty));
+        let fixed = fixed || char_slice;
         if shape == Shape::Chars
+            && !char_slice
             && matches!(value, Value::Array(_))
             && matches!(pat, Pat::Type(t) if !eval::char_vec_type(&t.ty))
         {
-            return Err(err(s, "文字配列の型には Vec<char> を指定してください"));
+            return Err(err(
+                s,
+                "文字配列の型には Vec<char> または &[char] を指定してください",
+            ));
         }
         if matches!(expr, Expr::Path(_))
             && !fixed

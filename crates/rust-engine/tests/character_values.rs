@@ -648,3 +648,38 @@ fn empty_character_pipelines_infer_mappings_without_calling_them() {
         "0 ? 42\n",
     );
 }
+
+#[test]
+fn scalar_match_binds_characters_from_owned_slice_copies() {
+    check(
+        r#"fn main(){
+        let s=vec!['a','猫'];let v=s[..].to_vec();
+        let n=match v[0] { c=>c as u32 };
+        let c='z';
+        let ch=match v[1] { c if c=='a'=>'!', c=>c };
+        let r=v.iter().max().unwrap();
+        let borrowed=match r { x=>*x };
+        println!("{n} {ch} {c} {borrowed}");
+    }"#,
+        "",
+        "97 猫 z 猫\n",
+    );
+}
+
+#[test]
+fn scalar_character_matches_allow_ranges_and_alternatives() {
+    check(
+        r#"fn main(){
+        let s=vec!['a','猫','z'];let v=s[..].to_vec();
+        let a=match v[0]{'a'..='z'=>1,_=>0};
+        let b=match v[1]{'犬'|'猫'=>2,_=>0};
+        let c=match v[2]{'a'..'z'=>0,c if c=='z'=>3,_=>0};
+        let d=match '🐈' {'a'..='z'|'🐈'=>4,_=>0};
+        println!("{a} {b} {c} {d}");
+    }"#,
+        "",
+        "1 2 3 4\n",
+    );
+    assert!(execute("fn main(){let result=match 'a'{97..=122=>1,_=>0};}").is_err());
+    assert!(execute("fn main(){let result=match 'a'{97=>1,_=>0};}").is_err());
+}

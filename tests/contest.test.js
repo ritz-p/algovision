@@ -449,3 +449,15 @@ it("空の Vec に文字を追加した時点で文字表示へ切り替える",
   expect(variableText(after)).toContain("猫");
   expect(history.at(step - 1).vars.find((v) => v.name === "v").value).toEqual([]);
 });
+
+it("文字配列の代入から再生と巻き戻しで文字型を保持する", () => {
+  const events = trace("fn main(){let mut v=vec![];v=vec!['猫'];v.push('犬');}");
+  const change = events.find((e) => e.kind === "VariableChanged");
+  expect(change.layout).toBe("chars");
+  const history = new History(events);
+  const at = (step) => history.at(step).vars.find((v) => v.name === "v");
+  expect(variableText(at(events.length))).toBe("['猫', '犬']");
+  expect(at(change.step).type).toBe("Vec<char>");
+  expect(variableText(at(change.step))).toContain("猫");
+  expect(at(change.step - 1).value).toEqual([]);
+});

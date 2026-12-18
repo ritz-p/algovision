@@ -262,6 +262,17 @@ impl Machine<'_> {
                 }
                 _ if char_cell => Some("chars".into()),
                 Action::VariableChanged { name, .. } => match self.variable(name, s)?.shape {
+                    Shape::Chars
+                        if matches!(
+                            &a,
+                            Action::VariableChanged {
+                                value: Value::Array(_),
+                                ..
+                            }
+                        ) =>
+                    {
+                        Some("chars".into())
+                    }
                     Shape::OrderedSet(2) => Some("setPairs".into()),
                     Shape::OrderedSet(3) => Some("setTriples".into()),
                     Shape::OrderedSet(4) => Some("setQuads".into()),

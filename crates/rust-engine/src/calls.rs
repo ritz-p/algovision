@@ -206,6 +206,13 @@ fn checked(kind: Kind, mut v: Value, actual: &Shape, s: Span) -> Result<(Value, 
             };
             return Ok((v, Shape::Segments(row, vec![0])));
         }
+        // vec![vec![]; n] starts as numeric rows until the first edge is
+        // inserted. An empty graph has no cells from which to infer its width.
+        if let (Shape::Segments(RowKind::Numbers, offsets), Value::Array(data)) = (actual, &v) {
+            if data.is_empty() && *expected == Shape::TupleVec(2) {
+                return Ok((v, Shape::Segments(RowKind::Weighted, offsets.clone())));
+            }
+        }
         let valid = match (&v, actual) {
             (Value::Matrix { .. }, Shape::Plain | Shape::Chars | Shape::Bools) => {
                 actual == expected

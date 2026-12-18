@@ -111,3 +111,20 @@ fn main(){
         "0 0 0 0\n",
     );
 }
+
+#[test]
+fn empty_weighted_graph_keeps_every_vertex() {
+    check(
+        r#"fn edges(g:Vec<Vec<(usize,usize)>>)->usize{g.len()}
+fn make(n:usize)->Vec<Vec<(usize,usize)>>{vec![Vec::new();n]}
+fn first_edge(g:&mut Vec<Vec<(usize,usize)>>){g[1].push((2,7));}
+fn main(){
+    println!("{} {}",edges(vec![vec![];4]),make(3).len());
+    let mut g=vec![vec![];3];first_edge(&mut g);
+    println!("{g:?}");
+}"#,
+        "",
+        "4 3\n[[], [(2, 7)], []]\n",
+    );
+    assert!(execute("fn edges(g:Vec<Vec<(usize,usize)>>){} fn main(){let mut g=vec![vec![];3];g[0].push(1);edges(g);}").is_err());
+}

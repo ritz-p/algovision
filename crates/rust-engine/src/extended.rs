@@ -35,9 +35,8 @@ impl Machine<'_> {
                 if let Some(&ch) = locals.get(&id.to_string()) {
                     return ch;
                 }
-                self.variable(&id.to_string(), expr.span()).is_ok_and(|v| {
-                    v.shape == Shape::CharOption || matches!(v.value, Value::Character(_))
-                })
+                self.variable(&id.to_string(), expr.span())
+                    .is_ok_and(|v| v.shape.char_option() || matches!(v.value, Value::Character(_)))
             }),
             Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => is_char(&u.expr),
             Expr::Paren(p) => is_char(&p.expr),

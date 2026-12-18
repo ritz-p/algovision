@@ -2,6 +2,33 @@ use super::*;
 use crate::eval::{args, int, math};
 use syn::{BinOp, Stmt};
 
+fn declared_char_option(pat: &Pat) -> Option<Shape> {
+    use syn::{GenericArgument, PathArguments, Type};
+    let Pat::Type(t) = pat else {
+        return None;
+    };
+    let Type::Path(path) = &*t.ty else {
+        return None;
+    };
+    let seg = path.path.segments.last()?;
+    let PathArguments::AngleBracketed(args) = &seg.arguments else {
+        return None;
+    };
+    if seg.ident != "Option" || args.args.len() != 1 {
+        return None;
+    }
+    match args.args.first()? {
+        GenericArgument::Type(Type::Path(t)) if t.path.is_ident("char") => Some(Shape::CharOption),
+        GenericArgument::Type(Type::Reference(r))
+            if r.mutability.is_none()
+                && matches!(&*r.elem,Type::Path(t) if t.path.is_ident("char")) =>
+        {
+            Some(Shape::RefCharOption)
+        }
+        _ => None,
+    }
+}
+
 fn char_slice_type(ty: &syn::Type) -> bool {
     use syn::Type;
     let Type::Reference(r) = ty else { return false };
@@ -37,6 +64,11 @@ impl Machine<'_> {
             _ => None,
         };
         let (value, mut shape) = self.initializer_with_hint(expr, hint.as_deref())?;
+        if shape == Shape::Plain && matches!(value, Value::Optional(None)) {
+            if let Some(declared) = declared_char_option(pat) {
+                shape = declared;
+            }
+        }
         if let (Shape::OrderedSet(w), Pat::Type(t)) = (&mut shape, pat) {
             if let syn::Type::Path(p) = &*t.ty {
                 let declared = btree::width(&p.path)?;
@@ -998,6 +1030,7 @@ impl Machine<'_> {
                         };
                         format!("Some({ch:?})")
                     }
+                    Value::CharOptional(v) => format!("{v:?}"),
                     Value::Optional(v) => format!("{v:?}"),
                     Value::Outcome(v) => format!("{v:?}"),
                     Value::Array(a) if matches!(shape, Shape::OrderedSet(_)) => {

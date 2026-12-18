@@ -138,3 +138,48 @@ fn insert_establishes_the_element_type() {
     );
     assert!(execute("fn main(){let mut v=vec![];v.insert(0,'x');v.insert(0,1);}").is_err());
 }
+
+#[test]
+fn adapted_character_rows_use_cell_indices() {
+    check(
+        r#"fn main(){
+        let a=[['a','b'],['猫','犬']];
+        for x in a[0].iter().rev(){println!("{}",*x);}
+        for (i,x) in a[1].iter().copied().skip(1).enumerate(){println!("{i} {x}");}
+        input!{s:[Chars;2]}
+        for x in s[1].iter().rev().take(2){println!("{}",*x);}
+    }"#,
+        "x abc",
+        "b\na\n0 犬\nc\nb\n",
+    );
+}
+#[test]
+fn tuple_literal_pop_preserves_width_and_order() {
+    check(
+        r#"fn main(){
+        let mut v=vec![(1,2),(3,4)];
+        let p=v.pop().unwrap();println!("{p:?} {v:?}");
+        if let Some((a,b))=v.pop(){println!("{a} {b}");}
+        println!("{} {:?}",v.len(),v.pop().unwrap_or_default());
+        v.push((5,6));println!("{:?}",v.pop().unwrap());
+        let mut t=vec![(7,8,9)];let item=t.pop();println!("{:?}",item.unwrap());
+    }"#,
+        "",
+        "(3, 4) [(1, 2)]\n1 2\n0 (0, 0)\n(5, 6)\n(7, 8, 9)\n",
+    );
+    assert!(execute("fn main(){let mut a=[(1,2)];a.pop();}").is_err());
+}
+#[test]
+fn typed_filter_map_converts_chars_and_row_cells() {
+    check(
+        r#"fn main(){
+        let c=vec!['1','x'];
+        let v=c.iter().filter_map(|c|c.to_digit(10)).collect::<Vec<_>>();
+        let a=[['2','0'],['x','7']];
+        let sum=a[1].iter().filter_map(|c|c.to_digit(10)).sum::<u32>();
+        println!("{v:?} {sum}");
+    }"#,
+        "",
+        "[1] 7\n",
+    );
+}

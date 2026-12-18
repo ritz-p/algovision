@@ -21,9 +21,13 @@ impl Machine<'_> {
             return Err(err(s, "引数が正しくありません"));
         }
         let (v, kind) = self.eval_shaped(&m.receiver)?;
-        if kind == Shape::RefOption && op == "unwrap" {
+        if op == "unwrap" {
             if let Some(dest) = dest {
-                *dest = Shape::Reference;
+                match kind {
+                    Shape::RefOption => *dest = Shape::Reference,
+                    Shape::RefTupleOption(w) => *dest = Shape::RefTuple(w),
+                    _ => (),
+                }
             }
         }
         if let (Value::Optional(None), Shape::TupleOption(width)) = (&v, kind) {
@@ -131,20 +135,22 @@ impl Machine<'_> {
             || matches!(&*m.expr,Expr::Index(i) if ident(&i.expr).is_ok_and(|name|self.variable(&name,m.span()).is_ok_and(|v|v.shape==Shape::Tuples||v.shape.tuple_width().is_some())))
             || ident(&m.expr).is_ok_and(|name| {
                 self.variable(&name, m.span())
-                    .is_ok_and(|v| matches!(v.shape, Shape::Tuple(_)))
+                    .is_ok_and(|v| matches!(v.shape, Shape::Tuple(_) | Shape::RefTuple(_)))
             });
-        let subject = if tuple {
-            self.initializer(&m.expr)?.0
+        let (subject, subject_kind) = if tuple {
+            self.initializer(&m.expr)?
         } else {
-            self.eval(&m.expr)?
+            self.eval_shaped(&m.expr)?
         };
         for arm in &m.arms {
             let s = arm.pat.span();
             let mut bind = Vec::new();
             let mut tuple_bind = None;
+            let mut ref_binding = false;
             let result = match (&arm.pat, &subject) {
                 (Pat::Wild(_), _) => true,
                 (Pat::Tuple(t), Value::Array(items)) if tuple && t.elems.len() == items.len() => {
+                    ref_binding = matches!(subject_kind, Shape::RefTuple(_));
                     let mut yes = true;
                     for (p, &x) in t.elems.iter().zip(items) {
                         match p {
@@ -166,6 +172,8 @@ impl Machine<'_> {
                     if t.path.is_ident("Some") && t.elems.len() == 1 =>
                 {
                     let mut pat = &t.elems[0];
+                    ref_binding = matches!(subject_kind, Shape::RefTupleOption(_))
+                        && !matches!(pat, Pat::Reference(_));
                     if let Pat::Reference(r) = pat {
                         pat = &r.pat;
                     }
@@ -200,7 +208,14 @@ impl Machine<'_> {
                     match (value, &t.elems[0]) {
                         (None, _) => false,
                         (Some(_), Pat::Wild(_)) => true,
+                        (Some(x), Pat::Reference(r)) if subject_kind == Shape::RefOption => {
+                            if !matches!(*r.pat, Pat::Wild(_)) {
+                                bind.push((binding(&r.pat)?, x));
+                            }
+                            true
+                        }
                         (Some(x), p @ Pat::Ident(_)) => {
+                            ref_binding = subject_kind == Shape::RefOption;
                             bind.push((binding(p)?, x));
                             true
                         }
@@ -227,7 +242,11 @@ impl Machine<'_> {
                     name,
                     Variable {
                         mutable,
-                        shape: Shape::Tuple(row.len()),
+                        shape: if ref_binding {
+                            Shape::RefTuple(row.len())
+                        } else {
+                            Shape::Tuple(row.len())
+                        },
                         value: Value::Array(row.clone()),
                         fixed: false,
                     },
@@ -241,7 +260,11 @@ impl Machine<'_> {
                         value: Value::Int(x),
                         mutable,
                         fixed: false,
-                        shape: Shape::Plain,
+                        shape: if ref_binding {
+                            Shape::Reference
+                        } else {
+                            Shape::Plain
+                        },
                     },
                     s,
                 )?;

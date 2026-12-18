@@ -197,7 +197,9 @@ impl Machine<'_> {
         let mut shape = Shape::Plain;
         let value = self.eval_into(e, hint, Some(&mut shape))?;
         if let Value::SomeTuple(row) = &value {
-            shape = Shape::TupleOption(row.len());
+            if !matches!(shape, Shape::RefTupleOption(_)) {
+                shape = Shape::TupleOption(row.len());
+            }
         }
         Ok((value, shape))
     }
@@ -291,6 +293,31 @@ impl Machine<'_> {
                     .ok_or_else(|| err(m.span(), "戻り値がありません"));
             }
             match m.method.to_string().as_str() {
+                "get" | "pop_first" | "pop_last"
+                    if ident(&m.receiver).is_ok_and(|n| {
+                        self.variable(&n, m.span())
+                            .is_ok_and(|v| matches!(v.shape, Shape::OrderedSet(_)))
+                    }) =>
+                {
+                    let name = ident(&m.receiver)?;
+                    let result = self
+                        .container_method(m, false)?
+                        .ok_or_else(|| err(m.span(), "集合の要素が必要です"))?;
+                    if let (Some(out), Shape::OrderedSet(w)) =
+                        (shape, &self.variable(&name, m.span())?.shape)
+                    {
+                        if *w > 1 {
+                            *out = if m.method == "get" {
+                                Shape::RefTupleOption(*w)
+                            } else {
+                                Shape::TupleOption(*w)
+                            }
+                        } else if m.method == "get" {
+                            *out = Shape::RefOption
+                        }
+                    }
+                    return Ok(result);
+                }
                 "or_insert" | "or_default" => {
                     let (name, index) = self.entry_slot(m)?;
                     return self.iter_read(&name, index, m.span()).map(Value::Int);
@@ -324,8 +351,22 @@ impl Machine<'_> {
                         if items.width == 1
                             && (items.borrowed || matches!(&*m.receiver, Expr::Path(_)))
                         {
-                            if let Some(dest) = shape {
+                            if let Some(dest) = shape.as_deref_mut() {
                                 *dest = Shape::RefOption;
+                            }
+                        }
+                        if items.width > 1 {
+                            if let Some(dest) = shape.as_deref_mut() {
+                                *dest = if matches!(
+                                    self.variable(&items.name, m.span())?.shape,
+                                    Shape::OrderedSet(_)
+                                ) && (items.borrowed
+                                    || matches!(&*m.receiver, Expr::Path(_)))
+                                {
+                                    Shape::RefTupleOption(items.width)
+                                } else {
+                                    Shape::TupleOption(items.width)
+                                };
                             }
                         }
                         let row = row
@@ -583,8 +624,10 @@ impl Machine<'_> {
                     | Shape::Tuples
                     | Shape::Deque
                     | Shape::EmptyDeque
+                    | Shape::OrderedSet(_)
                     | Shape::TupleDeque(_)
                     | Shape::TupleVec(_)
+                    | Shape::RefTupleOption(_)
                     | Shape::TupleOption(_)
                     | Shape::Bools
                     | Shape::Segments(..) => true,
@@ -637,6 +680,20 @@ impl Machine<'_> {
             Expr::Paren(p) => self.eval_into(&p.expr, hint, shape),
             Expr::Unary(u) => match u.op {
                 syn::UnOp::Deref(_) => match &*u.expr {
+                    Expr::Path(_)
+                        if matches!(
+                            self.variable(&ident(&u.expr)?, s)?.shape,
+                            Shape::RefTuple(_)
+                        ) =>
+                    {
+                        let (v, Shape::RefTuple(w)) = self.eval_shaped(&u.expr)? else {
+                            unreachable!()
+                        };
+                        if let Some(dest) = shape {
+                            *dest = Shape::Tuple(w);
+                        }
+                        Ok(v)
+                    }
                     Expr::Index(i)
                         if self.variable(&ident(&i.expr)?, s)?.shape == Shape::RefItems =>
                     {
@@ -657,7 +714,10 @@ impl Machine<'_> {
                         let (value, kind) = self.eval_shaped(&u.expr)?;
                         if let Some(out) = shape {
                             if kind != Shape::Reference {
-                                *out = kind;
+                                *out = match kind {
+                                    Shape::RefTuple(w) => Shape::Tuple(w),
+                                    other => other,
+                                };
                             }
                         }
                         Ok(value)
@@ -711,7 +771,9 @@ impl Machine<'_> {
             {
                 let value = self.variant_method(m, shape.as_deref_mut())?;
                 if let (Value::Array(row), Some(out)) = (&value, shape) {
-                    *out = Shape::Tuple(row.len());
+                    if !matches!(out, Shape::RefTuple(_)) {
+                        *out = Shape::Tuple(row.len());
+                    }
                 }
                 Ok(value)
             }
@@ -755,7 +817,7 @@ impl Machine<'_> {
                 if let syn::Member::Unnamed(field) = &f.member {
                     if let Expr::MethodCall(m) = &*f.base {
                         if m.method == "unwrap" {
-                            let (Value::Array(pair), Shape::Tuple(_)) =
+                            let (Value::Array(pair), Shape::Tuple(_) | Shape::RefTuple(_)) =
                                 self.eval_shaped(&f.base)?
                             else {
                                 return Err(err(s, "整数ペアが必要です"));
@@ -871,9 +933,20 @@ impl Machine<'_> {
                 let value = self
                     .container_method(inner, true)?
                     .ok_or_else(|| err(s, "値がありません"))?;
-                if let Value::Array(a) = &value {
-                    if let Some(dest) = shape {
-                        *dest = Shape::Tuple(a.len());
+                if let Some(dest) = shape {
+                    if let Value::Array(a) = &value {
+                        *dest = if inner.method == "get" {
+                            Shape::RefTuple(a.len())
+                        } else {
+                            Shape::Tuple(a.len())
+                        };
+                    } else if inner.method == "get"
+                        && matches!(
+                            self.variable(&ident(&inner.receiver)?, s)?.shape,
+                            Shape::OrderedSet(_)
+                        )
+                    {
+                        *dest = Shape::Reference;
                     }
                 }
                 Ok(value)
@@ -881,7 +954,7 @@ impl Machine<'_> {
             Expr::MethodCall(m)
                 if m.method == "is_empty"
                     || m.method == "contains_key"
-                    || matches!(&*m.receiver,Expr::Path(_) if matches!(self.variable(&ident(&m.receiver)?,s)?.shape,Shape::OrderedMap|Shape::OrderedSet|Shape::Map|Shape::Heap|Shape::MinPairs|Shape::Set|Shape::Record(_))) =>
+                    || matches!(&*m.receiver,Expr::Path(_) if matches!(self.variable(&ident(&m.receiver)?,s)?.shape,Shape::OrderedMap|Shape::OrderedSet(_)|Shape::Map|Shape::Heap|Shape::MinPairs|Shape::Set|Shape::Record(_))) =>
             {
                 self.container_method(m, false)?
                     .ok_or_else(|| err(s, "値を返す操作が必要です"))

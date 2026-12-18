@@ -22,6 +22,16 @@ impl Machine<'_> {
             _ => None,
         };
         let (value, mut shape) = self.initializer_with_hint(expr, hint.as_deref())?;
+        if let (Shape::OrderedSet(w), Pat::Type(t)) = (&mut shape, pat) {
+            if let syn::Type::Path(p) = &*t.ty {
+                let declared = btree::width(&p.path)?;
+                if *w == 0 {
+                    *w = declared;
+                } else if declared != 0 && declared != *w {
+                    return Err(err(s, "集合のキーの型が一致しません"));
+                }
+            }
+        }
         if shape.is_deque() {
             if let Pat::Type(t) = pat {
                 if let syn::Type::Path(p) = &*t.ty {
@@ -125,7 +135,7 @@ impl Machine<'_> {
                     }
                     if let Pat::Tuple(pattern) = &l.pat {
                         self.pending = flow::expression(&init.expr);
-                        let (Value::Array(values), Shape::Tuple(_)) =
+                        let (Value::Array(values), kind @ (Shape::Tuple(_) | Shape::RefTuple(_))) =
                             self.initializer(&init.expr)?
                         else {
                             return Err(err(s, "タプルが必要です"));
@@ -133,7 +143,7 @@ impl Machine<'_> {
                         if let Some(path) = flow::binding_source(&init.expr) {
                             self.capture_row(&ident(path)?);
                         }
-                        self.unpack(pattern, &values)?;
+                        self.unpack_items(pattern, &values, matches!(kind, Shape::RefTuple(_)))?;
                         continue;
                     }
                     let (name, variable) = self.prepare_local(&l.pat, &init.expr, s)?;
@@ -279,9 +289,15 @@ impl Machine<'_> {
                     return self.priority_loop(w, pat, call, &name);
                 }
                 if !(call.method == "pop" && *shape == Shape::Heap
-                    || call.method != "pop" && shape.is_deque())
+                    || matches!(call.method.to_string().as_str(), "pop_front" | "pop_back")
+                        && shape.is_deque()
+                    || matches!(call.method.to_string().as_str(), "pop_first" | "pop_last")
+                        && matches!(shape, Shape::OrderedSet(_)))
                 {
-                    return Err(err(s, "VecDeque または BinaryHeap の取り出しが必要です"));
+                    return Err(err(
+                        s,
+                        "VecDeque、BTreeSet または BinaryHeap の取り出しが必要です",
+                    ));
                 }
                 self.emit(s, Action::LoopStarted { depth: 1 })?;
                 loop {
@@ -487,7 +503,11 @@ impl Machine<'_> {
                 let n = ident(left)?;
                 if !matches!(
                     self.variable(&n, s)?.shape,
-                    Shape::Plain | Shape::RefOption | Shape::TupleOption(_) | Shape::TupleVec(_)
+                    Shape::Plain
+                        | Shape::RefOption
+                        | Shape::RefTupleOption(_)
+                        | Shape::TupleOption(_)
+                        | Shape::TupleVec(_)
                 ) {
                     return Err(err(
                         s,
@@ -533,14 +553,14 @@ impl Machine<'_> {
             } else if matches!(var.value, Value::Optional(None)) && rhs_shape == Shape::RefOption {
                 var.shape = Shape::RefOption;
             }
-            if let Shape::TupleOption(width) = var.shape {
+            if matches!(var.shape, Shape::TupleOption(_) | Shape::RefTupleOption(_)) {
                 if !(matches!(value, Value::Optional(None)) && rhs_shape == Shape::Plain
-                    || rhs_shape == Shape::TupleOption(width))
+                    || rhs_shape == var.shape)
                 {
                     return Err(err(s, "タプルの型が一致しません"));
                 }
             } else if matches!(var.value, Value::Optional(None))
-                && matches!(rhs_shape, Shape::TupleOption(_))
+                && matches!(rhs_shape, Shape::TupleOption(_) | Shape::RefTupleOption(_))
             {
                 var.shape = rhs_shape;
             }
@@ -834,6 +854,22 @@ impl Machine<'_> {
                     Value::SomeTuple(row) => algovision_trace::some_tuple_label(&row),
                     Value::Optional(v) => format!("{v:?}"),
                     Value::Outcome(v) => format!("{v:?}"),
+                    Value::Array(a) if matches!(shape, Shape::OrderedSet(_)) => {
+                        let Shape::OrderedSet(w) = shape else {
+                            unreachable!()
+                        };
+                        let rows = a
+                            .chunks(w.max(1))
+                            .map(|r| {
+                                if w == 1 {
+                                    r[0].to_string()
+                                } else {
+                                    tuple_text(r)
+                                }
+                            })
+                            .collect::<Vec<_>>();
+                        format!("{{{}}}", rows.join(", "))
+                    }
                     Value::Array(a) if shape == Shape::Bools => {
                         format!("{:?}", a.iter().map(|x| *x != 0).collect::<Vec<_>>())
                     }
@@ -850,7 +886,9 @@ impl Machine<'_> {
                             .collect::<Vec<_>>()
                             .join(", ")
                     ),
-                    Value::Array(a) if matches!(shape, Shape::Tuple(_)) => tuple_text(&a),
+                    Value::Array(a) if matches!(shape, Shape::Tuple(_) | Shape::RefTuple(_)) => {
+                        tuple_text(&a)
+                    }
                     Value::Array(a) => {
                         Self::segment_debug(&shape, &a).unwrap_or_else(|| format!("{a:?}"))
                     }

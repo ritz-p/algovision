@@ -44,7 +44,7 @@ impl Machine<'_> {
             ("pop", 0, _) => 0,
             _ => return Err(invalid()),
         };
-        if matches!(shape, Shape::Set | Shape::OrderedSet) && op == "contains" {
+        if shape == Shape::Set && op == "contains" {
             return Ok(Some(Value::Bool(self.array(n, s)?.contains(&arg))));
         }
         let Value::Array(a) = &mut self.writable(n, s)?.value else {
@@ -72,11 +72,7 @@ impl Machine<'_> {
             let i = a.iter().position(|&x| x == arg);
             match (op.as_str(), i) {
                 ("insert", None) if a.len() < MAX_ARRAY => {
-                    if shape == Shape::OrderedSet {
-                        a.insert(a.partition_point(|&x| x < arg), arg);
-                    } else {
-                        a.push(arg);
-                    }
+                    a.push(arg);
                 }
                 ("remove", Some(j)) => {
                     a.remove(j);
@@ -336,11 +332,17 @@ impl Machine<'_> {
                     } else if row.len() == 1 {
                         self.push_shaped_item(&f.pat, Value::Int(row[0]), Shape::Reference)?;
                     } else {
-                        self.pair_body(&f.pat, row, &f.body)?;
-                        if self.end_iteration() {
-                            break;
-                        }
-                        continue;
+                        // Set iterators yield &(K1, K2, ...). A map row is instead
+                        // a tuple of references, not a reference to the row.
+                        let kind = if matches!(
+                            self.variable(&items.name, f.span())?.shape,
+                            Shape::OrderedSet(_)
+                        ) {
+                            Shape::RefTuple(row.len())
+                        } else {
+                            Shape::Tuple(row.len())
+                        };
+                        self.push_shaped_item(&f.pat, Value::Array(row), kind)?;
                     }
                     self.block(&f.body, false)?;
                     self.leave_binding(f.span())?;

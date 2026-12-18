@@ -408,3 +408,16 @@ it("大きな整数と小数を丸めず履歴に残す", () => {
   expect(vars.find((v) => v.name === "inf").type).toBe("int");
   expect(vars.find((v) => v.name === "f").type).toBe("f64");
 });
+
+it("BTreeSet のタプルを辞書順のまとまりで再生する", () => {
+  const events = trace(`use std::collections::BTreeSet;
+    fn main(){let mut s=BTreeSet::new();s.insert((2,4));s.insert((1,5));s.pop_first();}`);
+  const history = new History(events);
+  const changes = events.filter((e) => e.layout === "setPairs");
+  expect(changes).toHaveLength(3);
+  const at = (i) =>
+    history.at(changes[i].step).vars.find((v) => v.name === "s");
+  expect(variableText(at(2))).toBe("[(2, 4)]");
+  expect(variableText(at(1))).toBe("[(1, 5), (2, 4)]");
+  expect(at(1).type).toBe("BTreeSet<(int,int)>");
+});

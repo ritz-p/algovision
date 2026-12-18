@@ -46,6 +46,7 @@ const MAX_EVENTS: usize = 60000;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_INT: i128 = u64::MAX as i128;
 const MIN_INT: i128 = i64::MIN as i128;
+mod btree;
 mod numeric;
 type Result<T> = std::result::Result<T, Diagnostic>;
 fn location(s: Span) -> Location {
@@ -257,6 +258,9 @@ impl Machine<'_> {
                 }
                 _ if char_cell => Some("chars".into()),
                 Action::VariableChanged { name, .. } => match self.variable(name, s)?.shape {
+                    Shape::OrderedSet(2) => Some("setPairs".into()),
+                    Shape::OrderedSet(3) => Some("setTriples".into()),
+                    Shape::OrderedSet(4) => Some("setQuads".into()),
                     ref kind if kind.tuple_width().is_some() => {
                         kind.sequence_tag().map(String::from)
                     }

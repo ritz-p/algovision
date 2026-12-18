@@ -206,13 +206,7 @@ impl Machine<'_> {
         self.tuple_body(pat, values, body, None)
     }
 
-    pub(super) fn tuple_body(
-        &mut self,
-        pat: &Pat,
-        values: Vec<i128>,
-        body: &syn::Block,
-        ordinal: Option<usize>,
-    ) -> Result<()> {
+    fn start_item<'p>(&mut self, pat: &'p Pat, ordinal: Option<usize>) -> Result<&'p Pat> {
         self.sequence += 1;
         self.frames.push(Frame {
             id: self.sequence,
@@ -241,11 +235,53 @@ impl Machine<'_> {
                     }
                     &t.elems[1]
                 }
-                _ => return Err(err(pat.span(), "enumerate には (位置, タプル) が必要です")),
+                _ => return Err(err(pat.span(), "enumerate には (位置, 値) が必要です")),
             }
         } else {
             pat
         };
+        Ok(pat)
+    }
+
+    pub(super) fn scalar_body(
+        &mut self,
+        f: &syn::ExprForLoop,
+        value: Value,
+        ordinal: Option<usize>,
+        borrowed: bool,
+    ) -> Result<()> {
+        let pat = self.start_item(&f.pat, ordinal)?;
+        let (pat, shape) = match pat {
+            Pat::Reference(p) if borrowed => (&*p.pat, Shape::Plain),
+            _ if borrowed => (pat, Shape::Reference),
+            _ => (pat, Shape::Plain),
+        };
+        if !matches!(pat, Pat::Wild(_)) {
+            let (name, mutable) = binding(pat)?;
+            self.declare(
+                name,
+                Variable {
+                    value,
+                    // A mutable binding does not make an iter() reference writable.
+                    mutable: mutable && shape != Shape::Reference,
+                    shape,
+                    fixed: false,
+                },
+                pat.span(),
+            )?;
+        }
+        self.block(&f.body, false)?;
+        self.leave_binding(f.body.brace_token.span.close())
+    }
+
+    pub(super) fn tuple_body(
+        &mut self,
+        pat: &Pat,
+        values: Vec<i128>,
+        body: &syn::Block,
+        ordinal: Option<usize>,
+    ) -> Result<()> {
+        let pat = self.start_item(pat, ordinal)?;
         let pat = if let Pat::Reference(p) = pat {
             &*p.pat
         } else {

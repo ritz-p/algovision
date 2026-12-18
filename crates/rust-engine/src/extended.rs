@@ -123,16 +123,15 @@ impl Machine<'_> {
         &mut self,
         f: &syn::ExprForLoop,
         m: &syn::ExprMethodCall,
+        indexed: bool,
     ) -> Result<()> {
         let text = self.chars(m)?;
         let inputs = self.pending.clone();
         self.emit(f.span(), Action::LoopStarted { depth: 1 })?;
-        for ch in text.chars() {
+        for (i, ch) in text.chars().enumerate() {
             self.pending = inputs.clone();
             self.emit(f.span(), Action::LoopIteration)?;
-            self.push_binding(&f.pat, Value::Character(ch))?;
-            self.block(&f.body, false)?;
-            self.leave_binding(f.body.brace_token.span.close())?;
+            self.scalar_body(f, Value::Character(ch), indexed.then_some(i), false)?;
             if self.end_iteration() {
                 break;
             }

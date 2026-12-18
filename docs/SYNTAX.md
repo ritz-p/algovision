@@ -38,7 +38,7 @@
 |BinaryHeap|整数の最大ヒープ。BinaryHeap::new()、push、pop、pop().unwrap()、*h.peek().unwrap()、while let Some(x) = h.pop()、len、is_empty。空の unwrap は診断。内部のヒープ配列を木で描画|
 |HashSet|整数の集合。HashSet::new()、insert(x)、remove(&x)、contains(&x)、len、is_empty。挿入と削除は変更があれば true。表示順は挿入順。ヒープと集合はそれぞれ 1,024 要素まで|
 |タプル|1 ～ 64 個の整数のローカル変数。let mut pair = (2,3)、pair.0、pair.1 += 1、let (x,y) = pair。入れ子やタプル型の引数・戻り値は対象外|
-|イテレータ|整数配列・Vec・VecDeque の for、&a、iter()、into_iter()、copied()、cloned()、rev()、末尾の enumerate() と (i,x) の束縛。iter().sum::<i32>()、iter().count() に対応。要素は整数値として扱い、反復中の変更は想定しない|
+|イテレータ|整数配列・Vec・VecDeque の for、&a、iter()、into_iter()、copied()、cloned()、rev()、末尾の enumerate() と (i,x) の束縛。iter().sum::<i32>()、iter().count() に対応。iter() の要素は *x で読み取れる。反復中の変更は対象外|
 |use|標準入力用の std::io、proconio::input、proconio::marker の一部。std::cmp::Reverse と std::collections の HashMap、VecDeque、BinaryHeap、HashSet。コレクションは波括弧でまとめてもよい。外部モジュールのロードは行わない|
 
 ### VecDeque で座標を扱う
@@ -218,6 +218,8 @@ fn main() {
 - [proconio](https://docs.rs/proconio/latest/proconio/) の `input!` と `proconio::input!` の対応構文をアプリ内で解釈します。複数回呼ぶと、前回の続きから読みます。
 - 整数、`bool`、`char`、`String`、整数タプル、長さを前置する `[i32]`、`[[i32; w]; h]`、`[(Usize1, Usize1); m]` が使えます。`Usize1` は正の値から 1 を引き、`Isize1` は符号付き整数から 1 を引きます。
 - `Chars` は入力の 1 語を文字に分けます。固定の初期値はありません。例えば `01` は `['0', '1']` になり、`s[i] == '1'` のように比較できます。`Bytes` は同じ入力を UTF-8 バイト列 `[48, 49]` として扱います。文字列からは `let s: Vec<char> = s.chars().collect();` でも文字配列を作れます。
+- `Chars` や `let s = vec!['a', '猫'];`、`vec!['x'; 3]` では `for (index, c) in s.iter().enumerate() { println!("{} {}", index, *c); }` と書けます。整数配列でも同様です。`(index, &c)` で受け取るか、`iter().copied().enumerate()` を使うと、`c` は値になります。
+- `String` は `for (index, c) in s.chars().enumerate() { println!("{index} {c}"); }` と書きます。`c` は文字そのもので、`index` は Unicode スカラー値ごとに 0 から数えます。例えば `"猫a"` の `a` は 1 番です。
 
 ### テストケースと判定
 

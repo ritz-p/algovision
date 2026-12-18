@@ -728,7 +728,15 @@ impl Machine<'_> {
                         matches!(op.as_str(), "filter" | "take_while" | "skip_while"),
                     )?;
                 }
-                let value = self.eval(&c.body)?;
+                let value = if typed_item && op == "filter_map" {
+                    let (value, kind) = self.eval_shaped(&c.body)?;
+                    if kind.char_option() && m.method != "count" {
+                        return Err(err(s, "整数への変換が必要です"));
+                    }
+                    value
+                } else {
+                    self.eval(&c.body)?
+                };
                 self.leave_binding(c.body.span())?;
                 if op == "map" || op == "filter_map" {
                     borrowed = false;

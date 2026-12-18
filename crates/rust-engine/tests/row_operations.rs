@@ -235,3 +235,16 @@ fn skipped_map_can_return_a_character_from_find() {
         "? 猫\n",
     );
 }
+
+#[test]
+fn cloned_character_lookup_keeps_the_borrowed_payload() {
+    check(
+        r#"fn main(){
+        let v=vec!['猫'];let found=v.iter().find(|p|**p=='猫');
+        let copied=found.clone();let ch=copied.unwrap();
+        println!("{} {}",*ch,found.is_some());
+    }"#,
+        "",
+        "猫 true\n",
+    );
+}

@@ -478,3 +478,58 @@ fn defaults_survive_cloning_and_reassignment_after_the_last_removal() {
         "\"\" \"\"\ny\n",
     );
 }
+
+#[test]
+fn integer_tuple_ordering_is_lexicographic_in_both_representations() {
+    check(
+        r#"use std::collections::HashSet;fn main(){
+        let mut s=HashSet::new();s.insert((1,2));s.insert((1,3));
+        for p in s {
+            println!("{} {} {} {}",p<(2,0),(1,2)<=p,p>=(1,2),(0,9)<p);
+        }
+    }"#,
+        "",
+        "true true true true\ntrue true true true\n",
+    );
+    assert!(execute("use std::collections::HashSet;fn main(){let mut a=HashSet::new();a.insert((1,2));let b=a<a;}").is_err());
+    assert!(execute("use std::collections::HashMap;fn main(){let mut a=HashMap::new();a.insert('x',1);let b=a>=a;}").is_err());
+}
+#[test]
+fn chained_unwrap_consumes_a_nested_option_only_once() {
+    check(
+        r#"fn main(){
+        let mut chars=vec![Some('猫')];println!("{}",chars.pop().unwrap().unwrap());
+        let mut v=vec![Some(3),Some(7)];
+        println!("{} {}",v.pop().unwrap().unwrap(),v.len());
+        println!("{}",v.pop().unwrap().unwrap());
+    }"#,
+        "",
+        "猫\n7 1\n3\n",
+    );
+    assert!(
+        execute("fn main(){let mut v=vec![Some(1),None];let n=v.pop().unwrap().unwrap();}")
+            .is_err()
+    );
+}
+#[test]
+fn removal_before_promotion_checks_mutability_and_returns_none() {
+    check(
+        r#"use std::collections::HashMap;fn main(){
+        let mut m=HashMap::new();m.remove(&'x');
+        let old=m.remove(&'y');println!("{} {}",old.is_none(),m.len());
+        m.insert('x',1);println!("{}",m.len());
+        let mut t=HashMap::new();let gone=t.remove(&(1,2));t.insert((1,2),3);
+        println!("{} {}",gone.is_none(),t.len());
+    }"#,
+        "",
+        "true 0\n1\ntrue 1\n",
+    );
+    assert!(execute(
+        "use std::collections::HashMap;fn main(){let m=HashMap::new();m.remove(&'x');}"
+    )
+    .is_err());
+    assert!(execute(
+        "use std::collections::HashMap;fn main(){let mut m=HashMap::new();m.remove('x');}"
+    )
+    .is_err());
+}

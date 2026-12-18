@@ -95,11 +95,10 @@ impl Machine<'_> {
         self.pending = Inputs::default();
         Ok(result)
     }
-    fn operand(&mut self, e: &Expr, equality: bool) -> Result<(Value, Option<Access>)> {
+    fn operand(&mut self, e: &Expr, comparison: bool) -> Result<(Value, Option<Access>)> {
         let (value, kind) = self.eval_shaped(e)?;
-        // Equality uses the same tuple representation as collection entries.
-        // Keep packed integer tuples for lexicographic ordering.
-        let v = if equality || kind == Shape::Set {
+        // Tuple literals and collection entries must compare in the same representation.
+        let v = if comparison || kind == Shape::Set {
             composite::normalize_item(value, kind)
         } else {
             value
@@ -127,8 +126,7 @@ impl Machine<'_> {
             B::Gt(_) | B::Lt(_) | B::Ge(_) | B::Le(_) | B::Eq(_) | B::Ne(_)
         );
         let outer = comparison.then(|| std::mem::take(&mut self.pending));
-        let equality = matches!(b.op, B::Eq(_) | B::Ne(_));
-        let (lhs, left) = self.operand(&b.left, equality)?;
+        let (lhs, left) = self.operand(&b.left, comparison)?;
         // Fenwick's low bit is independent of the width of the unsigned type.
         // Do not approximate wrapping_neg() for arbitrary expressions.
         if let (B::BitAnd(_), Expr::Path(p), Expr::MethodCall(m)) = (&b.op, &*b.left, &*b.right) {
@@ -153,7 +151,7 @@ impl Machine<'_> {
             }
             _ => (),
         }
-        let (rhs, right) = self.operand(&b.right, equality)?;
+        let (rhs, right) = self.operand(&b.right, comparison)?;
         if let (Value::Float(a), Value::Float(c)) = (&lhs, &rhs) {
             if !comparison {
                 return numeric::float_math(&b.op, *a, *c, s);
@@ -167,6 +165,21 @@ impl Machine<'_> {
             ),
             (Value::Composite(a), Value::Composite(c)) if matches!(b.op, B::Eq(_) | B::Ne(_)) => {
                 (i128::from(a != c), 0)
+            }
+            (Value::Composite(a), Value::Composite(c))
+                if comparison
+                    && a.form == Form::Tuple
+                    && c.form == Form::Tuple
+                    && a.items.len() == c.items.len() =>
+            {
+                let mut order = std::cmp::Ordering::Equal;
+                for (x, y) in a.items.iter().zip(&c.items) {
+                    let (Value::Int(x), Value::Int(y)) = (x, y) else {
+                        return Err(err(s, "順序比較には整数タプルが必要です"));
+                    };
+                    order = order.then(x.cmp(y));
+                }
+                (order as i128, 0)
             }
             (Value::Composite(c), Value::Optional(n))
             | (Value::Optional(n), Value::Composite(c))
@@ -991,7 +1004,7 @@ impl Machine<'_> {
                         | "err"
                         | "unwrap_err"
                 ) && !(m.method == "unwrap"
-                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"clone"|"nth"|"to_digit"|"map"|"map_err"|"and_then"|"find"|"reduce"|"ok"|"ok_or"|"err"|"min"|"max"|"first"|"last"|"next"|"next_back"|"first_key_value"|"last_key_value"|"binary_search"|"binary_search_by"|"binary_search_by_key"))) =>
+                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"unwrap"|"unwrap_or"|"unwrap_or_default"|"clone"|"nth"|"to_digit"|"map"|"map_err"|"and_then"|"find"|"reduce"|"ok"|"ok_or"|"err"|"min"|"max"|"first"|"last"|"next"|"next_back"|"first_key_value"|"last_key_value"|"binary_search"|"binary_search_by"|"binary_search_by_key"))) =>
             {
                 let value = self.variant_method(m, shape.as_deref_mut())?;
                 if let (Value::Array(row), Some(out)) = (&value, shape) {
@@ -1247,8 +1260,10 @@ impl Machine<'_> {
                 let result = self
                     .container_method(m, false)?
                     .ok_or_else(|| err(s, "値を返す操作が必要です"))?;
-                // The first insertion promotes an empty map during this call.
-                if m.method == "insert" && matches!(result, Value::Optional(None)) {
+                // An unpromoted map can also return None before the first insertion.
+                if (m.method == "insert" || m.method == "remove")
+                    && matches!(result, Value::Optional(None))
+                {
                     if let Some(out) = shape {
                         let var = self.variable(&ident(&m.receiver)?, s)?;
                         *out = composite::missing_option(var);

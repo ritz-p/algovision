@@ -550,7 +550,11 @@ impl Machine<'_> {
                 if r.mutability.is_none()
                     && matches!(&*r.expr,Expr::Index(i) if matches!(&*i.index,Expr::Range(_))) =>
             {
-                self.eval_into(&r.expr, None, shape)
+                let value = self.eval_into(&r.expr, None, shape.as_deref_mut())?;
+                if let Some(dest @ Shape::Chars) = shape {
+                    *dest = Shape::SharedChars;
+                }
+                Ok(value)
             }
             Expr::Index(i) if matches!(&*i.index, Expr::Range(_)) => {
                 let Expr::Range(r) = &*i.index else {
@@ -735,7 +739,11 @@ impl Machine<'_> {
                 }
             }
             Expr::MethodCall(m) if m.args.is_empty() && m.method == "to_vec" => {
-                match self.eval_into(&m.receiver, None, shape)? {
+                let value = self.eval_into(&m.receiver, None, shape.as_deref_mut())?;
+                if let Some(dest @ Shape::SharedChars) = shape {
+                    *dest = Shape::Chars;
+                }
+                match value {
                     v @ Value::Array(_) => Ok(v),
                     _ => Err(err(s, "配列が必要です")),
                 }
@@ -888,7 +896,9 @@ impl Machine<'_> {
                 self.note(&name, None);
                 let var = self.variable(&name, s)?;
                 if let Some(dest) = shape {
-                    if !matches!(var.shape, Shape::Reference | Shape::DoubleRef) {
+                    if self.is_shared_slice(&name) {
+                        *dest = Shape::SharedChars;
+                    } else if !matches!(var.shape, Shape::Reference | Shape::DoubleRef) {
                         *dest = var.shape.clone();
                     }
                 }

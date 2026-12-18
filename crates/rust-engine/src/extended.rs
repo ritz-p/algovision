@@ -22,12 +22,6 @@ impl Machine<'_> {
             return Err(err(s, "引数 1 個のクロージャを指定してください"));
         }
         let op = m.method.to_string();
-        let invoke = |vm: &mut Self, x: i128| -> Result<Value> {
-            vm.push_binding(&c.inputs[0], Value::Int(x))?;
-            let value = vm.eval(&c.body)?;
-            vm.leave_binding(c.body.span())?;
-            Ok(value)
-        };
         if matches!(op.as_str(), "all" | "any" | "find") {
             let extra::Iteration {
                 name,
@@ -87,7 +81,7 @@ impl Machine<'_> {
                 Value::Bool(op == "all")
             });
         }
-        let v = self.eval(&m.receiver)?;
+        let (v, kind) = self.eval_shaped(&m.receiver)?;
         let x = match (&v, op.as_str()) {
             (Value::Optional(Some(x)) | Value::Outcome(Ok(x)), "map" | "and_then")
             | (Value::Outcome(Err(x)), "map_err") => *x,
@@ -95,8 +89,32 @@ impl Machine<'_> {
             | (Value::Outcome(Ok(_)), "map_err") => return Ok(v),
             _ => return Err(err(s, "Option / Result の種類を確認してください")),
         };
-        let out = invoke(self, x)?;
+        let item = match kind {
+            Shape::CharOption | Shape::RefCharOption => eval::character(x, s)?,
+            Shape::BoolOption | Shape::RefBoolOption => Value::Bool(x != 0),
+            _ => Value::Int(x),
+        };
+        let borrowed = matches!(
+            kind,
+            Shape::RefOption | Shape::RefCharOption | Shape::RefBoolOption
+        );
+        self.closure_item(&c.inputs[0], item, borrowed, false)?;
+        let (out, output_kind) = self.eval_shaped(&c.body)?;
+        self.leave_binding(c.body.span())?;
+        if let Some(dest) = dest {
+            if op == "and_then" {
+                *dest = output_kind;
+            } else if matches!(out, Value::Character(_)) {
+                *dest = Shape::CharOption;
+            } else if matches!(out, Value::Bool(_)) {
+                *dest = Shape::BoolOption;
+            }
+        }
         match (v, op.as_str(), out) {
+            (Value::Optional(_), "map", Value::Character(y)) => {
+                Ok(Value::Optional(Some(y as i128)))
+            }
+            (Value::Optional(_), "map", Value::Bool(y)) => Ok(Value::Optional(Some(i128::from(y)))),
             (Value::Optional(_), "map", Value::Int(y)) => Ok(Value::Optional(Some(y))),
             (Value::Outcome(_), "map", Value::Int(y)) => Ok(Value::Outcome(Ok(y))),
             (Value::Outcome(_), "map_err", Value::Int(y)) => Ok(Value::Outcome(Err(y))),

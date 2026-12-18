@@ -139,3 +139,42 @@ fn shared_char_slice_can_be_rebound_but_not_mutated() {
     assert!(execute("fn main(){let mut a=['a'];a=['b','c'];}").is_err());
     assert!(execute("fn main(){let a=vec!['a'];let p:&[char]=&a[..];p=&a[..0];}").is_err());
 }
+
+#[test]
+fn option_closures_receive_characters() {
+    check(
+        r#"fn main(){
+        let opt="猫".chars().nth(0);
+        let a="a".chars().nth(0).map(|c|c.to_string().len()).unwrap();
+        let b=opt.map(|c|c).map(|c|c.to_string().len()).unwrap();
+        let n="7".chars().nth(0).and_then(|c|c.to_digit(10)).unwrap();
+        let d="".chars().nth(0).map(|c|c.to_string().len()).unwrap_or(0);
+        println!("{a} {b} {n} {d}");
+    }"#,
+        "",
+        "1 3 7 0\n",
+    );
+}
+
+#[test]
+fn conditional_slices_keep_borrowedness_of_the_selected_value() {
+    check(
+        r#"fn main(){
+        let s=vec!['a','猫'];let mut p=&s[..1];
+        p=if true {&s[..]} else {&s[..1]};
+        println!("{p:?}");
+        p=if false {&s[..]} else {let tail=&s[1..];tail};
+        let mut v=p.to_vec();v.push('c');println!("{p:?} {v:?}");
+    }"#,
+        "",
+        "['a', '猫']\n['猫'] ['猫', 'c']\n",
+    );
+    assert!(execute(
+        "fn main(){let s=vec!['a'];let mut p=if true{&s[..]}else{&s[..0]};p.push('b');}"
+    )
+    .is_err());
+    assert!(execute(
+        "fn main(){let s=vec!['a'];let mut p=&s[..];p=if true{vec!['a']}else{vec!['b']};}"
+    )
+    .is_err());
+}

@@ -59,9 +59,9 @@ impl Machine<'_> {
                 }
             }
         }
-        let char_slice =
-            shape == Shape::Chars && matches!(pat,Pat::Type(t) if char_slice_type(&t.ty));
-        if shape == Shape::Chars
+        let char_slice = matches!(shape, Shape::Chars | Shape::SharedChars)
+            && matches!(pat,Pat::Type(t) if char_slice_type(&t.ty));
+        if matches!(shape, Shape::Chars | Shape::SharedChars)
             && !char_slice
             && matches!(value, Value::Array(_))
             && matches!(pat, Pat::Type(t) if !eval::char_vec_type(&t.ty))
@@ -70,6 +70,9 @@ impl Machine<'_> {
                 s,
                 "文字配列の型には Vec<char> または &[char] を指定してください",
             ));
+        }
+        if char_slice {
+            shape = Shape::SharedChars;
         }
         if matches!(expr, Expr::Path(_))
             && !fixed
@@ -169,12 +172,9 @@ impl Machine<'_> {
                         self.unpack_items(pattern, &values, matches!(kind, Shape::RefTuple(_)))?;
                         continue;
                     }
-                    let (name, variable) = self.prepare_local(&l.pat, &init.expr, s)?;
-                    let shared = variable.shape == Shape::Chars
-                        && matches!(variable.value, Value::Array(_))
-                        && (matches!(&l.pat,Pat::Type(t) if char_slice_type(&t.ty))
-                            || self.shared_slice_expr(&init.expr));
-                    if shared {
+                    let (name, mut variable) = self.prepare_local(&l.pat, &init.expr, s)?;
+                    if variable.shape == Shape::SharedChars {
+                        variable.shape = Shape::Chars;
                         self.bind_local(name.clone(), variable, s)?;
                         self.frames.last_mut().unwrap().shared_slices.insert(name);
                     } else {
@@ -429,14 +429,6 @@ impl Machine<'_> {
         }
         Ok(())
     }
-    fn shared_slice_expr(&self, expr: &Expr) -> bool {
-        match expr {
-            Expr::Reference(r) => r.mutability.is_none(),
-            Expr::Path(_) => ident(expr).is_ok_and(|n| self.is_shared_slice(&n)),
-            Expr::Paren(p) => self.shared_slice_expr(&p.expr),
-            _ => false,
-        }
-    }
     fn assign(&mut self, left: &Expr, right: &Expr, op: Option<&BinOp>) -> Result<()> {
         let s = left.span();
         if op.is_none() {
@@ -603,11 +595,14 @@ impl Machine<'_> {
                 value = Value::Int(math(op, a, b, s)?);
                 self.pending.operands = Some([a, b]);
             }
-            if self.is_shared_slice(&name)
-                && (!self.shared_slice_expr(right) || rhs_shape != Shape::Chars)
-            {
-                return Err(err(s, "文字の共有スライスが必要です"));
+            if self.is_shared_slice(&name) != (rhs_shape == Shape::SharedChars) {
+                return Err(err(s, "文字の共有スライスと所有する配列は区別してください"));
             }
+            let rhs_shape = if rhs_shape == Shape::SharedChars {
+                Shape::Chars
+            } else {
+                rhs_shape
+            };
             let var = self.writable_binding(&name, s)?;
             match (&var.shape, &rhs_shape) {
                 (Shape::TupleVec(w), Shape::TupleVec(other)) if w == other => (),

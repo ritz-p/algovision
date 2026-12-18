@@ -364,12 +364,17 @@ impl Machine<'_> {
                     return Err(err(s, "削除位置が配列の範囲外です"));
                 }
                 let value = a.remove(index);
+                let removed = if var.shape == Shape::Chars {
+                    eval::character(value, s)?
+                } else {
+                    Value::Int(value)
+                };
                 self.emit_with_address(
                     s,
                     Action::ArrayRemove { name, index, value },
                     Some(address),
                 )?;
-                Ok(Value::Int(value))
+                Ok(removed)
             }
             _ => Err(err(s, "remove は一次元 Vec 専用です")),
         }

@@ -660,6 +660,7 @@ impl Machine<'_> {
                     | Shape::TupleDeque(_)
                     | Shape::TupleVec(_)
                     | Shape::CharOption
+                    | Shape::RefCharOption
                     | Shape::RefTupleOption(_)
                     | Shape::TupleOption(_)
                     | Shape::Bools
@@ -717,6 +718,21 @@ impl Machine<'_> {
             Expr::Paren(p) => self.eval_into(&p.expr, hint, shape),
             Expr::Unary(u) => match u.op {
                 syn::UnOp::Deref(_) => match &*u.expr {
+                    Expr::Unary(v)
+                        if matches!(v.op, syn::UnOp::Deref(_))
+                            && self.variable(&ident(&v.expr)?, s)?.shape == Shape::DoubleRef =>
+                    {
+                        self.eval(&v.expr)
+                    }
+                    Expr::Path(_)
+                        if self.variable(&ident(&u.expr)?, s)?.shape == Shape::DoubleRef =>
+                    {
+                        let value = self.eval(&u.expr)?;
+                        if let Some(dest) = shape {
+                            *dest = Shape::Reference;
+                        }
+                        Ok(value)
+                    }
                     Expr::Path(_)
                         if matches!(
                             self.variable(&ident(&u.expr)?, s)?.shape,
@@ -832,7 +848,7 @@ impl Machine<'_> {
                 if let Some(dest) = shape {
                     if self.is_shared_slice(&name) {
                         *dest = Shape::SharedChars;
-                    } else if var.shape != Shape::Reference {
+                    } else if !matches!(var.shape, Shape::Reference | Shape::DoubleRef) {
                         *dest = var.shape.clone();
                     }
                 }

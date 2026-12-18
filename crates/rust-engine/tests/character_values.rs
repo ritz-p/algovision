@@ -369,3 +369,85 @@ fn character_options_match_literals_ranges_and_alternatives() {
     );
     assert!(execute("fn main(){let v=match Some('a'){Some(97)=>1,_=>0};}").is_err());
 }
+
+#[test]
+fn predicate_iterators_preserve_chars_and_reference_depth() {
+    check(
+        r#"fn main(){
+        let s=vec!['a','b','猫'];let v=s[..].to_vec();let p=&s[..];
+        let any=v.iter().any(|&c|(c as u32)==97);
+        let all=p.iter().all(|c|*c!='z');
+        let found=v.iter().find(|c|**c=='猫');let ch=found.unwrap();
+        let copied=v.iter().copied().find(|&c|c=='b').unwrap();
+        let miss=v.iter().find(|&&c|c=='z');
+        println!("{any} {all} {} {copied} {miss:?}",*ch);
+    }"#,
+        "",
+        "true true 猫 b None\n",
+    );
+    assert!(execute("fn main(){let v=vec!['a'];let t=v.iter().any(|&c|c==97);}").is_err());
+}
+
+#[test]
+fn character_option_events_keep_their_type_even_when_empty() {
+    let src = r#"fn main(){
+        let mut opt="猫".chars().nth(0);opt=None;opt=Some('🦀');
+        let absent="".chars().nth(0);let n=Some(29483);
+    }"#;
+    let events = serde_json::to_value(execute(src).unwrap()).unwrap();
+    let entries: Vec<_> = events
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "VariableDeclared" || e["kind"] == "VariableChanged")
+        .map(|e| {
+            (
+                e["name"].as_str().unwrap(),
+                e["value"].as_str().unwrap(),
+                e["layout"].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        entries,
+        vec![
+            ("opt", "Some('猫')", Some("charOption")),
+            ("opt", "None", Some("charOption")),
+            ("opt", "Some('🦀')", Some("charOption")),
+            ("absent", "None", Some("charOption")),
+            ("n", "Some(29483)", None),
+        ]
+    );
+}
+
+#[test]
+fn declared_empty_character_options_retain_layout_in_profile_and_trace() {
+    let src = r#"fn main(){
+        let mut opt:Option<char>=None;opt=Some('猫');
+        let r:Option<&char>=None;
+    }"#;
+    let events = execute(src).unwrap();
+    let decl = events
+        .iter()
+        .find(|e| matches!(&e.action,Action::VariableDeclared{name,..} if name=="opt"))
+        .unwrap();
+    assert_eq!(decl.layout.as_deref(), Some("charOption"));
+    let reference = events
+        .iter()
+        .find(|e| matches!(&e.action,Action::VariableDeclared{name,..} if name=="r"))
+        .unwrap();
+    assert_eq!(reference.layout.as_deref(), Some("refCharOption"));
+    let report = run_profile(
+        src,
+        "",
+        rust_engine::Config {
+            light: true,
+            at: reference.step,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(report
+        .scalars
+        .contains(&("opt".into(), "Some('猫')".into())));
+}

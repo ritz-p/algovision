@@ -35,9 +35,8 @@ impl Machine<'_> {
                 if let Some(&ch) = locals.get(&id.to_string()) {
                     return ch;
                 }
-                self.variable(&id.to_string(), expr.span()).is_ok_and(|v| {
-                    v.shape == Shape::CharOption || matches!(v.value, Value::Character(_))
-                })
+                self.variable(&id.to_string(), expr.span())
+                    .is_ok_and(|v| v.shape.char_option() || matches!(v.value, Value::Character(_)))
             }),
             Expr::Paren(p) => is_char(&p.expr),
             Expr::Block(b) => tail(&b.block),
@@ -116,25 +115,42 @@ impl Machine<'_> {
             return Err(err(s, "引数 1 個のクロージャを指定してください"));
         }
         let op = m.method.to_string();
-        let invoke = |vm: &mut Self, x: Value| -> Result<(Value, Shape)> {
-            vm.push_binding(&c.inputs[0], x)?;
-            let value = vm.eval_shaped(&c.body)?;
-            vm.leave_binding(c.body.span())?;
-            Ok(value)
-        };
         if matches!(op.as_str(), "all" | "any" | "find") {
             let extra::Iteration {
                 name,
                 indices,
                 indexed,
+                borrowed,
                 ..
-            } = self.iterator(&m.receiver)?;
+            } = self.iteration(&m.receiver, true)?;
             if indexed {
                 return Err(err(s, "添字付き反復は未対応です"));
             }
+            if !matches!(&self.variable(&name, s)?.value, Value::Array(_))
+                || self.variable(&name, s)?.shape.tuple_width().is_some()
+            {
+                return Err(err(s, "一次元配列が必要です"));
+            }
+            if let (Some(out), "find") = (dest, op.as_str()) {
+                *out = match self.variable(&name, s)?.shape {
+                    Shape::Chars => {
+                        if borrowed {
+                            Shape::RefCharOption
+                        } else {
+                            Shape::CharOption
+                        }
+                    }
+                    _ if borrowed => Shape::RefOption,
+                    _ => Shape::Plain,
+                };
+            }
             for i in indices {
                 let x = self.iter_read(&name, i, s)?;
-                let (Value::Bool(test), _) = invoke(self, Value::Int(x))? else {
+                let value = self.item_value(&name, x, s)?;
+                self.closure_item(&c.inputs[0], value, borrowed, op == "find")?;
+                let result = self.eval(&c.body)?;
+                self.leave_binding(c.body.span())?;
+                let Value::Bool(test) = result else {
                     return Err(err(s, "条件には bool が必要です"));
                 };
                 self.emit(c.body.span(), Action::ConditionEvaluated { result: test })?;
@@ -156,14 +172,18 @@ impl Machine<'_> {
             (Value::Optional(Some(x)) | Value::Outcome(Ok(x)), "map" | "and_then")
             | (Value::Outcome(Err(x)), "map_err") => *x,
             (Value::Optional(None), "map" | "and_then") => {
-                let param = match &c.inputs[0] {
+                let pattern = match &c.inputs[0] {
+                    Pat::Reference(r) => &*r.pat,
+                    p => p,
+                };
+                let param = match pattern {
                     Pat::Ident(p) => Some(&p.ident),
                     _ => None,
                 };
                 if let Some(dest) = dest {
                     let mut scope = HashMap::new();
                     if let Some(name) = param {
-                        scope.insert(name.to_string(), kind == Shape::CharOption);
+                        scope.insert(name.to_string(), kind.char_option());
                     }
                     if self.returns_char(&c.body, &scope) {
                         *dest = Shape::CharOption;
@@ -176,12 +196,14 @@ impl Machine<'_> {
             }
             _ => return Err(err(s, "Option / Result の種類を確認してください")),
         };
-        let item = if kind == Shape::CharOption {
-            eval::character(x, s)?
-        } else {
-            Value::Int(x)
+        let item = match kind {
+            Shape::CharOption | Shape::RefCharOption => eval::character(x, s)?,
+            _ => Value::Int(x),
         };
-        let (out, output_kind) = invoke(self, item)?;
+        let borrowed = kind.borrowed_option();
+        self.closure_item(&c.inputs[0], item, borrowed, false)?;
+        let (out, output_kind) = self.eval_shaped(&c.body)?;
+        self.leave_binding(c.body.span())?;
         if let Some(dest) = dest {
             if op == "and_then" {
                 *dest = output_kind;
@@ -200,6 +222,33 @@ impl Machine<'_> {
             | (Value::Outcome(_), "and_then", y @ Value::Outcome(_)) => Ok(y),
             _ => Err(err(s, "クロージャの戻り値を確認してください")),
         }
+    }
+    fn item_value(&self, name: &str, x: i128, s: Span) -> Result<Value> {
+        Ok(match self.variable(name, s)?.shape {
+            Shape::Chars => eval::character(x, s)?,
+            _ => Value::Int(x),
+        })
+    }
+    fn closure_item(
+        &mut self,
+        mut p: &Pat,
+        value: Value,
+        borrowed: bool,
+        predicate: bool,
+    ) -> Result<()> {
+        let mut refs = usize::from(borrowed) + usize::from(predicate);
+        while let Pat::Reference(r) = p {
+            refs = refs
+                .checked_sub(1)
+                .ok_or_else(|| err(p.span(), "参照の数が合いません"))?;
+            p = &r.pat;
+        }
+        let kind = match refs {
+            0 => Shape::Plain,
+            1 => Shape::Reference,
+            _ => Shape::DoubleRef,
+        };
+        self.push_shaped_item(p, value, kind)
     }
     pub(super) fn push_binding(&mut self, p: &Pat, value: Value) -> Result<()> {
         self.push_item(p, value, false)

@@ -126,8 +126,11 @@ pub(super) fn vector_cells(c: &Composite, expected: &Shape) -> Option<Vec<i128>>
         })
         .collect()
 }
-pub(super) fn normalize_set(value: Value, kind: &Shape) -> Value {
+pub(super) fn normalize_item(value: Value, kind: &Shape) -> Value {
     match (value, kind) {
+        (Value::Array(a), Shape::Tuple(_) | Shape::RefTuple(_)) => {
+            group(Form::Tuple, a.into_iter().map(Value::Int).collect())
+        }
         (Value::Array(a), Shape::Set) => group(Form::Set, a.into_iter().map(Value::Int).collect()),
         (v, _) => v,
     }
@@ -137,9 +140,6 @@ impl Machine<'_> {
     pub(super) fn typed_value(&mut self, e: &Expr) -> Result<Value> {
         let (value, kind) = self.initializer(e)?;
         Ok(match (value, kind) {
-            (Value::Array(a), Shape::Tuple(_) | Shape::RefTuple(_)) => {
-                group(Form::Tuple, a.into_iter().map(Value::Int).collect())
-            }
             // Nested values have no separate Shape field, so preserve their scalar tags here.
             (Value::Array(a), Shape::Chars) => group(
                 Form::Vector,
@@ -151,7 +151,7 @@ impl Machine<'_> {
                 Form::Vector,
                 a.into_iter().map(|x| Value::Bool(x != 0)).collect(),
             ),
-            (v, kind) => normalize_set(v, &kind),
+            (v, kind) => normalize_item(v, &kind),
         })
     }
     pub(super) fn tuple_value(&mut self, t: &syn::ExprTuple) -> Result<(Value, Shape)> {

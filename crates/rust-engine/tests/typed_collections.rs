@@ -383,3 +383,35 @@ fn mixed_queue_iterator_maps_borrowed_tuple_fields_in_order() {
         "3 2 1 2\n",
     );
 }
+
+#[test]
+fn first_composite_map_insertion_returns_a_typed_empty_option() {
+    check(
+        r#"use std::collections::HashMap;fn main(){
+        let mut m=HashMap::new();let mut old=m.insert('a',1);
+        println!("{} {}",old.is_none(),m.len());
+        old=m.insert('a',2);println!("{} {}",old.unwrap(),m.len());
+        let mut chars=HashMap::new();let first=chars.insert(1,'猫');
+        println!("{} {}",first.unwrap_or('?'),chars.insert(1,'b').unwrap());
+    }"#,
+        "",
+        "true 1\n1 1\n? 猫\n",
+    );
+}
+
+#[test]
+fn integer_tuples_from_collections_compare_with_ordinary_tuples() {
+    check(
+        r#"use std::collections::HashSet;fn main(){
+        let mut s=HashSet::new();s.insert((1,2));
+        let expected=(1,2);
+        for p in s{
+            println!("{} {} {} {}",p==(1,2),expected==p,p!=(2,1),(1,2)!=p);
+        }
+        println!("{} {}",expected==(1,2),expected<(2,1));
+    }"#,
+        "",
+        "true true true false\ntrue true\n",
+    );
+    assert!(execute("use std::collections::HashSet;fn main(){let mut s=HashSet::new();s.insert((1,2));for p in s{let wrong=p==vec![1,2];}}").is_err());
+}

@@ -97,12 +97,9 @@ function* updates(events: Event[]) {
       [a[e.left], a[e.right]] = [a[e.right], a[e.left]];
       yield* one(e, cell(e.left), a[e.left]);
       yield* one(e, cell(e.right), a[e.right]);
-    } else if (e.kind === "ArrayCreated" || Array.isArray(e.value)) {
-      const data = Array.isArray(e.value)
-        ? e.value
-        : e.kind === "ArrayCreated" && !Array.isArray(e.value)
-          ? e.value.data
-          : [];
+    } else if (typeof e.value === "object") {
+      const data = Array.isArray(e.value) ? e.value : e.value.data;
+      if (!Array.isArray(e.value)) b.cols = e.value.cols;
       b.data = data.slice();
       yield* one(e, e.name + ".len", data.length);
       for (const [i, x] of data.entries()) yield* one(e, cell(i), x);

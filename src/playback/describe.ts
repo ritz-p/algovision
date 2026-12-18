@@ -107,6 +107,8 @@ export function detail(e: Event) {
       );
     case "VariableDeclared":
     case "VariableChanged":
+      if (e.layout === "bool" && Array.isArray(e.value))
+        return e.name + " = [" + e.value.map(Boolean).join(", ") + "]";
       if (sequenceType(e.layout) && Array.isArray(e.value))
         return (
           e.name +

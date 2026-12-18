@@ -148,20 +148,24 @@ export function apply(s: State, e: Event) {
         arg: undefined,
       };
       if (e.kind === "VariableChanged") {
-        next.value = e.value;
+        const { value, cols } = decodeValue(e.value);
+        next.value = value;
+        if (cols !== undefined) next.cols = cols;
         next.movedTo = undefined;
         next.type = sequenceType(e.layout) ?? next.type;
         if (sequenceType(e.layout)) next.cols = undefined;
         if (e.layout === "chars") next.type = "Vec<char>";
+        if (e.layout === "bool") next.type = "Vec<bool>";
         if (e.layout === "boolRows") next.type = "Vec<Vec<bool>>";
         if (e.layout === "charRows") next.type = "Vec<Vec<char>>";
         if (e.layout === "weighted") next.type = weightedRows;
         if (e.layout === "minPairs")
           next.type = "BinaryHeap<Reverse<(int,int)>>";
         if (e.row_offsets) next.rowOffsets = e.row_offsets;
-        if (Array.isArray(e.value))
-          next.cells = e.value.map((_, index) => ({ step: e.step, index }));
-        if (Array.isArray(e.value)) next.keys = e.value.map((_, i) => i);
+        if (Array.isArray(value)) {
+          next.cells = value.map((_, index) => ({ step: e.step, index }));
+          next.keys = value.map((_, i) => i);
+        }
         s.writes++;
       } else if (Array.isArray(old.value) && old.keys) {
         if (e.kind === "ArrayWrite" && !old.value.length) {

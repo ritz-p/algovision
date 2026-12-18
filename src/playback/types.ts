@@ -53,7 +53,7 @@ type Action =
   | { kind: "LoopStarted"; depth: number }
   | { kind: "ConditionEvaluated"; result: boolean }
   | { kind: "VariableDeclared"; name: string; value: Value }
-  | { kind: "VariableChanged"; name: string; value: Value }
+  | { kind: "VariableChanged"; name: string; value: TraceValue }
   | {
       kind: "ArrayCreated";
       name: string;

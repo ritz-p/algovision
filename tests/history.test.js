@@ -1,3 +1,4 @@
+import { title as originTitle } from "../src/inspector/flow";
 import { variableText, previousText } from "../src/playback/types";
 import { countAt } from "../src/playback/calls";
 import { stops } from "../src/playback/focus";
@@ -179,5 +180,55 @@ describe("関数の二次元配列", () => {
     const entry = events.find((e) => e.kind === "FunctionEntered");
     expect(variableText(h.at(entry.step).vars[0])).toBe("[[], []]");
     expect(variableText(h.at(events.length).vars[0])).toBe("[[], [true]]");
+  });
+});
+
+describe("関数から可変参照を書き戻すときの再生", () => {
+  it("行列の列数とセルの由来を更新し、次の代入と巻き戻しに使う", () => {
+    const events = execute(
+      `fn mark(g:&mut Vec<Vec<usize>>){g[0][0]=7;}fn main(){let mut g=vec![vec![1,2],vec![3,4]];mark(&mut g);g[1][1]=9;println!("{g:?}");}`,
+    );
+    const h = new History(events);
+    const write = events.find(
+      (e) => e.kind === "VariableChanged" && e.name === "g",
+    );
+    const g = h.at(write.step).vars[0];
+    expect(g).toMatchObject({
+      name: "g",
+      value: [7, 2, 3, 4],
+      cols: 2,
+      keys: [0, 1, 2, 3],
+    });
+    expect(g.cells).toEqual(
+      [0, 1, 2, 3].map((index) => ({ step: write.step, index })),
+    );
+    expect(previousText(g)).toBe("[[1, 2], [3, 4]]");
+    expect(originTitle(h, { step: write.step, index: 3 })).toBe("g[1][1] = 4");
+    expect(variableText(g)).toBe("[[7, 2], [3, 4]]");
+    expect(variableText(h.at(events.length).vars[0])).toBe("[[7, 2], [3, 9]]");
+    expect(h.at(write.step).vars[0]).toEqual(g);
+  });
+  it("空のベクタから推論した真偽値の型を呼び出し元に引き継ぐ", () => {
+    const events = execute(
+      `fn add(v:&mut Vec<bool>){v.push(true);}fn main(){let mut v=vec![];add(&mut v);v.push(false);println!("{v:?}");}`,
+    );
+    const h = new History(events);
+    const write = events.find(
+      (e) => e.kind === "VariableChanged" && e.name === "v",
+    );
+    expect(h.at(write.step).vars[0].type).toBe("Vec<bool>");
+    expect(detail(write)).toBe("v = [true]");
+    expect(originTitle(h, { step: write.step, index: 0 })).toBe("v[0] = true");
+    expect(variableText(h.at(events.length).vars[0])).toBe("[true, false]");
+    expect(variableText(h.at(write.step).vars[0])).toBe("[true]");
+  });
+  it("真偽値の行列を一次元ベクタと区別する", () => {
+    const events = execute(
+      `fn mark(g:&mut Vec<Vec<bool>>){g[0][1]=true;}fn main(){let mut g=vec![vec![false,false],vec![false,false]];mark(&mut g);println!("{g:?}");}`,
+    );
+    const h = new History(events);
+    const g = h.at(events.length).vars[0];
+    expect(g.type).toBe("Vec<Vec<bool>>");
+    expect(variableText(g)).toBe("[[false, true], [false, false]]");
   });
 });

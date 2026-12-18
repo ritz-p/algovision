@@ -279,6 +279,17 @@ impl Machine<'_> {
                 }
                 _ if char_cell => Some("chars".into()),
                 Action::VariableChanged { name, .. } => match self.variable(name, s)?.shape {
+                    Shape::Bools
+                        if matches!(
+                            &a,
+                            Action::VariableChanged {
+                                value: Value::Array(_),
+                                ..
+                            }
+                        ) =>
+                    {
+                        Some("bool".into())
+                    }
                     Shape::Chars
                         if matches!(
                             &a,

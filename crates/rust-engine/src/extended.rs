@@ -539,7 +539,7 @@ impl Machine<'_> {
                 if let Some(values) = pair.take() {
                     self.push_pair(&c.inputs[0], values)?;
                 } else if let Some(values) = row.take() {
-                    self.bind_elements(&c.inputs[0], &values, true)?;
+                    self.bind_elements(&c.inputs[0], &values, true, borrowed)?;
                 } else {
                     let value = if typed_item {
                         self.item_value(&name, x, s)?

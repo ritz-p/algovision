@@ -100,8 +100,10 @@ impl Machine<'_> {
             *shape = Shape::Chars;
             return Ok(Value::Int(c as i128));
         }
-        if matches!(kind, Shape::Bools | Shape::Chars) {
-            *shape = kind;
+        match kind {
+            Shape::Bools | Shape::Chars => *shape = kind,
+            Shape::Tuple(_) | Shape::RefTuple(_) => *shape = Shape::Tuples,
+            _ => (),
         }
         if let Value::Array(row) = &value {
             if let Some(source) = flow::binding_source(expr) {

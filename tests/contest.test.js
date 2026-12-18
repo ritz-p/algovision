@@ -461,3 +461,12 @@ it("文字配列の代入から再生と巻き戻しで文字型を保持する"
   expect(variableText(at(change.step))).toContain("猫");
   expect(at(change.step - 1).value).toEqual([]);
 });
+
+it("空の Vec への insert で文字と真偽値を表示する", () => {
+  const events = trace(
+    "fn main(){let mut v=Vec::with_capacity(2);v.insert(0,'猫');let mut b=vec![];b.insert(0,true);}",
+  );
+  const vars = new History(events).at(events.length).vars;
+  expect(variableText(vars.find((v) => v.name === "v"))).toContain("猫");
+  expect(variableText(vars.find((v) => v.name === "b"))).toContain("true");
+});

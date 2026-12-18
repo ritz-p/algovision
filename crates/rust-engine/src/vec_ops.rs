@@ -64,16 +64,23 @@ impl Machine<'_> {
         let Value::Array(data) = &mut v.value else {
             return Err(err(s, "Vec が必要です"));
         };
+        let len = data.len();
+        if index > len || len >= limit {
+            return Err(err(s, "挿入位置または配列の上限を確認してください"));
+        }
+        if len == 0 && v.shape == Shape::Plain {
+            v.shape = match item {
+                Value::Character(_) => Shape::Chars,
+                Value::Bool(_) => Shape::Bools,
+                _ => Shape::Plain,
+            };
+        }
         let value = match (&v.shape, item) {
             (Shape::Plain | Shape::Reference, Value::Int(i)) => i,
             (Shape::Chars, Value::Character(c)) => c as i128,
             (Shape::Bools, Value::Bool(b)) => i128::from(b),
             _ => return Err(err(s, "挿入する型が異なります")),
         };
-        let len = data.len();
-        if index > len || len >= limit {
-            return Err(err(s, "挿入位置または配列の上限を確認してください"));
-        }
         data.push(value);
         self.emit(
             s,

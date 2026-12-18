@@ -97,3 +97,44 @@ fn row_adapters_keep_their_order() {
         "b\n海犬\n",
     );
 }
+
+#[test]
+fn tuple_map_preserves_the_borrowing_mode() {
+    check(
+        r#"fn main(){
+    let t=vec![(3,2)];
+    let a=t.iter().map(|p|if *p==(3,2){1}else{0}).collect::<Vec<_>>();
+    let b=t.iter().map(|(x,y)|*x+*y).sum::<usize>();
+    let c=t.into_iter().map(|p|p.0).sum::<usize>();
+    println!("{a:?} {b} {c}");
+}"#,
+        "",
+        "[1] 5 3\n",
+    );
+}
+#[test]
+fn mixed_tuple_expressions_and_boolean_join() {
+    check(
+        r#"fn pair()->(usize,usize){(5,6)}
+fn main(){
+    let p=(1,2);let t=vec![p,(3,4),pair()];
+    let a=[[true,false]];
+    println!("{} {} {} {}",t[0].0,t[1].1,t[2].0,a[0].iter().join(","));
+}"#,
+        "",
+        "1 4 5 true,false\n",
+    );
+}
+#[test]
+fn insert_establishes_the_element_type() {
+    check(
+        r#"fn main(){
+    let mut v=Vec::with_capacity(2);v.insert(0,'a');v.insert(0,'猫');
+    let mut b=vec![];b.insert(0,true);b.insert(1,false);
+    println!("{} {} {} {}",v[0],v[1],b[0],b[1]);
+}"#,
+        "",
+        "猫 a true false\n",
+    );
+    assert!(execute("fn main(){let mut v=vec![];v.insert(0,'x');v.insert(0,1);}").is_err());
+}

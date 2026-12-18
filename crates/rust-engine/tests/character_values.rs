@@ -93,3 +93,21 @@ fn string_collection_uses_utf8_bytes_not_array_cells() {
     check(vec_src, &"a".repeat(1024), "1024\n");
     assert!(execute_with_input(vec_src, &"a".repeat(1025)).is_err());
 }
+
+#[test]
+fn annotated_character_slices_keep_their_element_type() {
+    check(
+        r#"fn main(){
+    let s=vec!['a','猫','🦀'];
+    let part:&[char]=&s[0..1];
+    let tail:&[char]=&s[1..];
+    println!("{} {}",part[0],tail.iter().rev().collect::<String>());
+}"#,
+        "",
+        "a 🦀猫\n",
+    );
+    assert!(execute("fn main(){let s=vec!['a'];let part:&[usize]=&s[..];}").is_err());
+    assert!(
+        execute("fn main(){let s=vec!['a'];let mut part:&[char]=&s[..];part.push('b');}").is_err()
+    );
+}

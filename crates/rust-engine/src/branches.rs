@@ -194,6 +194,13 @@ impl Machine<'_> {
                     true
                 }
                 (p @ (Pat::Range(_) | Pat::Or(_)), Value::Int(x)) => self.integer_pattern(p, *x)?,
+                (p @ Pat::Ident(_), Value::Character(ch)) => {
+                    bind.push((binding(p)?, *ch as i128));
+                    true
+                }
+                (p @ (Pat::Lit(_) | Pat::Range(_) | Pat::Or(_)), Value::Character(ch)) => {
+                    self.scalar_pattern(p, *ch as i128, true)?
+                }
                 (Pat::Lit(l), _) => self.eval(&Expr::Lit(l.clone()))? == subject,
                 (Pat::Ident(id), Value::SomeTuple(_)) if id.ident == "None" => false,
                 (Pat::TupleStruct(t), Value::SomeTuple(row))
@@ -292,14 +299,18 @@ impl Machine<'_> {
                 self.declare(
                     name,
                     Variable {
-                        value: if subject_kind.char_option() {
+                        value: if subject_kind.char_option()
+                            || matches!(subject, Value::Character(_))
+                        {
                             eval::character(x, s)?
                         } else {
                             Value::Int(x)
                         },
                         mutable,
                         fixed: false,
-                        shape: if ref_binding {
+                        shape: if matches!(subject, Value::Character(_)) {
+                            subject_kind.clone()
+                        } else if ref_binding {
                             Shape::Reference
                         } else {
                             Shape::Plain

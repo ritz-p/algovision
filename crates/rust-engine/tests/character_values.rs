@@ -582,3 +582,18 @@ fn character_predicates_switch_to_numbers_after_mapping() {
         "99 195 29483 3\n",
     );
 }
+
+#[test]
+fn filter_map_can_keep_characters_until_the_numeric_map() {
+    check(
+        r#"fn main(){
+        let v=vec!['a','b'];
+        let n=v.iter().filter_map(|&c|Some(c)).map(|c|c as u32).sum::<u32>();
+        let m=v.iter().filter_map(|c|Some(c)).map(|c|*c as u32).sum::<u32>();
+        let hi=v.iter().filter_map(|&c|Some(c)).max().unwrap();
+        println!("{n} {m} {hi}");
+    }"#,
+        "",
+        "195 195 b\n",
+    );
+}

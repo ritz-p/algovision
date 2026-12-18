@@ -230,3 +230,58 @@ fn owned_character_slice_copies_can_pop_without_changing_the_source() {
     assert!(execute("fn main(){let s=vec!['a'];let mut v=&s[..];v.pop();}").is_err());
     assert!(execute("fn main(){let mut a=['a'];a.pop();}").is_err());
 }
+
+#[test]
+fn owned_character_slice_copies_remove_characters_by_index() {
+    check(
+        r#"fn main(){
+        let s=vec!['a','猫','🦀'];let mut v=s[..].to_vec();
+        v.remove(0);let removed=v.remove(1);
+        println!("{} {} {} {}",v.len(),v[0],removed,s.len());
+    }"#,
+        "",
+        "1 猫 🦀 3\n",
+    );
+    assert!(execute("fn main(){let s=vec!['a'];let mut p=&s[..];p.remove(0);}").is_err());
+    assert!(execute("fn main(){let mut v=['a'];v.remove(0);}").is_err());
+    assert!(execute("fn main(){let mut v=vec!['a'];v.remove(1);}").is_err());
+}
+
+#[test]
+fn selected_match_arm_preserves_character_slice_borrows() {
+    check(
+        r#"fn main(){
+        let s=vec!['猫','b'];let mut p=&s[..1];
+        p=match 0 {0=>&s[..],_=>&s[..1]};
+        println!("{} {}",p.len(),p[0]);
+        p=match 1 {0=>&s[20..],_=>{&s[1..]}};
+        println!("{} {}",p.len(),p[0]);
+    }"#,
+        "",
+        "2 猫\n1 b\n",
+    );
+    assert!(
+        execute("fn main(){let s=vec!['a'];let mut p=match 0{_=>&s[..]};p.remove(0);}").is_err()
+    );
+    assert!(
+        execute("fn main(){let s=vec!['a'];let mut p=&s[..];p=match 0{_=>s[..].to_vec()};}")
+            .is_err()
+    );
+}
+
+#[test]
+fn cloning_character_options_preserves_present_and_missing_values() {
+    check(
+        r#"fn main(){
+        let opt="猫".chars().nth(0);let copied=opt.clone();
+        let missing="".chars().nth(0);let empty=missing.clone();
+        println!("{} {} {}",copied.unwrap(),opt.unwrap(),empty.unwrap_or('?'));
+    }"#,
+        "",
+        "猫 猫 ?\n",
+    );
+    assert!(execute(
+        r#"fn main(){let opt="".chars().nth(0);let c=opt.clone();let n=c.unwrap_or(1);}"#
+    )
+    .is_err());
+}

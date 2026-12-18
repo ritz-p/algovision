@@ -211,6 +211,29 @@ impl Machine<'_> {
         }
         Ok((value, shape))
     }
+    pub(super) fn branch_value(
+        &mut self,
+        tail: &Expr,
+        hint: Option<&str>,
+        shape: Option<&mut Shape>,
+    ) -> Result<Value> {
+        // Keep the same constructor semantics as a direct let binding.
+        // In scalar contexts (e.g. input parsing), retain the type hint.
+        let v = if let Some(dest) = shape {
+            let (value, selected_shape) = self.initializer_with_hint(tail, hint)?;
+            *dest = selected_shape;
+            value
+        } else {
+            self.eval_with_hint(tail, hint)?
+        };
+        // Resolve the selected binding while its local writers are still in scope.
+        if matches!(v, Value::Array(_) | Value::Matrix { .. }) {
+            if let Some(path) = flow::binding_source(tail) {
+                self.capture_row(&ident(path)?);
+            }
+        }
+        Ok(v)
+    }
     fn if_value(
         &mut self,
         branch: &syn::ExprIf,
@@ -249,21 +272,7 @@ impl Machine<'_> {
             self.pending = Inputs::default();
             self.emit(tail.span(), Action::LineExecuted)?;
             self.pending = flow::expression(tail);
-            // Keep the same constructor semantics as a direct let binding.
-            // In scalar contexts (e.g. input parsing), retain the type hint.
-            let v = if let Some(dest) = shape {
-                let (value, selected_shape) = self.initializer_with_hint(tail, hint)?;
-                *dest = selected_shape;
-                value
-            } else {
-                self.eval_with_hint(tail, hint)?
-            };
-            // Resolve the selected binding while its local writers are still in scope.
-            if matches!(v, Value::Array(_) | Value::Matrix { .. }) {
-                if let Some(path) = flow::binding_source(tail) {
-                    self.capture_row(&ident(path)?);
-                }
-            }
+            let v = self.branch_value(tail, hint, shape)?;
             if !prefix.is_empty() {
                 self.leave_binding(b.brace_token.span.close())?;
             }
@@ -645,6 +654,7 @@ impl Machine<'_> {
                     | Shape::OrderedSet(_)
                     | Shape::TupleDeque(_)
                     | Shape::TupleVec(_)
+                    | Shape::CharOption
                     | Shape::RefTupleOption(_)
                     | Shape::TupleOption(_)
                     | Shape::Bools
@@ -755,7 +765,9 @@ impl Machine<'_> {
                 _ => Err(err(s, "未対応の単項演算です")),
             },
             Expr::Binary(b) => self.binary(b),
-            Expr::Match(m) => self.choose(m, None)?.ok_or_else(|| err(s, "値が必要です")),
+            Expr::Match(m) => self
+                .choose(m, None, hint, shape)?
+                .ok_or_else(|| err(s, "値が必要です")),
             Expr::Path(p) if p.path.is_ident("None") => Ok(Value::Optional(None)),
             Expr::Call(c) if matches!(&*c.func,Expr::Path(p) if p.path.is_ident("Some")||p.path.is_ident("Ok")||p.path.is_ident("Err")) =>
             {

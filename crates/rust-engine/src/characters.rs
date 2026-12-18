@@ -50,6 +50,39 @@ impl Machine<'_> {
         Ok(None)
     }
 
+    fn string_target(m: &syn::ExprMethodCall, hint: Option<&str>) -> Result<bool> {
+        let s = m.span();
+        let string = if let Some(args) = &m.turbofish {
+            match args.args.first() {
+                Some(syn::GenericArgument::Type(syn::Type::Path(t)))
+                    if t.path.is_ident("String") =>
+                {
+                    true
+                }
+                Some(syn::GenericArgument::Type(t)) if eval::char_vec_type(t) => false,
+                _ => {
+                    return Err(err(
+                        s,
+                        "文字の収集先には String または Vec<char> を指定してください",
+                    ))
+                }
+            }
+        } else {
+            hint == Some("String")
+        };
+        Ok(string)
+    }
+    fn checked_text(&self, text: String, s: Span) -> Result<Option<Value>> {
+        let limit = if self.profile.is_some() {
+            1024 * 1024
+        } else {
+            MAX_STDIN
+        };
+        if text.len() > limit {
+            return Err(err(s, "文字列の上限を超えました"));
+        }
+        Ok(Some(Value::Text(text)))
+    }
     fn collect_characters(
         &mut self,
         m: &syn::ExprMethodCall,
@@ -86,6 +119,17 @@ impl Machine<'_> {
                 iter = &t.receiver;
             }
             let text = self.chars(c)?;
+            if Self::string_target(m, hint)? {
+                // Reversal preserves UTF-8 byte length. No array of integer cells is needed.
+                return self.checked_text(
+                    if reverse {
+                        text.chars().rev().collect()
+                    } else {
+                        text
+                    },
+                    s,
+                );
+            }
             data.extend(text.chars().take(self.array_limit() + 1).map(|c| c as i128));
             if reverse {
                 data.reverse();
@@ -110,34 +154,17 @@ impl Machine<'_> {
             }
             self.pending.cells = cells;
         }
-        if data.len() > self.array_limit() {
-            return Err(err(s, "文字配列の上限を超えました"));
-        }
-        let string = if let Some(args) = &m.turbofish {
-            match args.args.first() {
-                Some(syn::GenericArgument::Type(syn::Type::Path(t)))
-                    if t.path.is_ident("String") =>
-                {
-                    true
-                }
-                Some(syn::GenericArgument::Type(t)) if eval::char_vec_type(t) => false,
-                _ => {
-                    return Err(err(
-                        s,
-                        "文字の収集先には String または Vec<char> を指定してください",
-                    ))
-                }
-            }
-        } else {
-            hint == Some("String")
-        };
+        let string = Self::string_target(m, hint)?;
         if string {
             for inputs in std::mem::take(&mut self.pending.cells) {
                 for origin in inputs {
                     self.add_origin(origin);
                 }
             }
-            return Ok(Some(Value::Text(segments::text(&data))));
+            return self.checked_text(segments::text(&data), s);
+        }
+        if data.len() > self.array_limit() {
+            return Err(err(s, "文字配列の上限を超えました"));
         }
         if let Some(dest) = shape {
             *dest = Shape::Chars;

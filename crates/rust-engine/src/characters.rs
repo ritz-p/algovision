@@ -102,14 +102,50 @@ impl Machine<'_> {
             if self.variable(&name, s)?.shape != Shape::Chars {
                 return Ok(None);
             }
-            let it = self.iteration(&m.receiver, true)?;
-            let mut cells = vec![];
-            for index in it.indices {
-                data.push(self.iter_read(&name, index, s)?);
-                cells.push(std::mem::take(&mut self.pending.inputs));
+            if let Expr::Index(i) = cur {
+                if !matches!(&*i.index, Expr::Range(_)) {
+                    let row = self.index(&i.index)?;
+                    let Value::Array(mut values) = self.read_segment(&name, row, s)? else {
+                        return Err(err(s, "文字の行が必要です"));
+                    };
+                    if reverse {
+                        values.reverse();
+                        self.pending.cells.reverse();
+                    }
+                    data = values;
+                } else {
+                    self.read_character_items(m, &name, &mut data)?;
+                }
+            } else {
+                self.read_character_items(m, &name, &mut data)?;
             }
-            self.pending.cells = cells;
         }
+        self.finish_characters(data, m, hint, shape)
+    }
+    fn read_character_items(
+        &mut self,
+        m: &syn::ExprMethodCall,
+        name: &str,
+        data: &mut Vec<i128>,
+    ) -> Result<()> {
+        let s = m.span();
+        let it = self.iteration(&m.receiver, true)?;
+        let mut cells = vec![];
+        for index in it.indices {
+            data.push(self.iter_read(name, index, s)?);
+            cells.push(std::mem::take(&mut self.pending.inputs));
+        }
+        self.pending.cells = cells;
+        Ok(())
+    }
+    fn finish_characters(
+        &mut self,
+        data: Vec<i128>,
+        m: &syn::ExprMethodCall,
+        hint: Option<&str>,
+        shape: Option<&mut Shape>,
+    ) -> Result<Option<Value>> {
+        let s = m.span();
         if data.len() > self.array_limit() {
             return Err(err(s, "文字配列の上限を超えました"));
         }

@@ -82,9 +82,15 @@ impl Machine<'_> {
             _ => return Ok(None),
         };
         let Expr::Index(i) = row else { return Ok(None) };
-        let Some(name) = self.segment_name(&i.expr) else {
+        if matches!(&*i.index, Expr::Range(_)) {
+            return Ok(None);
+        }
+        let Ok(name) = ident(&i.expr) else {
             return Ok(None);
         };
+        if !self.is_row_collection(&name) {
+            return Ok(None);
+        }
         Ok(Some((name, self.index(&i.index)?)))
     }
     pub(super) fn adjacency_loop(
@@ -92,19 +98,15 @@ impl Machine<'_> {
         f: &syn::ExprForLoop,
         name: &str,
         row: usize,
+        indexed: bool,
     ) -> Result<()> {
         let s = f.span();
-        let Shape::Segments(kind @ (RowKind::Numbers | RowKind::Weighted), offsets) =
-            &self.variable(name, s)?.shape
-        else {
-            return Err(err(s, "整数の行が必要です"));
-        };
-        let range = bounds(offsets, row, s)?;
-        let width = if *kind == RowKind::Weighted { 2 } else { 1 };
-        let len = self.array(name, s)?.len();
+        let shape = self.row_kind(name, s)?;
+        let (range, len) = self.row_bounds(name, row, s)?;
+        let width = if shape == Shape::Pairs { 2 } else { 1 };
         self.emit(s, Action::LoopStarted { depth: 1 })?;
-        for index in range.step_by(width) {
-            if self.array(name, s)?.len() != len {
+        for (j, index) in range.step_by(width).enumerate() {
+            if self.row_bounds(name, row, s)?.1 != len {
                 return Err(err(s, "反復中に隣接リストの長さが変わりました"));
             }
             self.pending = Inputs::default();
@@ -114,9 +116,20 @@ impl Machine<'_> {
                 let first = std::mem::take(&mut self.pending.inputs);
                 let w = self.iter_read(name, index + 1, s)?;
                 self.pending.cells = vec![first, std::mem::take(&mut self.pending.inputs)];
-                self.scoped(&f.body, Some((&f.pat, w, Some(v))), false)?;
+                self.tuple_body(
+                    &f.pat,
+                    vec![v, w],
+                    &f.body,
+                    indexed.then_some(j),
+                    deque::TupleItem::Borrowed,
+                )?;
             } else {
-                self.scoped(&f.body, Some((&f.pat, v, None)), false)?;
+                let value = match shape {
+                    Shape::Chars => eval::character(v, s)?,
+                    Shape::Bools => Value::Bool(v != 0),
+                    _ => Value::Int(v),
+                };
+                self.scalar_body(f, value, indexed.then_some(j), true)?;
             }
             if self.end_iteration() {
                 break;
@@ -127,11 +140,7 @@ impl Machine<'_> {
     pub(super) fn segment_name(&self, e: &Expr) -> Option<String> {
         let Expr::Path(_) = e else { return None };
         let name = ident(e).ok()?;
-        matches!(
-            self.variable(&name, e.span()).ok()?.shape,
-            Shape::Segments(..)
-        )
-        .then_some(name)
+        self.is_row_collection(&name).then_some(name)
     }
     pub(super) fn segment_iterator(&self, e: &Expr) -> Option<String> {
         let expr = match e {
@@ -145,7 +154,42 @@ impl Machine<'_> {
         };
         self.segment_name(expr)
     }
+    fn is_row_collection(&self, name: &str) -> bool {
+        self.variable(name, Span::call_site()).is_ok_and(|v| {
+            matches!(
+                (&v.shape, &v.value),
+                (Shape::Segments(..), _)
+                    | (
+                        Shape::Plain | Shape::Bools | Shape::Chars,
+                        Value::Matrix { .. }
+                    )
+            )
+        })
+    }
+    pub(super) fn row_kind(&self, name: &str, s: Span) -> Result<Shape> {
+        Ok(match self.variable(name, s)?.shape {
+            Shape::Chars | Shape::Segments(RowKind::Chars, _) => Shape::Chars,
+            Shape::Bools => Shape::Bools,
+            Shape::Segments(RowKind::Weighted, _) => Shape::Pairs,
+            _ => Shape::Plain,
+        })
+    }
+    fn row_bounds(&self, name: &str, row: usize, s: Span) -> Result<(Range<usize>, usize)> {
+        let v = self.variable(name, s)?;
+        match (&v.shape, &v.value) {
+            (Shape::Segments(_, offsets), Value::Array(a)) => {
+                Ok((bounds(offsets, row, s)?, a.len()))
+            }
+            (_, Value::Matrix { data, cols }) if row < data.len() / cols => {
+                Ok((row * cols..(row + 1) * cols, data.len()))
+            }
+            _ => Err(err(s, "行の範囲外です")),
+        }
+    }
     pub(super) fn read_segment(&mut self, name: &str, row: usize, s: Span) -> Result<Value> {
+        if matches!(self.variable(name, s)?.value, Value::Matrix { .. }) {
+            return self.tuple_row(name, row, s).map(Value::Array);
+        }
         let Shape::Segments(kind, offsets) = &self.variable(name, s)?.shape else {
             return Err(err(s, "行が必要です"));
         };
@@ -202,25 +246,26 @@ impl Machine<'_> {
             .collect::<Vec<_>>();
         Some(format!("[{}]", rows.join(", ")))
     }
-    pub(super) fn segment_loop(&mut self, f: &syn::ExprForLoop, name: &str) -> Result<()> {
+    pub(super) fn segment_loop(
+        &mut self,
+        f: &syn::ExprForLoop,
+        name: &str,
+        indexed: bool,
+    ) -> Result<()> {
         let s = f.span();
-        let Shape::Segments(kind, offsets) = &self.variable(name, s)?.shape else {
-            return Err(err(s, "行が必要です"));
+        let var = self.variable(name, s)?;
+        let count = match (&var.shape, &var.value) {
+            (Shape::Segments(_, offsets), _) => offsets.len() - 1,
+            (_, Value::Matrix { data, cols }) => data.len() / cols,
+            _ => return Err(err(s, "行が必要です")),
         };
-        let count = offsets.len() - 1;
-        let shape = match kind {
-            RowKind::Chars => Shape::Chars,
-            RowKind::Weighted => Shape::Pairs,
-            _ => Shape::Plain,
-        };
+        let shape = self.row_kind(name, s)?;
         self.emit(s, Action::LoopStarted { depth: 1 })?;
         for i in 0..count {
             self.pending = Inputs::default();
             self.emit(s, Action::LoopIteration)?;
             let row = self.read_segment(name, i, s)?;
-            self.push_shaped_item(&f.pat, row, shape.clone())?;
-            self.block(&f.body, false)?;
-            self.leave_binding(f.body.brace_token.span.close())?;
+            self.value_body(f, row, indexed.then_some(i), false, shape.clone())?;
             if self.end_iteration() {
                 break;
             }

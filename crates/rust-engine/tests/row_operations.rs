@@ -1,0 +1,73 @@
+use algovision_trace::Action;
+use rust_engine::{execute, execute_with_input, run_profile};
+
+fn check(src: &str, input: &str, expected: &str) {
+    let events = execute_with_input(src, input).unwrap_or_else(|f| panic!("{:?}", f.error));
+    let output: String = events
+        .iter()
+        .filter_map(|e| match &e.action {
+            Action::Output { text } => Some(format!("{text}\n")),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(output, expected);
+    assert_eq!(
+        run_profile(src, input, Default::default()).unwrap().output,
+        expected
+    );
+}
+
+#[test]
+fn rows_are_not_tuples() {
+    check(
+        r#"fn main(){
+    input!{a:[[usize;2];2],s:[Chars;2]}
+    for (i,r) in a.iter().enumerate(){println!("{} {}",i,r.iter().sum::<usize>());}
+    for row in s{println!("{}",row.iter().collect::<String>());}
+    println!("{}",a[1].iter().join(","));
+    let mut g=vec![vec![];2];g[0].push(1);
+    for x in &g[0]{println!("{}",*x);}
+    for (i,x) in a[0].iter().enumerate(){println!("{} {}",i,*x);}
+}"#,
+        "1 2 3 4 ab 猫犬",
+        "0 3\n1 7\nab\n猫犬\n3,4\n1\n0 1\n1 2\n",
+    );
+}
+#[test]
+fn closure_references() {
+    check(
+        r#"fn main(){
+    let v=vec![1,2];let b=vec![true,false];let c=vec!['a','b','a'];
+    println!("{} {} {}",v.iter().any(|x|*x==2),b.iter().all(|x|*x),c.iter().filter(|x|**x=='a').count());
+    let t=vec![(3,2),(1,2)];
+    let a=t.iter().map(|&(x,_)|x).collect::<Vec<_>>();
+    println!("{a:?}");
+}"#,
+        "",
+        "true false 2\n[3, 1]\n",
+    );
+}
+#[test]
+fn vectors_and_map_endpoints() {
+    check(
+        r#"use std::collections::BTreeMap;fn main(){
+    let mut v=Vec::with_capacity(4);v.push(1);v.push(3);v.insert(1,2);
+    let last=v.pop().unwrap();println!("{v:?} {last}");
+    let mut p=vec![];p.push((2,1));p.push((1,3));p.push((1,2));p.sort();
+    println!("{} {:?}",(p[0].0,p[0].1)==(1,2),p);
+    let mut m=BTreeMap::new();m.insert(3,4);m.insert(1,2);m.insert(5,6);
+    let (a,b)=m.pop_first().unwrap();println!("{a} {b}");
+    while let Some((k,v))=m.pop_last(){println!("{k} {v}");}
+    println!("{}",m.pop_first().is_none());
+}"#,
+        "",
+        "[1, 2] 3\ntrue [(1, 2), (1, 3), (2, 1)]\n1 2\n5 6\n3 4\ntrue\n",
+    );
+    for code in [
+        "let mut a=[1];a.insert(0,2);",
+        "let mut v=vec![];let n=v.pop().unwrap();",
+        "let mut v=vec![2];v.insert(2,0);",
+    ] {
+        assert!(execute(&format!("fn main(){{{code}}}")).is_err());
+    }
+}

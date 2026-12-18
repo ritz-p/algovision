@@ -18,6 +18,7 @@ pub(super) enum Shape {
     Reference,
     Map,
     RefItems,
+    DoubleRef,
     RefOption,
     OrderedMap,
     OrderedSet(usize),
@@ -419,6 +420,45 @@ impl Machine<'_> {
                 _ => self.array(&name, s)?.is_empty(),
             };
             return Ok(Some(Value::Bool(empty)));
+        }
+        if op == "pop"
+            && args.is_empty()
+            && matches!(
+                shape,
+                Shape::Plain | Shape::Reference | Shape::Chars | Shape::TupleVec(_)
+            )
+        {
+            return self.vec_pop(name, unwrap, s);
+        }
+        if shape == Shape::OrderedMap
+            && args.is_empty()
+            && matches!(op.as_str(), "pop_first" | "pop_last")
+        {
+            self.writable(&name, s)?;
+            let len = self.array(&name, s)?.len();
+            if len == 0 {
+                return if unwrap {
+                    Err(err(s, "空のマップです"))
+                } else {
+                    Ok(Some(Value::Optional(None)))
+                };
+            }
+            let start = if op == "pop_first" { 0 } else { len - 2 };
+            let pair = self.read_ordered_row(&name, start..start + 2, s)?;
+            let payload = std::mem::take(&mut self.pending);
+            let Value::Array(a) = &mut self.writable(&name, s)?.value else {
+                unreachable!()
+            };
+            a.drain(start..start + 2);
+            let value = Value::Array(a.clone());
+            self.note(&name, None);
+            self.emit(s, Action::VariableChanged { name, value })?;
+            self.pending = payload;
+            return Ok(Some(if unwrap {
+                Value::Array(pair)
+            } else {
+                Value::SomeTuple(pair)
+            }));
         }
         if shape == Shape::MinPairs
             || (shape == Shape::Heap

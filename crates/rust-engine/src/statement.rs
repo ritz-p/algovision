@@ -298,7 +298,7 @@ impl Machine<'_> {
                     || matches!(call.method.to_string().as_str(), "pop_front" | "pop_back")
                         && shape.is_deque()
                     || matches!(call.method.to_string().as_str(), "pop_first" | "pop_last")
-                        && matches!(shape, Shape::OrderedSet(_)))
+                        && matches!(shape, Shape::OrderedSet(_) | Shape::OrderedMap))
                 {
                     return Err(err(
                         s,
@@ -662,6 +662,21 @@ impl Machine<'_> {
             return self.append_text(name, m);
         }
         let shape = &self.variable(&name, s)?.shape;
+        if matches!(shape, Shape::TupleVec(_) | Shape::Pairs | Shape::Tuples)
+            && matches!(m.method.to_string().as_str(), "sort" | "sort_unstable")
+            && m.args.is_empty()
+        {
+            return self.custom_sort(m);
+        }
+        if m.method == "insert"
+            && m.args.len() == 2
+            && matches!(
+                shape,
+                Shape::Plain | Shape::Chars | Shape::Reference | Shape::Bools
+            )
+        {
+            return self.vec_insert(&name, m);
+        }
         let tuple_push = m.method == "push"
             && m.args.len() == 1
             && matches!(shape, Shape::TupleVec(_) | Shape::Plain | Shape::Chars);

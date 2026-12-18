@@ -29,14 +29,23 @@ impl Machine<'_> {
                 name,
                 indices,
                 indexed,
-                ..
-            } = self.iterator(&m.receiver)?;
+                borrowed,
+            } = self.iteration(&m.receiver, true)?;
             if indexed {
                 return Err(err(s, "添字付き反復は未対応です"));
             }
+            if !matches!(&self.variable(&name, s)?.value, Value::Array(_))
+                || self.variable(&name, s)?.shape.tuple_width().is_some()
+            {
+                return Err(err(s, "一次元配列が必要です"));
+            }
             for i in indices {
                 let x = self.iter_read(&name, i, s)?;
-                let Value::Bool(test) = invoke(self, x)? else {
+                let value = self.item_value(&name, x, s)?;
+                self.closure_item(&c.inputs[0], value, borrowed, op == "find")?;
+                let result = self.eval(&c.body)?;
+                self.leave_binding(c.body.span())?;
+                let Value::Bool(test) = result else {
                     return Err(err(s, "条件には bool が必要です"));
                 };
                 self.emit(c.body.span(), Action::ConditionEvaluated { result: test })?;
@@ -70,6 +79,34 @@ impl Machine<'_> {
             | (Value::Outcome(_), "and_then", y @ Value::Outcome(_)) => Ok(y),
             _ => Err(err(s, "クロージャの戻り値を確認してください")),
         }
+    }
+    fn item_value(&self, name: &str, x: i128, s: Span) -> Result<Value> {
+        Ok(match self.variable(name, s)?.shape {
+            Shape::Chars => eval::character(x, s)?,
+            Shape::Bools => Value::Bool(x != 0),
+            _ => Value::Int(x),
+        })
+    }
+    fn closure_item(
+        &mut self,
+        mut p: &Pat,
+        value: Value,
+        borrowed: bool,
+        predicate: bool,
+    ) -> Result<()> {
+        let mut refs = usize::from(borrowed) + usize::from(predicate);
+        while let Pat::Reference(r) = p {
+            refs = refs
+                .checked_sub(1)
+                .ok_or_else(|| err(p.span(), "参照の数が合いません"))?;
+            p = &r.pat;
+        }
+        let kind = match refs {
+            0 => Shape::Plain,
+            1 => Shape::Reference,
+            _ => Shape::DoubleRef,
+        };
+        self.push_shaped_item(p, value, kind)
     }
     pub(super) fn push_binding(&mut self, p: &Pat, value: Value) -> Result<()> {
         self.push_item(p, value, false)
@@ -396,17 +433,25 @@ impl Machine<'_> {
         } else if let Some(rows) = matrix {
             rows
         } else {
-            let it = self.iterator(source)?;
+            let it = self.iteration(source, true)?;
             (it.name, it.indices, it.borrowed)
         };
-        if pairs.is_none()
-            && !flatten_rows
-            && matches!(self.variable(&name, s)?.value, Value::Matrix { .. })
-        {
-            return Err(err(
-                s,
-                "行列には flat_map、タプル配列には for の分解パターンを使用してください",
-            ));
+        let ordinary = pairs.is_none() && !flatten_rows;
+        let tuple = ordinary
+            && matches!(
+                self.variable(&name, s)?.shape,
+                Shape::TupleVec(_) | Shape::Pairs | Shape::Tuples
+            );
+        let typed =
+            ordinary && matches!(self.variable(&name, s)?.shape, Shape::Chars | Shape::Bools);
+        if tuple && !matches!(stages.last(),Some((op,..)) if op=="map") {
+            return Err(err(s, "タプル列には map で変換を指定してください"));
+        }
+        if typed && !stages.iter().any(|(op, ..)| op == "map") && m.method != "count" {
+            return Err(err(s, "整数への変換が必要です"));
+        }
+        if ordinary && !tuple && matches!(self.variable(&name, s)?.value, Value::Matrix { .. }) {
+            return Err(err(s, "行列には flat_map が必要です"));
         }
         let mut data = Vec::new();
         let mut cells = vec![];
@@ -425,7 +470,17 @@ impl Machine<'_> {
                 .as_ref()
                 .map(|p| self.pair_read(p, i, s))
                 .transpose()?;
-            let mut x = if pair.is_some() {
+            let mut row = if tuple {
+                Some(if self.variable(&name, s)?.shape.tuple_width().is_some() {
+                    self.sequence_tuple(&name, i, s)?
+                } else {
+                    self.tuple_row(&name, i, s)?
+                })
+            } else {
+                None
+            };
+            let mut typed_item = typed;
+            let mut x = if pair.is_some() || tuple {
                 0
             } else if let Value::Matrix { data, .. } = &self.variable(&name, s)?.value {
                 let value = data[i];
@@ -459,26 +514,26 @@ impl Machine<'_> {
                 }
                 if let Some(values) = pair.take() {
                     self.push_pair(&c.inputs[0], values)?;
+                } else if let Some(values) = row.take() {
+                    self.bind_row(&c.inputs[0], &values)?;
                 } else {
-                    // Predicates take an additional reference to the iterator item.
-                    let pat = match &c.inputs[0] {
-                        Pat::Reference(r)
-                            if borrowed
-                                && matches!(
-                                    op.as_str(),
-                                    "filter" | "take_while" | "skip_while"
-                                ) =>
-                        {
-                            &*r.pat
-                        }
-                        p => p,
+                    let value = if typed_item {
+                        self.item_value(&name, x, s)?
+                    } else {
+                        Value::Int(x)
                     };
-                    self.push_item(pat, Value::Int(x), borrowed)?;
+                    self.closure_item(
+                        &c.inputs[0],
+                        value,
+                        borrowed,
+                        matches!(op.as_str(), "filter" | "take_while" | "skip_while"),
+                    )?;
                 }
                 let value = self.eval(&c.body)?;
                 self.leave_binding(c.body.span())?;
                 if op == "map" || op == "filter_map" {
                     borrowed = false;
+                    typed_item = false;
                 }
                 if op == "filter_map" {
                     let Value::Optional(item) = value else {

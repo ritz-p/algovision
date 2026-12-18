@@ -141,6 +141,7 @@ impl Machine<'_> {
             }
         }
         let (a, c) = match (&lhs, &rhs) {
+            (Value::Array(a), Value::Array(c)) if comparison => (a.cmp(c) as i128, 0),
             (Value::Float(a), Value::Float(c)) if comparison => (
                 a.partial_cmp(c).ok_or_else(|| err(s, "比較できません"))? as i128,
                 0,
@@ -305,6 +306,46 @@ impl Machine<'_> {
                 return self.call_value(&call, shape);
             }
             match m.method.to_string().as_str() {
+                "pop"
+                    if m.args.is_empty()
+                        && ident(&m.receiver).is_ok_and(|n| {
+                            self.variable(&n, m.span()).is_ok_and(|v| {
+                                matches!(
+                                    v.shape,
+                                    Shape::Plain
+                                        | Shape::Reference
+                                        | Shape::Chars
+                                        | Shape::TupleVec(_)
+                                )
+                            })
+                        }) =>
+                {
+                    let n = ident(&m.receiver)?;
+                    if let Some(out) = shape {
+                        match self.variable(&n, m.span())?.shape {
+                            Shape::Chars => *out = Shape::CharOption,
+                            Shape::TupleVec(w) => *out = Shape::TupleOption(w),
+                            _ => (),
+                        }
+                    }
+                    return Ok(self
+                        .vec_pop(n, false, m.span())?
+                        .unwrap_or(Value::Optional(None)));
+                }
+                "pop_first" | "pop_last"
+                    if m.args.is_empty()
+                        && ident(&m.receiver).is_ok_and(|n| {
+                            self.variable(&n, m.span())
+                                .is_ok_and(|v| v.shape == Shape::OrderedMap)
+                        }) =>
+                {
+                    if let Some(out) = shape {
+                        *out = Shape::TupleOption(2);
+                    }
+                    return self
+                        .container_method(m, false)?
+                        .ok_or_else(|| err(m.span(), "キーと値が必要です"));
+                }
                 "len" | "is_empty"
                     if m.args.is_empty() && matches!(&*m.receiver, Expr::Call(_)) =>
                 {
@@ -578,6 +619,28 @@ impl Machine<'_> {
                 if iter.method != "iter" || !iter.args.is_empty() {
                     return Err(err(s, "join は iter() に対応しています"));
                 }
+                if let Some((name, row)) = self.row_iterator(&m.receiver)? {
+                    let Value::Array(data) = self.read_segment(&name, row, s)? else {
+                        return Err(err(s, "一次元の行が必要です"));
+                    };
+                    let separator = self.text_value(&m.args[0])?;
+                    let chars = self.row_kind(&name, s)? == Shape::Chars;
+                    let mut text = String::new();
+                    for (i, value) in data.into_iter().enumerate() {
+                        if i > 0 {
+                            text.push_str(&separator);
+                        }
+                        if chars {
+                            text.push_str(&segments::text(&[value]));
+                        } else {
+                            text.push_str(&value.to_string());
+                        }
+                        if text.len() > MAX_STDIN {
+                            return Err(err(s, "連結結果が長すぎます"));
+                        }
+                    }
+                    return Ok(Value::Text(text));
+                }
                 let name = ident(&iter.receiver)?;
                 let separator = self.text_value(&m.args[0])?;
                 let chars = match self.variable(&name, s)?.shape {
@@ -694,6 +757,21 @@ impl Machine<'_> {
             Expr::Paren(p) => self.eval_into(&p.expr, hint, shape),
             Expr::Unary(u) => match u.op {
                 syn::UnOp::Deref(_) => match &*u.expr {
+                    Expr::Unary(v)
+                        if matches!(v.op, syn::UnOp::Deref(_))
+                            && self.variable(&ident(&v.expr)?, s)?.shape == Shape::DoubleRef =>
+                    {
+                        self.eval(&v.expr)
+                    }
+                    Expr::Path(_)
+                        if self.variable(&ident(&u.expr)?, s)?.shape == Shape::DoubleRef =>
+                    {
+                        let value = self.eval(&u.expr)?;
+                        if let Some(dest) = shape {
+                            *dest = Shape::Reference;
+                        }
+                        Ok(value)
+                    }
                     Expr::Path(_)
                         if matches!(
                             self.variable(&ident(&u.expr)?, s)?.shape,
@@ -747,6 +825,12 @@ impl Machine<'_> {
                 _ => Err(err(s, "未対応の単項演算です")),
             },
             Expr::Binary(b) => self.binary(b),
+            Expr::Tuple(t) if !t.elems.is_empty() && t.elems.len() <= 64 => {
+                if let Some(dest) = shape {
+                    *dest = Shape::Tuple(t.elems.len());
+                }
+                self.list(t.elems.iter(), s)
+            }
             Expr::Match(m) => self.choose(m, None)?.ok_or_else(|| err(s, "値が必要です")),
             Expr::Path(p) if p.path.is_ident("None") => Ok(Value::Optional(None)),
             Expr::Call(c) if matches!(&*c.func,Expr::Path(p) if p.path.is_ident("Some")||p.path.is_ident("Ok")||p.path.is_ident("Err")) =>
@@ -797,7 +881,7 @@ impl Machine<'_> {
                 self.note(&name, None);
                 let var = self.variable(&name, s)?;
                 if let Some(dest) = shape {
-                    if var.shape != Shape::Reference {
+                    if !matches!(var.shape, Shape::Reference | Shape::DoubleRef) {
                         *dest = var.shape.clone();
                     }
                 }
@@ -874,6 +958,9 @@ impl Machine<'_> {
                 }
                 if let Some(name) = self.segment_name(&i.expr) {
                     let r = self.index(&i.index)?;
+                    if let Some(out) = shape {
+                        *out = self.row_kind(&name, s)?;
+                    }
                     return self.read_segment(&name, r, s);
                 }
                 let ((name, index), address) = self.address_inputs(|vm| vm.cell(i))?;

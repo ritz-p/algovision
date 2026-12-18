@@ -87,6 +87,7 @@ impl Machine<'_> {
             return Ok(self.initializer(expr)?.0);
         }
         if let Expr::Tuple(t) = expr {
+            *shape = Shape::Tuples;
             return self.list(t.elems.iter(), expr.span());
         }
         let before = self.events.len();
@@ -140,7 +141,7 @@ impl Machine<'_> {
             let outer = std::mem::take(&mut self.pending);
             let mut kind = Shape::Plain;
             let value = self.eval_element(expr, &mut kind)?;
-            if kind != Shape::Plain && shape.is_none() {
+            if matches!(kind, Shape::Chars | Shape::Bools) && shape.is_none() {
                 return Err(err(s, "整数が必要です"));
             }
             if element_kind.as_ref().is_some_and(|prev| prev != &kind) {

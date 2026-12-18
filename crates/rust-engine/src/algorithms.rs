@@ -17,7 +17,7 @@ fn inner(e: &Expr) -> &Expr {
 }
 
 impl Machine<'_> {
-    fn bind_row(&mut self, pat: &Pat, row: &[i128]) -> Result<()> {
+    pub(super) fn bind_row(&mut self, pat: &Pat, row: &[i128]) -> Result<()> {
         let p = if let Pat::Reference(r) = pat {
             &*r.pat
         } else {
@@ -129,10 +129,15 @@ impl Machine<'_> {
         let s = m.span();
         let name = ident(&m.receiver)?;
         let keys = m.method.to_string().ends_with("_key");
-        let [arg] = m.args.iter().collect::<Vec<_>>()[..] else {
-            return Err(err(s, "クロージャが必要です"));
+        let natural = matches!(m.method.to_string().as_str(), "sort" | "sort_unstable");
+        let comparator = if natural && m.args.is_empty() {
+            None
+        } else {
+            let [arg] = m.args.iter().collect::<Vec<_>>()[..] else {
+                return Err(err(s, "クロージャが必要です"));
+            };
+            Some(closure(arg, if keys { 1 } else { 2 })?)
         };
-        let c = closure(arg, if keys { 1 } else { 2 })?;
         let var = self.writable(&name, s)?;
         let (data, width) = match (&var.value, &var.shape) {
             (Value::Array(a), Shape::Plain | Shape::Reference) => (a, 1),
@@ -144,39 +149,44 @@ impl Machine<'_> {
         };
         let rows: Vec<_> = data.chunks(width).map(<[i128]>::to_vec).collect();
         let mut order = Vec::with_capacity(rows.len());
-        if keys {
-            let mut decorated = Vec::new();
-            for (i, row) in rows.iter().enumerate() {
-                self.pending = self.sort_inputs(&name, row, i, s)?;
-                self.bind_row(&c.inputs[0], row)?;
-                decorated.push((self.row_key(&c.body)?, i));
-                self.leave_binding(s)?;
-            }
-            decorated.sort();
-            order.extend(decorated.into_iter().map(|(_, i)| i));
-        } else {
-            // A fallible comparator must stop immediately on a diagnostic or step limit.
-            for (i, row) in rows.iter().enumerate() {
-                let (mut lo, mut hi) = (0, order.len());
-                while lo < hi {
-                    let mid = (lo + hi) / 2;
-                    let first = self.sort_inputs(&name, row, i, s)?;
-                    let second = self.sort_inputs(&name, &rows[order[mid]], order[mid], s)?;
-                    self.pending = first;
+        if let Some(c) = comparator {
+            if keys {
+                let mut decorated = Vec::new();
+                for (i, row) in rows.iter().enumerate() {
+                    self.pending = self.sort_inputs(&name, row, i, s)?;
                     self.bind_row(&c.inputs[0], row)?;
-                    self.pending = second;
-                    self.bind_row(&c.inputs[1], &rows[order[mid]])?;
-                    let less = self.cmp_expr(&c.body)? == Ordering::Less;
+                    decorated.push((self.row_key(&c.body)?, i));
                     self.leave_binding(s)?;
-                    self.leave_binding(s)?;
-                    if less {
-                        hi = mid;
-                    } else {
-                        lo = mid + 1;
-                    }
                 }
-                order.insert(lo, i);
+                decorated.sort();
+                order.extend(decorated.into_iter().map(|(_, i)| i));
+            } else {
+                // A fallible comparator must stop immediately on a diagnostic or step limit.
+                for (i, row) in rows.iter().enumerate() {
+                    let (mut lo, mut hi) = (0, order.len());
+                    while lo < hi {
+                        let mid = (lo + hi) / 2;
+                        let first = self.sort_inputs(&name, row, i, s)?;
+                        let second = self.sort_inputs(&name, &rows[order[mid]], order[mid], s)?;
+                        self.pending = first;
+                        self.bind_row(&c.inputs[0], row)?;
+                        self.pending = second;
+                        self.bind_row(&c.inputs[1], &rows[order[mid]])?;
+                        let less = self.cmp_expr(&c.body)? == Ordering::Less;
+                        self.leave_binding(s)?;
+                        self.leave_binding(s)?;
+                        if less {
+                            hi = mid;
+                        } else {
+                            lo = mid + 1;
+                        }
+                    }
+                    order.insert(lo, i);
+                }
             }
+        } else {
+            order.extend(0..rows.len());
+            order.sort_by(|&a, &b| rows[a].cmp(&rows[b]));
         }
         for i in 0..order.len() {
             let mut current = i;

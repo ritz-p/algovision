@@ -21,8 +21,8 @@
 |ペアの列|整数ペアの配列・vec! リテラルを表として記録。for (a,b) in pairs.iter().copied()、pairs[i].0 と .1 の読み取りに対応。空の Vec へは整数ペアを push できる。例は examples/branches.rs|
 |固定長配列|[1, 2, 3]、[0; 5]、[]|
 |可変長配列|vec![1, 2]、vec![0; 4]、vec![]、Vec::new()|
-|操作|a[i]、a[i] = v、a.len()、a.swap(i, j)。Vec のみ a.push(v); 、a.pop();、let x = a.remove(i); も使用できる。pop の戻り値は使用できない|
-|二次元配列|[[1,2],[3,4]]、[[0; 5]; 3]、vec![vec![0; w]; h]。全行同じ列数で 1 列以上。a[r][c] の読み書き、a.len() と a[r].len() に対応。行の取り出しや行単位の変更、配列全体の再代入は未対応|
+|操作|a[i]、a[i] = v、a.len()、a.swap(i, j)。Vec のみ a.push(v); 、a.pop();、let x = a.remove(i); も使用できる。整数 Vec では pop() の Option と pop().unwrap() が使える。with_capacity(n) は容量を予約せず空の Vec を作り、insert(i,x) で挿入可能|
+|二次元配列|[[1,2],[3,4]]、[[0; 5]; 3]、vec![vec![0; w]; h]。全行同じ列数で 1 列以上。a[r][c] の読み書き、a.len() と a[r].len() に対応。行の読み取り、行単位の for と enumerate、行の iter().join() に対応。行全体の置換は対象外|
 |出力|println!()、println!("値 = {}", x)、println!("{:?}", a)。複数の位置引数を順に置換。`{ans}`、`{a:?}`、`{{` と `}}` にも対応|
 
 ## 参照、構造体、コレクション
@@ -375,3 +375,9 @@ fn main() {
 ### 宣言と範囲
 
 標準コレクション、`std::cmp::{min,max,Reverse}`、`std::iter::FromIterator`、`proconio::*` と marker をグループで import できます。外部コードのロードは行いません。ファイル直下のスカラー定数は定数式で初期化できます。整数範囲は `(0..n).rev()`、`(1..=n).collect::<Vec<_>>()`、`(1..n).sum::<usize>()` などに対応します。集計・収集には配列の要素数上限が適用されます。整数列から Vec、VecDeque、HashSet、BTreeSet を from_iter で作れます。
+
+### 行・タプルと参照
+
+- `for (i, row) in a.iter().enumerate()`、`for x in &g[i] { println!("{}", *x); }`、`for row in grid { println!("{}", row.iter().collect::<String>()); }` に対応します。行は読み取り用のコピーです。
+- 整数タプルの比較・辞書順 sort、`pairs.iter().map(|&(x, _)| x)`、`BTreeMap` の `pop_first()` / `pop_last()` が使えます。
+- `any(|x| *x == 2)`、`all(|x| *x)`、`filter(|x| **x == 'a').count()` など、反復元や述語の参照を区別します。

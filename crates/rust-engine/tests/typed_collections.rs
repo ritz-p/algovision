@@ -284,3 +284,32 @@ fn comparison_budget_includes_both_nested_payloads() {
         .message
         .contains("メモリ使用量の上限"));
 }
+
+#[test]
+fn tuple_locals_preserve_map_lookup_borrows() {
+    check(
+        r#"use std::collections::HashMap;fn main(){
+        let mut m=HashMap::new();m.insert('a',('x',1));
+        let (ch,n)=m.get(&'a').unwrap();println!("{} {}",*ch,*n);
+        let pair=m.get(&'a').unwrap();let (c,i)=pair;println!("{} {}",*c,*i);
+        let (a,b)=*pair;println!("{a} {b}");
+    }"#,
+        "",
+        "x 1\nx 1\nx 1\n",
+    );
+}
+#[test]
+fn promoted_collections_accept_compatible_replacement_snapshots() {
+    let src = r#"use std::collections::HashMap;fn main(){
+        let mut v=vec![];v.push(String::from("a"));
+        v=vec![String::from("b"),String::from("c")];println!("{} {}",v[0],v.len());
+        v=vec![];v.push(String::from("z"));println!("{}",v[0]);
+        let mut m=HashMap::new();m.insert('x',1);m=HashMap::new();println!("{}",m.len());
+    }"#;
+    check(src, "", "b 2\nz\n0\n");
+    assert!(execute(src).unwrap().iter().any(|e|matches!(&e.action,Action::VariableChanged{name,value:algovision_trace::Value::Composite(c)} if name=="v" && c.items.len()==2)));
+    for rhs in ["vec![1.0]", "vec![1]", "vec![('x',1)]", "HashMap::new()"] {
+        let src=format!("use std::collections::HashMap;fn main(){{let mut v=vec![];v.push(String::from(\"a\"));v={rhs};}}");
+        assert!(execute(&src).is_err(), "{src}");
+    }
+}

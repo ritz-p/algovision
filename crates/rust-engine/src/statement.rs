@@ -165,7 +165,12 @@ impl Machine<'_> {
                         self.pending = flow::expression(&init.expr);
                         let init_value = self.initializer(&init.expr)?;
                         if let (Value::Composite(_), _) = &init_value {
-                            self.bind_composite(&l.pat, init_value.0, false, true)?;
+                            self.bind_composite(
+                                &l.pat,
+                                init_value.0,
+                                init_value.1 == Shape::Reference,
+                                true,
+                            )?;
                             continue;
                         }
                         let (Value::Array(values), kind @ (Shape::Tuple(_) | Shape::RefTuple(_))) =
@@ -471,6 +476,7 @@ impl Machine<'_> {
                     && matches!(
                         self.variable(&n, s)?.shape,
                         Shape::Map
+                            | Shape::Composite
                             | Shape::OrderedMap
                             | Shape::OrderedSet(_)
                             | Shape::Set

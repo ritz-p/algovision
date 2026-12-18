@@ -512,3 +512,35 @@ fn character_extrema_preserve_item_type_and_borrowing() {
         "97 猫 a b ? 猫\n",
     );
 }
+
+#[test]
+fn filtered_character_counts_are_integers() {
+    let src = r#"fn main(){
+        let s=vec!['a','b'];let v=s[..].to_vec();
+        let n=v.iter().filter(|&&c| (c as u32)==97).count();
+        let copied=v.iter().copied().filter(|&c|c=='b').count();
+        let empty=v.iter().filter(|&&c|c=='猫').count();
+        println!("{n} {copied} {empty} {}",n+copied+empty);
+    }"#;
+    check(src, "", "1 1 0 2\n");
+    let events = execute(src).unwrap();
+    let count = events
+        .iter()
+        .find(|e| matches!(&e.action, Action::VariableDeclared{name,..} if name=="n"))
+        .unwrap();
+    assert_eq!(count.layout, None);
+}
+
+#[test]
+fn predicate_aliases_keep_both_character_references() {
+    check(
+        r#"fn main(){
+        let v=vec!['a'];
+        let found=v.iter().find(|c| if true {let d=c; **d=='a'} else {false});
+        let other=v.iter().find(|c| if true {let d=c; let e=*d; *e=='a'} else {false});
+        println!("{found:?} {other:?}");
+    }"#,
+        "",
+        "Some('a') Some('a')\n",
+    );
+}

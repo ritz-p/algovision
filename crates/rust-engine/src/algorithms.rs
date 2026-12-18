@@ -17,7 +17,15 @@ fn inner(e: &Expr) -> &Expr {
 }
 
 impl Machine<'_> {
-    pub(super) fn bind_row(&mut self, pat: &Pat, row: &[i128]) -> Result<()> {
+    fn bind_row(&mut self, pat: &Pat, row: &[i128], chars: bool) -> Result<()> {
+        if chars && !matches!(pat, Pat::Wild(_)) {
+            let shape = if matches!(pat, Pat::Reference(_)) {
+                Shape::Plain
+            } else {
+                Shape::Reference
+            };
+            return self.push_shaped_item(pat, eval::character(row[0], pat.span())?, shape);
+        }
         self.bind_elements(pat, row, false, true)
     }
     pub(super) fn bind_elements(
@@ -73,6 +81,7 @@ impl Machine<'_> {
                 let a = self.initializer(&c.receiver)?;
                 let b = self.initializer(inner(&c.args[0]))?;
                 return match (a, b) {
+                    ((Value::Character(a), _), (Value::Character(b), _)) => Ok(a.cmp(&b)),
                     ((Value::Int(a), _), (Value::Int(b), _)) => Ok(a.cmp(&b)),
                     ((Value::Array(a), Shape::Tuple(n)), (Value::Array(b), Shape::Tuple(m)))
                         if n == m =>
@@ -81,7 +90,7 @@ impl Machine<'_> {
                     }
                     _ => Err(err(
                         e.span(),
-                        "cmp には整数同士または同じ長さの整数タプルが必要です",
+                        "cmp には文字同士、整数同士または同じ長さの整数タプルが必要です",
                     )),
                 };
             }
@@ -101,7 +110,9 @@ impl Machine<'_> {
             for part in &t.elems {
                 keys.extend(self.row_key(part)?);
             }
-        } else if let Expr::Call(c) = e {
+            return Ok(keys);
+        }
+        if let Expr::Call(c) = e {
             if c.args.len() == 1
                 && matches!(&*c.func,Expr::Path(p) if p.path.segments.last().is_some_and(|x|x.ident=="Reverse"))
             {
@@ -109,12 +120,13 @@ impl Machine<'_> {
                 for x in &mut keys {
                     *x = !*x;
                 }
-            } else {
-                keys.push(self.integer(e)?);
+                return Ok(keys);
             }
-        } else {
-            keys.push(self.integer(e)?);
         }
+        keys.push(match self.eval(e)? {
+            Value::Character(c) => c as i128,
+            v => eval::int(v, e.span())?,
+        });
         Ok(keys)
     }
     fn sort_inputs(&mut self, name: &str, row: &[i128], i: usize, s: Span) -> Result<Inputs> {
@@ -154,13 +166,14 @@ impl Machine<'_> {
             Some(closure(arg, if keys { 1 } else { 2 })?)
         };
         let var = self.writable(&name, s)?;
+        let chars = var.shape == Shape::Chars;
         let (data, width) = match (&var.value, &var.shape) {
-            (Value::Array(a), Shape::Plain | Shape::Reference) => (a, 1),
+            (Value::Array(a), Shape::Plain | Shape::Reference | Shape::Chars) => (a, 1),
             (Value::Array(a), Shape::TupleVec(w)) => (a, *w),
             (Value::Matrix { data, cols }, Shape::Tuples | Shape::Pairs | Shape::Plain) => {
                 (data, *cols)
             }
-            _ => return Err(err(s, "整数またはタプルの配列が必要です")),
+            _ => return Err(err(s, "整数、文字またはタプルの配列が必要です")),
         };
         let rows: Vec<_> = data.chunks(width).map(<[i128]>::to_vec).collect();
         let mut order = Vec::with_capacity(rows.len());
@@ -169,7 +182,7 @@ impl Machine<'_> {
                 let mut decorated = Vec::new();
                 for (i, row) in rows.iter().enumerate() {
                     self.pending = self.sort_inputs(&name, row, i, s)?;
-                    self.bind_row(&c.inputs[0], row)?;
+                    self.bind_row(&c.inputs[0], row, chars)?;
                     decorated.push((self.row_key(&c.body)?, i));
                     self.leave_binding(s)?;
                 }
@@ -184,9 +197,9 @@ impl Machine<'_> {
                         let first = self.sort_inputs(&name, row, i, s)?;
                         let second = self.sort_inputs(&name, &rows[order[mid]], order[mid], s)?;
                         self.pending = first;
-                        self.bind_row(&c.inputs[0], row)?;
+                        self.bind_row(&c.inputs[0], row, chars)?;
                         self.pending = second;
-                        self.bind_row(&c.inputs[1], &rows[order[mid]])?;
+                        self.bind_row(&c.inputs[1], &rows[order[mid]], chars)?;
                         let less = self.cmp_expr(&c.body)? == Ordering::Less;
                         self.leave_binding(s)?;
                         self.leave_binding(s)?;
@@ -277,7 +290,7 @@ impl Machine<'_> {
                 self.sequence_tuple(&name, mid, s)?
             };
             let cmp = if let Some(c) = c {
-                self.bind_row(&c.inputs[0], &row)?;
+                self.bind_row(&c.inputs[0], &row, false)?;
                 let cmp = if partition {
                     let matches = self.condition(&c.body)?;
                     self.add_origin(Origin {

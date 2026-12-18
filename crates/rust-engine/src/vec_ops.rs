@@ -21,6 +21,7 @@ impl Machine<'_> {
             });
         }
         let chars = v.shape == Shape::Chars;
+        let bools = v.shape == Shape::Bools;
         let Value::Array(data) = &mut v.value else {
             return Err(err(s, "Vec が必要です"));
         };
@@ -42,6 +43,8 @@ impl Machine<'_> {
         )?;
         Ok(Some(if !unwrap {
             Value::Optional(Some(x))
+        } else if bools {
+            Value::Bool(x != 0)
         } else if chars {
             eval::character(x, s)?
         } else {

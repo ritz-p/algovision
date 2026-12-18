@@ -10,6 +10,9 @@ pub(super) enum Shape {
     LineResult,
     Chars,
     CharOption,
+    BoolOption,
+    RefCharOption,
+    RefBoolOption,
     Bools,
     Pairs,
     Tuples,
@@ -38,6 +41,18 @@ pub(super) enum Shape {
     Tree(String),
 }
 impl Shape {
+    pub(super) fn borrowed_option(&self) -> bool {
+        matches!(
+            self,
+            Self::RefOption | Self::RefCharOption | Self::RefBoolOption
+        )
+    }
+    pub(super) fn char_option(&self) -> bool {
+        matches!(self, Self::CharOption | Self::RefCharOption)
+    }
+    pub(super) fn bool_option(&self) -> bool {
+        matches!(self, Self::BoolOption | Self::RefBoolOption)
+    }
     pub fn hint(&self, defs: &HashMap<String, Vec<String>>, value: &Value) -> Option<ViewHint> {
         let (mode, reason, kind, labels) = match self {
             Self::Bools if matches!(value, Value::Matrix { .. }) => {
@@ -425,7 +440,7 @@ impl Machine<'_> {
             && args.is_empty()
             && matches!(
                 shape,
-                Shape::Plain | Shape::Reference | Shape::Chars | Shape::TupleVec(_)
+                Shape::Plain | Shape::Reference | Shape::Chars | Shape::Bools | Shape::TupleVec(_)
             )
         {
             return self.vec_pop(name, unwrap, s);

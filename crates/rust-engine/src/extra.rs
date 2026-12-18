@@ -229,6 +229,22 @@ impl Machine<'_> {
                 bounds = Some((lo, hi));
             }
         }
+        if allow_non_numeric {
+            if let Expr::Index(row) = current {
+                let n = ident(&row.expr)?;
+                if self.row_kind(&n, e.span())? == Shape::Chars {
+                    let i = self.index(&row.index)?;
+                    let (range, _) = self.row_bounds(&n, i, e.span())?;
+                    let indices = apply_adapters(range, adapters);
+                    return Ok(Iteration {
+                        name: n,
+                        indices,
+                        indexed,
+                        borrowed: borrowed && !copied,
+                    });
+                }
+            }
+        }
         let n = ident(current)?;
         let source = self.variable(&n, e.span())?;
         let kind = &source.shape;
@@ -263,17 +279,7 @@ impl Machine<'_> {
         if lo > hi || hi > len {
             return Err(err(e.span(), "スライスの範囲外です"));
         }
-        let mut indices: Vec<_> = (lo..hi).collect();
-        for (kind, k) in adapters.into_iter().rev() {
-            match kind.as_str() {
-                "rev" => indices.reverse(),
-                "take" => indices.truncate(k),
-                "skip" => {
-                    indices.drain(..k.min(indices.len()));
-                }
-                _ => indices = indices.into_iter().step_by(k).collect(),
-            }
-        }
+        let indices = apply_adapters(lo..hi, adapters);
         Ok(Iteration {
             name: n,
             indices,
@@ -466,4 +472,19 @@ impl Machine<'_> {
         }
         Ok(Value::Int(sum))
     }
+}
+
+fn apply_adapters(range: std::ops::Range<usize>, adapters: Vec<(String, usize)>) -> Vec<usize> {
+    let mut indices: Vec<_> = range.collect();
+    for (kind, k) in adapters.into_iter().rev() {
+        match kind.as_str() {
+            "rev" => indices.reverse(),
+            "take" => indices.truncate(k),
+            "skip" => {
+                indices.drain(..k.min(indices.len()));
+            }
+            _ => indices = indices.into_iter().step_by(k).collect(),
+        }
+    }
+    indices
 }

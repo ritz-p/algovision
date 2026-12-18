@@ -18,6 +18,9 @@ fn inner(e: &Expr) -> &Expr {
 
 impl Machine<'_> {
     pub(super) fn bind_row(&mut self, pat: &Pat, row: &[i128]) -> Result<()> {
+        self.bind_elements(pat, row, false)
+    }
+    pub(super) fn bind_elements(&mut self, pat: &Pat, row: &[i128], tuple: bool) -> Result<()> {
         let p = if let Pat::Reference(r) = pat {
             &*r.pat
         } else {
@@ -38,7 +41,7 @@ impl Machine<'_> {
                 ..Default::default()
             });
             self.unpack_items(t, row, !matches!(pat, Pat::Reference(_)))
-        } else if row.len() == 1 {
+        } else if !tuple && row.len() == 1 {
             self.push_shaped_item(
                 pat,
                 Value::Int(row[0]),

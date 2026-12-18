@@ -544,3 +544,41 @@ fn predicate_aliases_keep_both_character_references() {
         "Some('a') Some('a')\n",
     );
 }
+
+#[test]
+fn copied_character_slices_can_map_to_integers() {
+    check(
+        r#"fn main(){
+        let s=vec!['a','b'];let v=s[..].to_vec();
+        let n=v.iter().map(|c| *c as u32).sum::<u32>();
+        let codes=v.iter().copied().map(|c| c as u32).collect::<Vec<u32>>();
+        println!("{n} {codes:?}");
+    }"#,
+        "",
+        "195 [97, 98]\n",
+    );
+    assert!(
+        execute("fn main(){let v=vec!['a'];let n=v.iter().map(|c| *c).sum::<u32>();}").is_err()
+    );
+    assert!(execute(
+        "fn main(){let v=vec!['a'];let n=v.iter().filter_map(|&c| Some(c)).sum::<u32>();}"
+    )
+    .is_err());
+}
+
+#[test]
+fn character_predicates_switch_to_numbers_after_mapping() {
+    check(
+        r#"fn main(){
+        let s=vec!['a','猫','b'];let v=s[..].to_vec();
+        let m=v.iter().filter(|&&c|c!='猫').map(|&c|c as u32)
+            .filter(|&n|n>97).map(|n|n+1).max().unwrap();
+        let n=v.iter().copied().filter_map(|c|if c=='猫'{None}else{Some(c as u32)}).sum::<u32>();
+        let high=v.iter().map(|c| *c as u32).max().unwrap();
+        let count=v.iter().filter_map(|&c| Some(c)).count();
+        println!("{m} {n} {high} {count}");
+    }"#,
+        "",
+        "99 195 29483 3\n",
+    );
+}

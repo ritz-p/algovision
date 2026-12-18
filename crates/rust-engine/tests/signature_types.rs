@@ -1,0 +1,97 @@
+use algovision_trace::Action;
+use rust_engine::{execute, execute_with_input, run_profile};
+
+fn check(src: &str, input: &str, expected: &str) {
+    let events = execute_with_input(src, input).unwrap_or_else(|f| panic!("{:?}", f.error));
+    let output: String = events
+        .iter()
+        .filter_map(|e| match &e.action {
+            Action::Output { text } => Some(format!("{text}\n")),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(output, expected);
+    assert_eq!(
+        run_profile(src, input, Default::default()).unwrap().output,
+        expected
+    );
+}
+
+#[test]
+fn dfs_and_mutable_rows() {
+    check(
+        r#"fn edge(g:&mut Vec<Vec<usize>>){g[0].push(1); g[1].push(2);let g=0;}
+fn dfs(g:&Vec<Vec<usize>>,u:usize,seen:&mut Vec<bool>){
+    seen[u]=true;
+    for v in &g[u]{if !seen[*v]{dfs(g,*v,seen);}}
+}
+fn main(){
+    let mut g=vec![vec![];4];edge(&mut g);g[2].push(0);
+    let mut seen=vec![false;4];dfs(&g,0,&mut seen);
+    println!("{:?} {}",seen,g[1][0]);
+}"#,
+        "",
+        "[true, true, true, false] 2\n",
+    );
+}
+#[test]
+fn char_and_bool_slices() {
+    check(
+        r#"fn edit(mut v:Vec<char>)->Vec<char>{v.push('猫');v}
+fn append(b:&mut Vec<bool>){b.push(true);b.swap(0,1);}
+fn both(v:&[char],b:&[bool]){println!("{} {}",v[0],b[0]);}
+fn main(){let c=vec!['a'];let x=edit(c);let mut b=vec![false];append(&mut b);both(&x[1..],&b);}"#,
+        "",
+        "猫 true\n",
+    );
+}
+#[test]
+fn matrices() {
+    check(
+        r#"fn grid(a:Vec<Vec<char>>)->Vec<Vec<char>>{a}
+fn sum(a:&[Vec<usize>])->usize{a[0][0]+a[1][1]}
+fn main(){input!{s:[Chars;2], a:[[usize;2];2]}let t=grid(s);println!("{} {}",t[1][1],sum(&a));}"#,
+        "ab 猫犬 1 2 3 4",
+        "犬 5\n",
+    );
+}
+#[test]
+fn scalars() {
+    check(
+        r#"fn size(s:&str)->usize{s.len()}
+fn square(x:f64)->f64{x*x}
+fn wide(x:u128)->i128{x as i128+1}
+fn main(){let s=String::from("xyz");
+println!("{} {} {} {} {}",size(&s),size("猫"),size(&s[1..]),square(1.5),wide(99u128));}"#,
+        "",
+        "3 3 2 2.25 100\n",
+    );
+}
+#[test]
+fn nested_calls() {
+    check(
+        r#"use std::collections::{HashMap,HashSet,VecDeque};
+fn add(m:&mut HashMap<usize,Vec<usize>>){m.entry(4).or_insert(vec![]).push(8);}
+fn len(m:&HashMap<usize,Vec<usize>>)->usize{m[&4].len()}
+fn visit(s:&HashSet<(usize,usize)>)->bool{s.contains(&(1,2))}
+fn queue(q:&mut VecDeque<(String,usize)>){q.push_back((String::from("q"),4));}
+fn main(){
+    let mut m=HashMap::new();add(&mut m);
+    let mut s=HashSet::new();s.insert((1,2));
+    let mut q=VecDeque::new();queue(&mut q);
+    let (x,i)=q.pop_front().unwrap();println!("{} {} {x} {i}",len(&m),visit(&s));
+}"#,
+        "",
+        "1 true q 4\n",
+    );
+}
+#[test]
+fn signatures_reject_incompatible_shapes() {
+    for code in [
+"fn f(x:Vec<bool>){}fn main(){f(vec!['a']);}",
+"fn f(x:&Vec<Vec<usize>>){}fn main(){let a=vec![1];f(&a);}",
+"fn f(x:u128){}fn main(){f(-1);}",
+"fn f()->Vec<char>{vec![42]}fn main(){let x=f();}",
+"use std::collections::HashMap; fn f(m:&HashMap<char,char>){}fn main(){let mut m=HashMap::new();m.insert('a',1);f(&m);}",
+]{assert!(execute(code).is_err(),"{code}");}
+}

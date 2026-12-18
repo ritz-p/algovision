@@ -361,6 +361,16 @@ impl Machine<'_> {
                     let (value, layout) = self.initializer(&m.receiver)?;
                     let length = match value {
                         Value::Text(t) => t.len(),
+                        Value::Matrix { data, cols } => data.len() / cols.max(1),
+                        Value::Composite(c) if c.form != Form::Tuple => {
+                            c.items.len() / if c.form == Form::Map { 2 } else { 1 }
+                        }
+                        Value::Array(_) if matches!(layout, Shape::Segments(..)) => {
+                            let Shape::Segments(_, offsets) = layout else {
+                                unreachable!()
+                            };
+                            offsets.len() - 1
+                        }
                         Value::Array(data) => {
                             data.len()
                                 / match layout {
@@ -521,6 +531,9 @@ impl Machine<'_> {
                     unreachable!()
                 };
                 let n = match path.path.get_ident().unwrap().to_string().as_str() {
+                    "i128" => v,
+                    "u128" if v >= 0 => v,
+                    "u128" => return Err(err(s, "整数の範囲超過です")),
                     "i8" => i128::from(v as i8),
                     "i16" => i128::from(v as i16),
                     "i32" => i128::from(v as i32),

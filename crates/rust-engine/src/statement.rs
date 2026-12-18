@@ -743,7 +743,10 @@ impl Machine<'_> {
         }
         let tuple_push = m.method == "push"
             && m.args.len() == 1
-            && matches!(shape, Shape::TupleVec(_) | Shape::Plain | Shape::Chars);
+            && matches!(
+                shape,
+                Shape::TupleVec(_) | Shape::Plain | Shape::Chars | Shape::Bools
+            );
         if matches!(shape, Shape::Plain | Shape::Reference | Shape::Chars)
             && m.args.is_empty()
             && matches!(
@@ -812,8 +815,8 @@ impl Machine<'_> {
             self.remove(m)?;
             return Ok(());
         }
-        let char_swap = *shape == Shape::Chars && m.method == "swap";
-        if !matches!(shape, Shape::Plain | Shape::Reference) && !char_swap && !tuple_push {
+        let typed_swap = matches!(shape, Shape::Chars | Shape::Bools) && m.method == "swap";
+        if !matches!(shape, Shape::Plain | Shape::Reference) && !typed_swap && !tuple_push {
             self.container_method(m, false)?;
             return Ok(());
         }
@@ -835,17 +838,22 @@ impl Machine<'_> {
                 {
                     return self.start_composite(&name, Form::Vector, vec![v], s);
                 }
-                if let Value::Character(ch) = v {
+                if matches!(v, Value::Character(_) | Value::Bool(_)) {
+                    let (item_shape, cell) = match v {
+                        Value::Character(ch) => (Shape::Chars, ch as i128),
+                        Value::Bool(b) => (Shape::Bools, i128::from(b)),
+                        _ => unreachable!(),
+                    };
                     let var = self.writable(&name, s)?;
                     if var.fixed
-                        || !(var.shape == Shape::Chars
+                        || !(var.shape == item_shape
                             || var.shape == Shape::Plain
                                 && matches!(&var.value,Value::Array(a) if a.is_empty()))
                     {
-                        return Err(err(s, "文字の Vec が必要です"));
+                        return Err(err(s, "Vec の要素型を確認してください"));
                     }
-                    var.shape = Shape::Chars;
-                    params.push(ch as i128);
+                    var.shape = item_shape;
+                    params.push(cell);
                     continue;
                 }
                 if self.variable(&name, s)?.shape != Shape::Plain {

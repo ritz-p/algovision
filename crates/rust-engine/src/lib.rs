@@ -112,7 +112,7 @@ struct Frame {
     loans: HashMap<String, Vec<bool>>,
     versions: HashMap<String, flow::Writers>,
     // A hidden &mut parameter still owns the value to copy back on return.
-    hidden_refs: HashMap<String, (Value, Option<Origin>)>,
+    hidden_refs: HashMap<String, (Value, Shape, Option<Origin>)>,
     vars: HashMap<String, Variable>,
 }
 struct Machine<'a> {
@@ -357,7 +357,7 @@ impl Machine<'_> {
                     frame
                         .hidden_refs
                         .entry(n.clone())
-                        .or_insert((old.value, last));
+                        .or_insert((old.value, old.shape, last));
                 }
                 frame.moved.remove(&n);
                 frame.loans.remove(&n);

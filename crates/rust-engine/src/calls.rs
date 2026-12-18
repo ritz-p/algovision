@@ -15,6 +15,10 @@ pub fn cost(v: &Value) -> usize {
 
 enum Kind {
     Container(Shape),
+    Float,
+    UnsignedWide,
+    Grid(Shape),
+    Typed(Form, Vec<Kind>),
     Text,
     Character,
     Int,
@@ -24,13 +28,18 @@ enum Kind {
     Outcome,
 }
 pub fn integer_type(t: &Type) -> bool {
-    matches!(kind(t), Ok(Kind::Int))
+    matches!(t,Type::Path(p) if p.path.get_ident().is_some_and(|id| matches!(id.to_string().as_str(),
+    "i8"|"i16"|"i32"|"i64"|"isize"|"u8"|"u16"|"u32"|"u64"|"usize"|"i128"|"u128")))
+}
+fn is_str(t: &Type) -> bool {
+    matches!(t,Type::Path(p) if p.path.is_ident("str"))
 }
 fn referenced(t: &syn::TypeReference) -> Result<Kind> {
     if let Type::Slice(a) = t.elem.as_ref() {
-        if integer_type(&a.elem) {
-            return Ok(Kind::Vector);
-        }
+        return vector(&a.elem);
+    }
+    if is_str(&t.elem) && t.mutability.is_none() {
+        return Ok(Kind::Text);
     }
     kind(&t.elem)
 }
@@ -44,18 +53,42 @@ fn tuple_width(t: &Type) -> Option<usize> {
     None
 }
 
+fn vector(t: &Type) -> Result<Kind> {
+    if integer_type(t) {
+        return Ok(Kind::Vector);
+    }
+    if let Some(n) = tuple_width(t) {
+        return Ok(Kind::Container(Shape::TupleVec(n)));
+    }
+    Ok(match kind(t)? {
+        Kind::Character => Kind::Container(Shape::Chars),
+        Kind::Bool => Kind::Container(Shape::Bools),
+        Kind::Vector => Kind::Grid(Shape::Plain),
+        Kind::Container(shape @ (Shape::Chars | Shape::Bools | Shape::TupleVec(2))) => {
+            Kind::Grid(shape)
+        }
+        item => Kind::Typed(Form::Vector, vec![item]),
+    })
+}
+
 fn kind(ty: &Type) -> Result<Kind> {
     if let Type::Tuple(t) = ty {
         if (1..=64).contains(&t.elems.len()) && t.elems.iter().all(integer_type) {
             return Ok(Kind::Container(Shape::Tuple(t.elems.len())));
         }
+        if (1..=64).contains(&t.elems.len()) {
+            return Ok(Kind::Typed(
+                Form::Tuple,
+                t.elems.iter().map(kind).collect::<Result<_>>()?,
+            ));
+        }
     }
     if let Type::Path(p) = ty {
         if let Some(id) = p.path.get_ident() {
             match id.to_string().as_str() {
-                "i8" | "i16" | "i32" | "i64" | "isize" | "u8" | "u16" | "u32" | "u64" | "usize" => {
-                    return Ok(Kind::Int)
-                }
+                "u128" => return Ok(Kind::UnsignedWide),
+                _ if integer_type(ty) => return Ok(Kind::Int),
+                "f64" => return Ok(Kind::Float),
                 "bool" => return Ok(Kind::Bool),
                 "String" => return Ok(Kind::Text),
                 "char" => return Ok(Kind::Character),
@@ -73,10 +106,15 @@ fn kind(ty: &Type) -> Result<Kind> {
                     ("Result", [Ty(a), Ty(b)]) if integer_type(a) && integer_type(b) => {
                         return Ok(Kind::Outcome)
                     }
-                    ("Vec", [Ty(t)]) if integer_type(t) => return Ok(Kind::Vector),
-                    ("Vec", [Ty(t)]) => tuple_width(t).map(Shape::TupleVec),
+                    ("Vec", [Ty(t)]) => return vector(t),
                     ("VecDeque", [Ty(t)]) if integer_type(t) => Some(Shape::Deque),
-                    ("VecDeque", [Ty(t)]) => tuple_width(t).map(Shape::TupleDeque),
+                    ("VecDeque", [Ty(t)]) => {
+                        return Ok(if let Some(n) = tuple_width(t) {
+                            Kind::Container(Shape::TupleDeque(n))
+                        } else {
+                            Kind::Typed(Form::Queue, vec![kind(t)?])
+                        })
+                    }
                     ("BTreeSet", [Ty(t)]) if integer_type(t) => Some(Shape::OrderedSet(1)),
                     ("BTreeSet", [Ty(t)]) => tuple_width(t).map(Shape::OrderedSet),
                     ("HashSet", [Ty(t)]) if integer_type(t) => Some(Shape::Set),
@@ -89,6 +127,10 @@ fn kind(ty: &Type) -> Result<Kind> {
                         } else {
                             Shape::Map
                         })
+                    }
+                    ("HashSet", [Ty(t)]) => return Ok(Kind::Typed(Form::Set, vec![kind(t)?])),
+                    ("HashMap", [Ty(a), Ty(b)]) => {
+                        return Ok(Kind::Typed(Form::Map, vec![kind(a)?, kind(b)?]))
                     }
                     _ => None,
                 };
@@ -104,10 +146,91 @@ fn kind(ty: &Type) -> Result<Kind> {
     ))
 }
 
+impl Kind {
+    fn accepts(&self, value: &Value) -> bool {
+        match (self, value) {
+            (Self::Typed(form, kinds), Value::Composite(c)) => {
+                c.form == *form
+                    && (*form != Form::Tuple || c.items.len() == kinds.len())
+                    && c.items.len() % kinds.len() == 0
+                    && c.items
+                        .iter()
+                        .zip(kinds.iter().cycle())
+                        .all(|(v, k)| k.accepts(v))
+            }
+            (Self::Container(Shape::Set), Value::Composite(c)) => {
+                c.form == Form::Set && c.items.iter().all(|v| matches!(v, Value::Int(_)))
+            }
+            (Self::Container(Shape::Tuple(n)), Value::Composite(c)) => {
+                c.form == Form::Tuple
+                    && c.items.len() == *n
+                    && c.items.iter().all(|v| matches!(v, Value::Int(_)))
+            }
+            (Self::UnsignedWide, Value::Int(v)) => *v >= 0,
+            (Self::Float, Value::Float(_))
+            | (Self::Text, Value::Text(_))
+            | (Self::Character, Value::Character(_))
+            | (Self::Optional, Value::Optional(_))
+            | (Self::Outcome, Value::Outcome(_))
+            | (Self::Int, Value::Int(_))
+            | (Self::Bool, Value::Bool(_))
+            | (Self::Vector, Value::Array(_)) => true,
+            _ => false,
+        }
+    }
+}
+
 // A flat array alone does not distinguish maps, queues, tuples and sets.
 // Resolve untyped empty constructors against the signature at the boundary.
 fn checked(kind: Kind, mut v: Value, actual: &Shape, s: Span) -> Result<(Value, Shape)> {
     let mismatch = || err(s, "関数で指定した型と値が異なります");
+    if let Kind::Grid(expected) = &kind {
+        let valid = match (&v, actual) {
+            (Value::Matrix { .. }, Shape::Plain | Shape::Chars | Shape::Bools) => {
+                actual == expected
+            }
+            (Value::Array(_), Shape::Segments(row, _)) => matches!(
+                (row, expected),
+                (RowKind::Numbers, Shape::Plain)
+                    | (RowKind::Chars, Shape::Chars)
+                    | (RowKind::Weighted, Shape::TupleVec(2))
+            ),
+            _ => false,
+        };
+        return if valid {
+            Ok((v, actual.clone()))
+        } else {
+            Err(mismatch())
+        };
+    }
+    if let Kind::Typed(form, kinds) = &kind {
+        if matches!(
+            (form, actual, kinds.as_slice()),
+            (
+                Form::Vector,
+                Shape::Segments(RowKind::Text, _),
+                [Kind::Text]
+            )
+        ) {
+            return Ok((v, actual.clone()));
+        }
+        if matches!(&v,Value::Array(a) if a.is_empty())
+            && matches!(
+                (actual, form),
+                (Shape::Set, Form::Set)
+                    | (Shape::EmptyDeque, Form::Queue)
+                    | (Shape::Map, Form::Map)
+                    | (Shape::Plain, Form::Vector)
+            )
+        {
+            v = composite::group(*form, vec![]);
+        }
+        return if kind.accepts(&v) {
+            Ok((v, Shape::Composite))
+        } else {
+            Err(mismatch())
+        };
+    }
     if let Kind::Container(expected) = kind {
         if let (Shape::TupleVec(width), Value::Matrix { data, cols }) = (&expected, &mut v) {
             if width == cols && matches!(actual, Shape::Tuples | Shape::Pairs | Shape::Plain) {
@@ -125,22 +248,17 @@ fn checked(kind: Kind, mut v: Value, actual: &Shape, s: Span) -> Result<(Value, 
                     (actual, &expected),
                     (Shape::OrderedSet(0), Shape::OrderedSet(_))
                         | (Shape::EmptyDeque, Shape::Deque | Shape::TupleDeque(_))
-                        | (Shape::Plain, Shape::TupleVec(_))
+                        | (
+                            Shape::Plain,
+                            Shape::TupleVec(_) | Shape::Bools | Shape::Chars
+                        )
                 )
         {
             return Ok((v, expected));
         }
         return Err(mismatch());
     }
-    if matches!((kind,&v),
-        (Kind::Text, Value::Text(_))
-            | (Kind::Character, Value::Character(_))
-            | (Kind::Optional, Value::Optional(_))
-            | (Kind::Outcome, Value::Outcome(_))
-            | (Kind::Int, Value::Int(_))
-            | (Kind::Bool, Value::Bool(_))
-            | (Kind::Vector, Value::Array(_)) if matches!(actual,Shape::Plain|Shape::Reference)
-    ) {
+    if matches!(actual, Shape::Plain | Shape::Reference) && kind.accepts(&v) {
         Ok((v, Shape::Plain))
     } else {
         Err(mismatch())
@@ -362,20 +480,29 @@ impl Machine<'_> {
             let (value, mutable, fixed, shape) = if let Type::Reference(t) = &*p.ty {
                 frame.reference_params.insert(name.clone());
                 let change = t.mutability.is_some();
+                let slice = matches!(e,Expr::Reference(r) if r.mutability.is_none()&&matches!(&*r.expr,Expr::Index(i) if matches!(*i.index,Expr::Range(_))));
                 if !change
-                    && matches!(referenced(t)?, Kind::Vector)
-                    && matches!(e,Expr::Reference(r) if r.mutability.is_none()&&matches!(&*r.expr,Expr::Index(i) if matches!(*i.index,Expr::Range(_))))
+                    && (slice
+                        || (is_str(&t.elem) && !matches!(e, Expr::Reference(_) | Expr::Path(_))))
                 {
-                    let value = self.eval(e)?;
-                    if !matches!(value, Value::Array(_)) {
-                        return Err(err(s, "整数列のスライスが必要です"));
-                    }
-                    (value, false, true, Shape::Reference)
+                    let (value, shape) = self.initializer(e)?;
+                    let (value, shape) = checked(referenced(t)?, value, &shape, e.span())?;
+                    (
+                        value,
+                        false,
+                        true,
+                        if shape == Shape::Plain {
+                            Shape::Reference
+                        } else {
+                            shape
+                        },
+                    )
                 } else {
                     let (original, requested) = match e {
                         Expr::Reference(r) => (ident(&r.expr)?, r.mutability.is_some()),
                         Expr::Path(_)
-                            if self.reference_param(&ident(e)?)
+                            if is_str(&t.elem)
+                                || self.reference_param(&ident(e)?)
                                 || matches!(
                                     self.variable(&ident(e)?, e.span())?.shape,
                                     Shape::Reference | Shape::RefTuple(_)
@@ -419,17 +546,16 @@ impl Machine<'_> {
                     } else {
                         let (v, shape) =
                             checked(referenced(t)?, v.value.clone(), &v.shape, e.span())?;
-                        (
-                            v,
-                            if shape == Shape::Plain {
-                                Shape::Reference
-                            } else {
-                                shape
-                            },
-                        )
+                        let layout = if shape == Shape::Plain && !matches!(v, Value::Matrix { .. })
+                        {
+                            Shape::Reference
+                        } else {
+                            shape
+                        };
+                        (v, layout)
                     };
                     if change {
-                        write_back.push((original.clone(), name.clone(), layout.clone()))
+                        write_back.push((original.clone(), name.clone(), referenced(t)?))
                     }
                     let owner = self.frames[self.base..]
                         .iter_mut()
@@ -562,18 +688,26 @@ impl Machine<'_> {
         self.guard = caller_guard;
         self.calls.pop();
         self.base = caller_base;
-        for (name, param, layout) in write_back {
-            let (value, origin) = frame.hidden_refs.get(&param).cloned().unwrap_or_else(|| {
-                (
-                    frame.vars[&param].value.clone(),
-                    frame.versions.get(&param).map(|w| w.last),
-                )
-            });
+        for (name, param, expected) in write_back {
+            let (value, layout, origin) =
+                frame.hidden_refs.get(&param).cloned().unwrap_or_else(|| {
+                    (
+                        frame.vars[&param].value.clone(),
+                        frame.vars[&param].shape.clone(),
+                        frame.versions.get(&param).map(|w| w.last),
+                    )
+                });
+            let (value, layout) = if layout == Shape::Reference {
+                (value, layout)
+            } else {
+                checked(expected, value, &layout, s)?
+            };
             let dst = self.writable(&name, s)?;
-            if layout != Shape::Reference {
+            let changed = layout != Shape::Reference && dst.shape != layout;
+            if changed {
                 dst.shape = layout;
             }
-            if dst.value != value {
+            if changed || dst.value != value {
                 dst.value = value.clone();
                 self.pending = Inputs {
                     direct_binding: true,

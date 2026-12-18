@@ -157,8 +157,10 @@ export function apply(s: State, e: Event) {
         if (Array.isArray(e.value)) next.keys = e.value.map((_, i) => i);
         s.writes++;
       } else if (Array.isArray(old.value) && old.keys) {
-        if (e.kind === "ArrayWrite" && e.layout === "chars" && !old.value.length)
-          next.type = "Vec<char>";
+        if (e.kind === "ArrayWrite" && !old.value.length) {
+          if (e.layout === "chars") next.type = "Vec<char>";
+          if (e.layout === "bool") next.type = "Vec<bool>";
+        }
         const cells = (next.cells = old.cells?.slice() ?? []);
         if (e.kind === "ArraySwap") {
           for (const index of [e.left, e.right])

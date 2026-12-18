@@ -23,6 +23,7 @@ mod flow;
 mod inference;
 mod ordered;
 mod priority;
+mod vec_ops;
 use algovision_trace::{Flow, Inputs, Origin};
 mod branches;
 mod wasi;

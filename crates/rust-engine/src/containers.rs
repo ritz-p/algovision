@@ -12,16 +12,18 @@ pub(super) enum Shape {
     // Expression result, normalized to Chars when recorded in a local frame.
     SharedChars,
     CharOption,
+    BoolOption,
     RefCharOption,
+    RefBoolOption,
     Bools,
     Pairs,
     Tuples,
     Cube(usize, usize),
     Segments(RowKind, Vec<usize>),
     Reference,
-    DoubleRef,
     Map,
     RefItems,
+    DoubleRef,
     RefOption,
     OrderedMap,
     OrderedSet(usize),
@@ -42,7 +44,10 @@ pub(super) enum Shape {
 }
 impl Shape {
     pub(super) fn borrowed_option(&self) -> bool {
-        matches!(self, Self::RefOption | Self::RefCharOption)
+        matches!(
+            self,
+            Self::RefOption | Self::RefCharOption | Self::RefBoolOption
+        )
     }
     pub(super) fn character_payload(borrowed: bool) -> Self {
         if borrowed {
@@ -53,6 +58,9 @@ impl Shape {
     }
     pub(super) fn char_option(&self) -> bool {
         matches!(self, Self::CharOption | Self::RefCharOption)
+    }
+    pub(super) fn bool_option(&self) -> bool {
+        matches!(self, Self::BoolOption | Self::RefBoolOption)
     }
     pub fn hint(&self, defs: &HashMap<String, Vec<String>>, value: &Value) -> Option<ViewHint> {
         let (mode, reason, kind, labels) = match self {
@@ -436,6 +444,51 @@ impl Machine<'_> {
                 _ => self.array(&name, s)?.is_empty(),
             };
             return Ok(Some(Value::Bool(empty)));
+        }
+        if op == "pop"
+            && args.is_empty()
+            && matches!(
+                shape,
+                Shape::Plain
+                    | Shape::Reference
+                    | Shape::Chars
+                    | Shape::Bools
+                    | Shape::TupleVec(_)
+                    | Shape::Tuples
+                    | Shape::Pairs
+            )
+        {
+            return self.vec_pop(name, unwrap, s);
+        }
+        if shape == Shape::OrderedMap
+            && args.is_empty()
+            && matches!(op.as_str(), "pop_first" | "pop_last")
+        {
+            self.writable(&name, s)?;
+            let len = self.array(&name, s)?.len();
+            if len == 0 {
+                return if unwrap {
+                    Err(err(s, "空のマップです"))
+                } else {
+                    Ok(Some(Value::Optional(None)))
+                };
+            }
+            let start = if op == "pop_first" { 0 } else { len - 2 };
+            let pair = self.read_ordered_row(&name, start..start + 2, s)?;
+            let payload = std::mem::take(&mut self.pending);
+            let Value::Array(a) = &mut self.writable(&name, s)?.value else {
+                unreachable!()
+            };
+            a.drain(start..start + 2);
+            let value = Value::Array(a.clone());
+            self.note(&name, None);
+            self.emit(s, Action::VariableChanged { name, value })?;
+            self.pending = payload;
+            return Ok(Some(if unwrap {
+                Value::Array(pair)
+            } else {
+                Value::SomeTuple(pair)
+            }));
         }
         if shape == Shape::MinPairs
             || (shape == Shape::Heap

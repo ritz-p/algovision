@@ -21,26 +21,35 @@ impl Machine<'_> {
             return Err(err(s, "引数が正しくありません"));
         }
         let (v, kind) = self.eval_shaped(&m.receiver)?;
-        if let (Shape::CharOption | Shape::RefCharOption, Value::Optional(ch)) = (&kind, &v) {
-            let fallback = match op.as_str() {
-                "unwrap_or" => match self.eval(&m.args[0])? {
-                    Value::Character(c) => Some(c),
-                    _ => return Err(err(s, "文字が必要です")),
-                },
-                "unwrap_or_default" => Some(char::default()),
-                _ => None,
-            };
-            if op == "unwrap" || fallback.is_some() {
-                if kind.borrowed_option() {
-                    if let Some(out) = dest {
+        if let (
+            Shape::CharOption | Shape::RefCharOption | Shape::BoolOption | Shape::RefBoolOption,
+            Value::Optional(x),
+        ) = (&kind, &v)
+        {
+            if matches!(op.as_str(), "unwrap" | "unwrap_or" | "unwrap_or_default") {
+                if let Some(out) = dest {
+                    if kind.borrowed_option() {
                         *out = Shape::Reference;
                     }
                 }
-                return match ch {
-                    Some(x) => eval::character(*x, s),
-                    None => fallback
-                        .map(Value::Character)
-                        .ok_or_else(|| err(s, "文字がありません")),
+                let fallback = match op.as_str() {
+                    "unwrap_or" => Some(self.eval(&m.args[0])?),
+                    "unwrap_or_default" if kind.char_option() => {
+                        Some(Value::Character(char::default()))
+                    }
+                    "unwrap_or_default" => Some(Value::Bool(false)),
+                    _ => None,
+                };
+                if fallback.as_ref().is_some_and(|v| {
+                    !(kind.char_option() && matches!(v, Value::Character(_))
+                        || kind.bool_option() && matches!(v, Value::Bool(_)))
+                }) {
+                    return Err(err(s, "Option の要素型が異なります"));
+                }
+                return match x {
+                    Some(x) if kind.char_option() => eval::character(*x, s),
+                    Some(x) => Ok(Value::Bool(*x != 0)),
+                    None => fallback.ok_or_else(|| err(s, "取り出す値がありません")),
                 };
             }
         }
@@ -299,7 +308,9 @@ impl Machine<'_> {
                 self.declare(
                     name,
                     Variable {
-                        value: if subject_kind.char_option()
+                        value: if subject_kind.bool_option() {
+                            Value::Bool(x != 0)
+                        } else if subject_kind.char_option()
                             || matches!(subject, Value::Character(_))
                         {
                             eval::character(x, s)?

@@ -186,6 +186,10 @@ impl Machine<'_> {
     ) -> Result<Option<(Value, Shape)>> {
         let s = c.span();
         match path {
+            "Vec::with_capacity" if c.args.len() == 1 => {
+                let _capacity = self.index(&c.args[0])?;
+                return Ok(Some((Value::Array(vec![]), Shape::Plain)));
+            }
             "min" | "std::cmp::min" | "cmp::min" | "max" | "std::cmp::max" | "cmp::max"
                 if c.args.len() == 2 =>
             {

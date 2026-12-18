@@ -152,19 +152,28 @@ impl Machine<'_> {
                 indices,
                 indexed,
                 borrowed,
-                ..
+                row_cells,
             } = self.iteration(&m.receiver, true)?;
             if indexed {
                 return Err(err(s, "添字付き反復は未対応です"));
             }
-            if !matches!(&self.variable(&name, s)?.value, Value::Array(_))
+            if !row_cells && !matches!(&self.variable(&name, s)?.value, Value::Array(_))
                 || self.variable(&name, s)?.shape.tuple_width().is_some()
             {
                 return Err(err(s, "一次元配列が必要です"));
             }
             if let (Some(out), "find") = (dest, op.as_str()) {
                 *out = match self.variable(&name, s)?.shape {
-                    Shape::Chars => Shape::character_payload(borrowed),
+                    Shape::Chars | Shape::Segments(RowKind::Chars, _) => {
+                        Shape::character_payload(borrowed)
+                    }
+                    Shape::Bools => {
+                        if borrowed {
+                            Shape::RefBoolOption
+                        } else {
+                            Shape::BoolOption
+                        }
+                    }
                     _ if borrowed => Shape::RefOption,
                     _ => Shape::Plain,
                 };
@@ -212,9 +221,13 @@ impl Machine<'_> {
         };
         let item = match kind {
             Shape::CharOption | Shape::RefCharOption => eval::character(x, s)?,
+            Shape::BoolOption | Shape::RefBoolOption => Value::Bool(x != 0),
             _ => Value::Int(x),
         };
-        let borrowed = kind.borrowed_option();
+        let borrowed = matches!(
+            kind,
+            Shape::RefOption | Shape::RefCharOption | Shape::RefBoolOption
+        );
         self.closure_item(&c.inputs[0], item, borrowed, false)?;
         let (out, output_kind) = self.eval_shaped(&c.body)?;
         self.leave_binding(c.body.span())?;
@@ -223,12 +236,15 @@ impl Machine<'_> {
                 *dest = output_kind;
             } else if matches!(out, Value::Character(_)) {
                 *dest = Shape::character_payload(output_kind == Shape::Reference);
+            } else if matches!(out, Value::Bool(_)) {
+                *dest = Shape::BoolOption;
             }
         }
         match (v, op.as_str(), out) {
             (Value::Optional(_), "map", Value::Character(y)) => {
                 Ok(Value::Optional(Some(y as i128)))
             }
+            (Value::Optional(_), "map", Value::Bool(y)) => Ok(Value::Optional(Some(i128::from(y)))),
             (Value::Optional(_), "map", Value::Int(y)) => Ok(Value::Optional(Some(y))),
             (Value::Outcome(_), "map", Value::Int(y)) => Ok(Value::Outcome(Ok(y))),
             (Value::Outcome(_), "map_err", Value::Int(y)) => Ok(Value::Outcome(Err(y))),
@@ -239,7 +255,8 @@ impl Machine<'_> {
     }
     fn item_value(&self, name: &str, x: i128, s: Span) -> Result<Value> {
         Ok(match self.variable(name, s)?.shape {
-            Shape::Chars => eval::character(x, s)?,
+            Shape::Chars | Shape::Segments(RowKind::Chars, _) => eval::character(x, s)?,
+            Shape::Bools => Value::Bool(x != 0),
             _ => Value::Int(x),
         })
     }
@@ -565,11 +582,9 @@ impl Machine<'_> {
                 }
             }
         }
-        let converts = stages
-            .iter()
-            .any(|(op, ..)| matches!(op.as_str(), "map" | "filter_map"));
         let flatten_rows = matrix.is_some();
         let pairs = self.pairs(source)?;
+        let mut row_cells = false;
         let (name, indices, source_borrowed) = if let Some(p) = &pairs {
             if stages.is_empty() {
                 if m.method == "collect" {
@@ -593,31 +608,32 @@ impl Machine<'_> {
         } else if let Some(rows) = matrix {
             rows
         } else {
-            let allow_chars = converts
-                || (flat.is_none()
-                    && matches!(
-                        m.method.to_string().as_str(),
-                        "min" | "max" | "count" | "collect"
-                    ));
-            let it = self.iteration(source, allow_chars)?;
-            if self.variable(&it.name, s)?.shape.tuple_width().is_some()
-                || (it.indexed && allow_chars)
-            {
+            let it = self.iteration(source, true)?;
+            if it.indexed && (m.method == "min" || m.method == "max") {
                 return Err(err(s, "一次元配列が必要です"));
             }
+            row_cells = it.row_cells;
             (it.name, it.indices, it.borrowed)
         };
-        if pairs.is_none()
-            && !flatten_rows
-            && matches!(self.variable(&name, s)?.value, Value::Matrix { .. })
-        {
-            return Err(err(
-                s,
-                "行列には flat_map、タプル配列には for の分解パターンを使用してください",
-            ));
+        let ordinary = pairs.is_none() && !flatten_rows;
+        let tuple = ordinary
+            && matches!(
+                self.variable(&name, s)?.shape,
+                Shape::TupleVec(_) | Shape::Pairs | Shape::Tuples
+            );
+        let chars = row_cells || ordinary && self.variable(&name, s)?.shape == Shape::Chars;
+        let typed = chars || ordinary && self.variable(&name, s)?.shape == Shape::Bools;
+        if tuple && !matches!(stages.last(),Some((op,..)) if op=="map") {
+            return Err(err(s, "タプル列には map で変換を指定してください"));
         }
-        let chars =
-            pairs.is_none() && !flatten_rows && self.variable(&name, s)?.shape == Shape::Chars;
+        let converts = stages
+            .iter()
+            .any(|(op, ..)| matches!(op.as_str(), "map" | "filter_map"));
+        let char_terminal =
+            chars && matches!(m.method.to_string().as_str(), "min" | "max" | "collect");
+        if typed && !converts && (flat.is_some() || (m.method != "count" && !char_terminal)) {
+            return Err(err(s, "整数への変換が必要です"));
+        }
         // Infer the output even when take(0), a predicate, or None skips every value.
         let mut char_output = chars.then(|| Shape::character_payload(source_borrowed));
         if chars {
@@ -628,6 +644,13 @@ impl Machine<'_> {
                     }
                 }
             }
+        }
+        if ordinary
+            && !tuple
+            && !row_cells
+            && matches!(self.variable(&name, s)?.value, Value::Matrix { .. })
+        {
+            return Err(err(s, "行列には flat_map が必要です"));
         }
         let mut data = Vec::new();
         let mut cells = vec![];
@@ -646,7 +669,17 @@ impl Machine<'_> {
                 .as_ref()
                 .map(|p| self.pair_read(p, i, s))
                 .transpose()?;
-            let mut x = if pair.is_some() {
+            let mut row = if tuple {
+                Some(if self.variable(&name, s)?.shape.tuple_width().is_some() {
+                    self.sequence_tuple(&name, i, s)?
+                } else {
+                    self.tuple_row(&name, i, s)?
+                })
+            } else {
+                None
+            };
+            let mut typed_item = typed;
+            let mut x = if pair.is_some() || tuple {
                 0
             } else if let Value::Matrix { data, .. } = &self.variable(&name, s)?.value {
                 let value = data[i];
@@ -664,7 +697,6 @@ impl Machine<'_> {
             };
             let mut keep = true;
             let mut borrowed = source_borrowed;
-            let mut typed_item = chars;
             for (op, c, skipped, remaining) in stages.iter_mut().rev() {
                 let Some(c) = c else {
                     if *remaining > 0 {
@@ -681,6 +713,8 @@ impl Machine<'_> {
                 }
                 if let Some(values) = pair.take() {
                     self.push_pair(&c.inputs[0], values)?;
+                } else if let Some(values) = row.take() {
+                    self.bind_elements(&c.inputs[0], &values, true, borrowed)?;
                 } else {
                     let value = if typed_item {
                         self.item_value(&name, x, s)?

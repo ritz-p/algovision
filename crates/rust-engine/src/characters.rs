@@ -145,18 +145,28 @@ impl Machine<'_> {
             let Ok(name) = ident(base) else {
                 return Ok(None);
             };
-            if self.variable(&name, s)?.shape != Shape::Chars {
+            if self.row_kind(&name, s)? != Shape::Chars {
                 return Ok(None);
             }
-            let it = self.iteration(&m.receiver, true)?;
-            let mut cells = vec![];
-            for index in it.indices {
-                data.push(self.iter_read(&name, index, s)?);
-                cells.push(std::mem::take(&mut self.pending.inputs));
-            }
-            self.pending.cells = cells;
+            self.read_character_items(m, &name, &mut data)?;
         }
         self.finish_characters(data, m, hint, shape).map(Some)
+    }
+    fn read_character_items(
+        &mut self,
+        m: &syn::ExprMethodCall,
+        name: &str,
+        data: &mut Vec<i128>,
+    ) -> Result<()> {
+        let s = m.span();
+        let it = self.iteration(&m.receiver, true)?;
+        let mut cells = vec![];
+        for index in it.indices {
+            data.push(self.iter_read(name, index, s)?);
+            cells.push(std::mem::take(&mut self.pending.inputs));
+        }
+        self.pending.cells = cells;
+        Ok(())
     }
     pub(super) fn finish_characters(
         &mut self,

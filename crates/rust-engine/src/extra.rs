@@ -7,6 +7,8 @@ pub(super) struct Iteration {
     pub indices: Vec<usize>,
     pub indexed: bool,
     pub borrowed: bool,
+    // Indices are absolute cell positions inside one row, not row ordinals.
+    pub row_cells: bool,
 }
 
 impl Machine<'_> {
@@ -229,14 +231,40 @@ impl Machine<'_> {
                 bounds = Some((lo, hi));
             }
         }
+        // Slice indices are relative to the selected row. Trace reads use absolute indices.
+        let sliced = |range: std::ops::Range<usize>| {
+            let (lo, end) = bounds.unwrap_or((0, None));
+            let hi = end.unwrap_or(range.len());
+            if lo > hi || hi > range.len() {
+                return Err(err(e.span(), "スライスの範囲外です"));
+            }
+            Ok(range.start + lo..range.start + hi)
+        };
+        if allow_non_numeric {
+            if let Expr::Index(row) = current {
+                let n = ident(&row.expr)?;
+                if self.row_kind(&n, e.span())? == Shape::Chars {
+                    let i = self.index(&row.index)?;
+                    let (range, _) = self.row_bounds(&n, i, e.span())?;
+                    let indices = apply_adapters(sliced(range)?, adapters);
+                    return Ok(Iteration {
+                        name: n,
+                        indices,
+                        indexed,
+                        borrowed: borrowed && !copied,
+                        row_cells: true,
+                    });
+                }
+            }
+        }
         let n = ident(current)?;
         let source = self.variable(&n, e.span())?;
         let kind = &source.shape;
-        let chars = matches!(
+        let typed_cells = matches!(
             (&source.shape, &source.value),
-            (Shape::Chars, Value::Array(_))
+            (Shape::Chars | Shape::Bools, Value::Array(_))
         );
-        if !(allow_non_numeric && (kind.tuple_width().is_some() || chars)
+        if !(allow_non_numeric && (kind.tuple_width().is_some() || typed_cells)
             || matches!(
                 kind,
                 Shape::Plain
@@ -258,32 +286,20 @@ impl Machine<'_> {
             Value::Matrix { cols: 2, data } => data.len() / 2,
             _ => self.array(&n, e.span())?.len(),
         };
-        let (lo, end) = bounds.unwrap_or((0, None));
-        let hi = end.unwrap_or(len);
-        if lo > hi || hi > len {
-            return Err(err(e.span(), "スライスの範囲外です"));
-        }
-        let mut indices: Vec<_> = (lo..hi).collect();
-        for (kind, k) in adapters.into_iter().rev() {
-            match kind.as_str() {
-                "rev" => indices.reverse(),
-                "take" => indices.truncate(k),
-                "skip" => {
-                    indices.drain(..k.min(indices.len()));
-                }
-                _ => indices = indices.into_iter().step_by(k).collect(),
-            }
-        }
+        let indices = apply_adapters(sliced(0..len)?, adapters);
         Ok(Iteration {
             name: n,
             indices,
             indexed,
             borrowed: (borrowed || *kind == Shape::RefItems) && !copied,
+            row_cells: false,
         })
     }
     pub(super) fn iter_read(&mut self, n: &str, index: usize, s: Span) -> Result<i128> {
-        let value = *self
-            .array(n, s)?
+        let (Value::Array(data) | Value::Matrix { data, .. }) = &self.variable(n, s)?.value else {
+            return Err(err(s, "配列が必要です"));
+        };
+        let value = *data
             .get(index)
             .ok_or_else(|| err(s, "反復中に長さが変わりました"))?;
         self.emit(
@@ -382,11 +398,11 @@ impl Machine<'_> {
                 return self.pair_loop(f, p);
             }
         }
-        if let Some((name, row)) = self.row_iterator(&f.expr)? {
-            return self.adjacency_loop(f, &name, row);
+        if let Some((name, row)) = self.row_iterator(source)? {
+            return self.adjacency_loop(f, &name, row, indexed);
         }
-        if let Some(name) = self.segment_iterator(&f.expr) {
-            return self.segment_loop(f, &name);
+        if let Some(name) = self.segment_iterator(source) {
+            return self.segment_loop(f, &name, indexed);
         }
         if self.is_lines(&f.expr) {
             return self.lines_loop(&f.pat, &f.body, f.span(), false);
@@ -406,8 +422,9 @@ impl Machine<'_> {
             indices,
             indexed,
             borrowed,
+            row_cells,
         } = self.iteration(&f.expr, true)?;
-        let chars = self.variable(&name, f.span())?.shape == Shape::Chars;
+        let chars = row_cells || self.variable(&name, f.span())?.shape == Shape::Chars;
         let s = f.span();
         let mode = if borrowed {
             TupleItem::Borrowed
@@ -421,55 +438,15 @@ impl Machine<'_> {
             if self.variable(&name, s)?.shape.tuple_width().is_some() {
                 let values = self.sequence_tuple(&name, i, s)?;
                 self.tuple_body(&f.pat, values, &f.body, indexed.then_some(j), mode)?;
-            } else if indexed && matches!(self.variable(&name, s)?.value, Value::Matrix { .. }) {
+            } else if !row_cells && matches!(self.variable(&name, s)?.value, Value::Matrix { .. }) {
                 let values = self.tuple_row(&name, i, s)?;
-                self.tuple_body(&f.pat, values, &f.body, Some(j), mode)?;
-            } else if self.variable(&name, s)?.shape == Shape::Tuples {
-                let pattern = if let Pat::Reference(p) = &*f.pat {
-                    &*p.pat
-                } else {
-                    &*f.pat
-                };
-                let Pat::Tuple(t) = pattern else {
-                    return Err(err(s, "タプルの各要素を指定してください"));
-                };
-                let values = self.tuple_row(&name, i, s)?;
-                self.sequence += 1;
-                self.frames.push(Frame {
-                    id: self.sequence,
-                    ..Default::default()
-                });
-                self.unpack(t, &values)?;
-                self.block(&f.body, false)?;
-                self.leave_binding(f.body.span())?;
-            } else if matches!(
-                self.variable(&name, s)?.value,
-                Value::Matrix { cols: 2, .. }
-            ) {
-                let mut pair = [0; 2];
-                let mut cells = vec![];
-                for (k, item) in pair.iter_mut().enumerate() {
-                    let index = i * 2 + k;
-                    let Value::Matrix { data, .. } = &self.variable(&name, s)?.value else {
-                        unreachable!()
-                    };
-                    *item = data[index];
-                    self.emit(
-                        s,
-                        Action::ArrayRead {
-                            name: name.clone(),
-                            index,
-                            value: *item,
-                        },
-                    )?;
-                    cells.push(std::mem::take(&mut self.pending.inputs));
-                }
-                self.pending.cells = cells;
-                self.scoped(&f.body, Some((&f.pat, pair[1], Some(pair[0]))), false)?;
+                self.tuple_body(&f.pat, values, &f.body, indexed.then_some(j), mode)?;
             } else {
                 let v = self.iter_read(&name, i, s)?;
                 let value = if chars {
                     eval::character(v, s)?
+                } else if self.variable(&name, s)?.shape == Shape::Bools {
+                    Value::Bool(v != 0)
                 } else {
                     Value::Int(v)
                 };
@@ -492,8 +469,8 @@ impl Machine<'_> {
         if m.method == "count" {
             return Ok(Value::Int(indices.len() as i128));
         }
-        if indexed {
-            return Err(err(m.span(), "タプルの合計は未対応です"));
+        if indexed || matches!(self.variable(&name, m.span())?.value, Value::Matrix { .. }) {
+            return Err(err(m.span(), "タプル・行の合計は未対応です"));
         }
         let mut sum = 0i128;
         for i in indices {
@@ -504,4 +481,19 @@ impl Machine<'_> {
         }
         Ok(Value::Int(sum))
     }
+}
+
+fn apply_adapters(range: std::ops::Range<usize>, adapters: Vec<(String, usize)>) -> Vec<usize> {
+    let mut indices: Vec<_> = range.collect();
+    for (kind, k) in adapters.into_iter().rev() {
+        match kind.as_str() {
+            "rev" => indices.reverse(),
+            "take" => indices.truncate(k),
+            "skip" => {
+                indices.drain(..k.min(indices.len()));
+            }
+            _ => indices = indices.into_iter().step_by(k).collect(),
+        }
+    }
+    indices
 }

@@ -258,11 +258,21 @@ impl Machine<'_> {
         ordinal: Option<usize>,
         borrowed: bool,
     ) -> Result<()> {
+        self.value_body(f, value, ordinal, borrowed, Shape::Plain)
+    }
+    pub(super) fn value_body(
+        &mut self,
+        f: &syn::ExprForLoop,
+        value: Value,
+        ordinal: Option<usize>,
+        borrowed: bool,
+        kind: Shape,
+    ) -> Result<()> {
         let pat = self.start_item(&f.pat, ordinal)?;
         let (pat, shape) = match pat {
-            Pat::Reference(p) if borrowed => (&*p.pat, Shape::Plain),
-            _ if borrowed => (pat, Shape::Reference),
-            _ => (pat, Shape::Plain),
+            Pat::Reference(p) if borrowed => (&*p.pat, kind),
+            _ if borrowed && kind == Shape::Plain => (pat, Shape::Reference),
+            _ => (pat, kind),
         };
         if !matches!(pat, Pat::Wild(_)) {
             let (name, mutable) = binding(pat)?;

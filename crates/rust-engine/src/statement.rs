@@ -362,7 +362,7 @@ impl Machine<'_> {
                     || matches!(call.method.to_string().as_str(), "pop_front" | "pop_back")
                         && shape.is_deque()
                     || matches!(call.method.to_string().as_str(), "pop_first" | "pop_last")
-                        && matches!(shape, Shape::OrderedSet(_)))
+                        && matches!(shape, Shape::OrderedSet(_) | Shape::OrderedMap))
                 {
                     return Err(err(
                         s,
@@ -603,9 +603,11 @@ impl Machine<'_> {
                 if !matches!(
                     self.variable(&n, s)?.shape,
                     Shape::Plain
+                        | Shape::BoolOption
+                        | Shape::RefBoolOption
+                        | Shape::RefCharOption
                         | Shape::Chars
                         | Shape::CharOption
-                        | Shape::RefCharOption
                         | Shape::RefOption
                         | Shape::RefTupleOption(_)
                         | Shape::TupleOption(_)
@@ -654,7 +656,11 @@ impl Machine<'_> {
                 }
                 _ => (),
             }
-            if var.shape.char_option() || rhs_shape.char_option() {
+            if var.shape.char_option()
+                || var.shape.bool_option()
+                || rhs_shape.char_option()
+                || rhs_shape.bool_option()
+            {
                 if var.shape == Shape::Plain && matches!(var.value, Value::Optional(None)) {
                     var.shape = rhs_shape.clone();
                 }
@@ -751,6 +757,21 @@ impl Machine<'_> {
             return self.append_text(name, m);
         }
         let shape = &self.variable(&name, s)?.shape;
+        if matches!(shape, Shape::TupleVec(_) | Shape::Pairs | Shape::Tuples)
+            && matches!(m.method.to_string().as_str(), "sort" | "sort_unstable")
+            && m.args.is_empty()
+        {
+            return self.custom_sort(m);
+        }
+        if m.method == "insert"
+            && m.args.len() == 2
+            && matches!(
+                shape,
+                Shape::Plain | Shape::Chars | Shape::Reference | Shape::Bools
+            )
+        {
+            return self.vec_insert(&name, m);
+        }
         let tuple_push = m.method == "push"
             && m.args.len() == 1
             && matches!(shape, Shape::TupleVec(_) | Shape::Plain | Shape::Chars);
@@ -1002,6 +1023,7 @@ impl Machine<'_> {
                     }
                     Value::Bool(b) => b.to_string(),
                     Value::SomeTuple(row) => algovision_trace::some_tuple_label(&row),
+                    Value::Optional(Some(x)) if shape.bool_option() => format!("Some({})", x != 0),
                     Value::Optional(Some(x)) if shape.char_option() => {
                         let Value::Character(ch) = eval::character(x, m.span())? else {
                             unreachable!()

@@ -120,6 +120,18 @@ impl Machine<'_> {
         }
     }
 
+    fn closure_char_result(&self, c: &syn::ExprClosure, input: Option<Shape>) -> Option<Shape> {
+        let mut scope = HashMap::new();
+        let (pattern, item) = match &c.inputs[0] {
+            Pat::Reference(r) => (&*r.pat, input.map(|_| Shape::CharOption)),
+            p => (p, input),
+        };
+        if let Pat::Ident(p) = pattern {
+            scope.insert(p.ident.to_string(), item);
+        }
+        self.char_result(&c.body, &scope)
+    }
+
     // Accepted closures run synchronously once per selected payload. No escaping values.
     pub(super) fn transform(
         &mut self,
@@ -194,26 +206,9 @@ impl Machine<'_> {
             (Value::Optional(Some(x)) | Value::Outcome(Ok(x)), "map" | "and_then")
             | (Value::Outcome(Err(x)), "map_err") => *x,
             (Value::Optional(None), "map" | "and_then") => {
-                let pattern = match &c.inputs[0] {
-                    Pat::Reference(r) => &*r.pat,
-                    p => p,
-                };
-                let param = match pattern {
-                    Pat::Ident(p) => Some(&p.ident),
-                    _ => None,
-                };
                 if let Some(dest) = dest {
-                    let mut scope = HashMap::new();
-                    if let Some(name) = param {
-                        let borrowed =
-                            kind.borrowed_option() && !matches!(c.inputs[0], Pat::Reference(_));
-                        scope.insert(
-                            name.to_string(),
-                            kind.char_option()
-                                .then(|| Shape::character_payload(borrowed)),
-                        );
-                    }
-                    if let Some(result) = self.char_result(&c.body, &scope) {
+                    let input = kind.char_option().then_some(kind);
+                    if let Some(result) = self.closure_char_result(c, input) {
                         *dest = result;
                     }
                 }
@@ -467,7 +462,8 @@ impl Machine<'_> {
     pub(super) fn pipeline(
         &mut self,
         m: &syn::ExprMethodCall,
-        mut shape: Option<&mut Shape>,
+        hint: Option<&str>,
+        shape: Option<&mut Shape>,
     ) -> Result<Value> {
         let s = m.span();
         let mut acc = None;
@@ -633,14 +629,21 @@ impl Machine<'_> {
         let converts = stages
             .iter()
             .any(|(op, ..)| matches!(op.as_str(), "map" | "filter_map"));
-        let char_extrema =
-            chars && !converts && flat.is_none() && (m.method == "min" || m.method == "max");
-        if char_extrema {
-            if let Some(dest) = shape.as_deref_mut() {
-                *dest = Shape::character_payload(source_borrowed);
-            }
-        } else if typed && !converts && m.method != "count" {
+        let char_terminal =
+            chars && matches!(m.method.to_string().as_str(), "min" | "max" | "collect");
+        if typed && !converts && (flat.is_some() || (m.method != "count" && !char_terminal)) {
             return Err(err(s, "整数への変換が必要です"));
+        }
+        // Infer the output even when take(0), a predicate, or None skips every value.
+        let mut char_output = chars.then(|| Shape::character_payload(source_borrowed));
+        if chars {
+            for (op, closure, ..) in stages.iter().rev() {
+                if matches!(op.as_str(), "map" | "filter_map") {
+                    if let Some(c) = closure {
+                        char_output = self.closure_char_result(c, char_output);
+                    }
+                }
+            }
         }
         if ordinary
             && !tuple
@@ -725,16 +728,20 @@ impl Machine<'_> {
                         matches!(op.as_str(), "filter" | "take_while" | "skip_while"),
                     )?;
                 }
-                let (value, result_kind) = if chars && typed_item && op == "filter_map" {
+                let (value, result_kind) = if chars && matches!(op.as_str(), "map" | "filter_map") {
                     self.eval_shaped(&c.body)?
                 } else {
                     (self.eval(&c.body)?, Shape::Plain)
                 };
                 self.leave_binding(c.body.span())?;
                 if op == "map" || op == "filter_map" {
-                    // filter_map may keep a character for a later numeric map.
-                    typed_item = result_kind.char_option();
-                    borrowed = typed_item && result_kind.borrowed_option();
+                    if op == "map" && matches!(value, Value::Character(_)) {
+                        typed_item = true;
+                        borrowed = result_kind == Shape::Reference;
+                    } else {
+                        typed_item = result_kind.char_option();
+                        borrowed = typed_item && result_kind.borrowed_option();
+                    }
                 }
                 if op == "filter_map" {
                     let Value::Optional(item) = value else {
@@ -769,18 +776,23 @@ impl Machine<'_> {
                         break;
                     }
                 } else {
-                    x = eval::int(value, s)?
+                    x = match value {
+                        Value::Character(ch) if chars => ch as i128,
+                        value => eval::int(value, s)?,
+                    };
                 }
             }
-            if keep && converts && typed_item {
-                let result = match m.method.to_string().as_str() {
-                    "min" | "max" => Shape::character_payload(borrowed),
-                    "collect" => Shape::Chars,
-                    "count" => Shape::Plain,
-                    _ => return Err(err(s, "整数への変換が必要です")),
-                };
-                if let Some(dest) = shape.as_deref_mut() {
-                    *dest = result;
+            if keep && chars && converts {
+                // Prefer the observed type for expressions outside the syntax inference subset.
+                char_output = typed_item.then(|| Shape::character_payload(borrowed));
+                if typed_item
+                    && (flat.is_some()
+                        || !matches!(
+                            m.method.to_string().as_str(),
+                            "collect" | "min" | "max" | "count"
+                        ))
+                {
+                    return Err(err(s, "整数への変換が必要です"));
                 }
             }
             let expanded = if let Some(c) = flat.filter(|_| keep) {
@@ -856,6 +868,17 @@ impl Machine<'_> {
             }
         }
         self.pending = outer;
+        if let Some(kind) = char_output {
+            if m.method == "collect" {
+                self.pending.cells = cells;
+                return self.finish_characters(data, m, hint, shape);
+            }
+            if m.method == "min" || m.method == "max" {
+                if let Some(dest) = shape {
+                    *dest = kind;
+                }
+            }
+        }
         if m.method == "fold" {
             Ok(Value::Int(acc.unwrap()))
         } else if m.method == "min" {

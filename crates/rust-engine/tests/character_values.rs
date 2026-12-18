@@ -321,3 +321,51 @@ fn custom_sort_binds_characters_and_leaves_the_slice_source_unchanged() {
     );
     assert!(execute("fn main(){let mut v=vec!['a'];v.sort_by_key(|c|*c+1);}").is_err());
 }
+
+#[test]
+fn searches_on_character_copies_and_slices_bind_character_probes() {
+    check(
+        r#"fn main(){
+        let s=vec!['a','z','猫'];let v=s[..].to_vec();let p=&s[..];
+        let n=v.partition_point(|c|(*c as u32)<109);
+        let i=v.binary_search(&'猫').unwrap();
+        let j=p.binary_search_by(|c|c.cmp(&'z')).unwrap();
+        let k=v.binary_search_by_key(&'a',|&c|c).unwrap();
+        let l=v.binary_search_by_key(&122,|c|*c as u32).unwrap();
+        println!("{n} {i} {j} {k} {l}");
+    }"#,
+        "",
+        "1 2 1 0 1\n",
+    );
+    assert!(execute("fn main(){let v=vec!['a'];let n=v.binary_search(&97);}").is_err());
+}
+
+#[test]
+fn present_character_options_round_trip_through_some() {
+    check(
+        r#"fn main(){
+        let a="a".chars().nth(0).and_then(|c|Some(c)).unwrap();
+        let b=Some('猫').and_then(|c|Some(c)).map(|c|c.to_string().len()).unwrap();
+        let c=Some('🦀');println!("{a} {b} {}",c.unwrap());
+    }"#,
+        "",
+        "a 3 🦀\n",
+    );
+    assert!(execute("fn main(){let v=Some('a');let n=v.unwrap_or(0);}").is_err());
+}
+
+#[test]
+fn character_options_match_literals_ranges_and_alternatives() {
+    check(
+        r#"fn main(){
+        let a=match "a".chars().nth(0){Some('a')=>1,_=>0};
+        let b=match Some('猫'){Some('a'..='z')=>0,Some('犬'|'猫')=>2,_=>0};
+        let c=match Some('z'){Some('a'..'z')=>0,Some('a'..='z')=>3,_=>0};
+        let d=match "".chars().nth(0){Some('a')=>0,None=>4,_=>0};
+        println!("{a} {b} {c} {d}");
+    }"#,
+        "",
+        "1 2 3 4\n",
+    );
+    assert!(execute("fn main(){let v=match Some('a'){Some(97)=>1,_=>0};}").is_err());
+}

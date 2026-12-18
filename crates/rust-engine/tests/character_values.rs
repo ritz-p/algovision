@@ -178,3 +178,22 @@ fn conditional_slices_keep_borrowedness_of_the_selected_value() {
     )
     .is_err());
 }
+
+#[test]
+fn skipped_option_closures_preserve_character_result_types_without_running() {
+    check(
+        r#"fn main(){
+        let empty="".chars().nth(0);
+        let a=empty.map(|c|c).unwrap_or('?');
+        let b=empty.and_then(|c|"abc".chars().nth(1/0)).unwrap_or('猫');
+        let c=empty.map(|_|'🦀').map(|ch|ch).unwrap_or('x');
+        let d=empty.map(|c|c.to_string().len()).unwrap_or(7);
+        let e=empty.and_then(|c|c.to_digit(10)).unwrap_or(8);
+        let f=empty.and_then(|c|Some(c)).unwrap_or('z');
+        println!("{a} {b} {c} {d} {e} {f}");
+    }"#,
+        "",
+        "? 猫 x 7 8 z\n",
+    );
+    assert!(execute(r#"fn main(){let x="".chars().nth(0).map(|c|c).unwrap_or(1);}"#).is_err());
+}

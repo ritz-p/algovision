@@ -8,6 +8,56 @@ fn value_arg(p: &Pat) -> Result<(String, bool)> {
 }
 
 impl Machine<'_> {
+    // A missing payload must not execute the closure, even to find its result type.
+    // Only inspect syntax and binding metadata, never evaluate a receiver or an index.
+    fn returns_char(&self, expr: &Expr, param: Option<&syn::Ident>, char_input: bool) -> bool {
+        let is_char = |e: &Expr| self.returns_char(e, param, char_input);
+        let tail =
+            |b: &syn::Block| matches!(b.stmts.last(),Some(syn::Stmt::Expr(e,None)) if is_char(e));
+        match expr {
+            Expr::Lit(l) => matches!(l.lit, syn::Lit::Char(_)),
+            Expr::Path(p) => p.path.get_ident().is_some_and(|id| {
+                if Some(id) == param {
+                    return char_input;
+                }
+                self.variable(&id.to_string(), expr.span()).is_ok_and(|v| {
+                    v.shape == Shape::CharOption || matches!(v.value, Value::Character(_))
+                })
+            }),
+            Expr::Paren(p) => is_char(&p.expr),
+            Expr::Block(b) => tail(&b.block),
+            Expr::If(b) => {
+                tail(&b.then_branch) || b.else_branch.as_ref().is_some_and(|(_, e)| is_char(e))
+            }
+            Expr::Cast(c) => matches!(&*c.ty,syn::Type::Path(t) if t.path.is_ident("char")),
+            Expr::Index(i) => ident(&i.expr).is_ok_and(|n| {
+                self.variable(&n, expr.span())
+                    .is_ok_and(|v| v.shape == Shape::Chars)
+            }),
+            Expr::Call(call) => {
+                let Ok(name) = ident(&call.func) else {
+                    return false;
+                };
+                if name == "Some" {
+                    return call.args.first().is_some_and(is_char);
+                }
+                self.functions.get(&name).is_some_and(|f|matches!(&f.sig.output,syn::ReturnType::Type(_,t) if matches!(&**t,syn::Type::Path(p) if p.path.is_ident("char"))))
+            }
+            Expr::MethodCall(m) if m.method == "nth" => {
+                matches!(&*m.receiver,Expr::MethodCall(it) if it.method=="chars")
+            }
+            Expr::MethodCall(m)
+                if m.method == "clone"
+                    || m.method == "unwrap"
+                    || m.method == "unwrap_or"
+                    || m.method == "unwrap_or_default" =>
+            {
+                is_char(&m.receiver)
+            }
+            _ => false,
+        }
+    }
+
     // Accepted closures run synchronously once per selected payload. No escaping values.
     pub(super) fn transform(
         &mut self,
@@ -85,8 +135,21 @@ impl Machine<'_> {
         let x = match (&v, op.as_str()) {
             (Value::Optional(Some(x)) | Value::Outcome(Ok(x)), "map" | "and_then")
             | (Value::Outcome(Err(x)), "map_err") => *x,
-            (Value::Optional(None) | Value::Outcome(Err(_)), "map" | "and_then")
-            | (Value::Outcome(Ok(_)), "map_err") => return Ok(v),
+            (Value::Optional(None), "map" | "and_then") => {
+                let param = match &c.inputs[0] {
+                    Pat::Ident(p) => Some(&p.ident),
+                    _ => None,
+                };
+                if let Some(dest) = dest {
+                    if self.returns_char(&c.body, param, kind == Shape::CharOption) {
+                        *dest = Shape::CharOption;
+                    }
+                }
+                return Ok(v);
+            }
+            (Value::Outcome(Err(_)), "map" | "and_then") | (Value::Outcome(Ok(_)), "map_err") => {
+                return Ok(v)
+            }
             _ => return Err(err(s, "Option / Result の種類を確認してください")),
         };
         let item = match kind {

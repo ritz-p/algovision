@@ -16,6 +16,13 @@ pub fn int(v: Value, s: Span) -> Result<i128> {
         Err(err(s, "整数が必要です"))
     }
 }
+pub(super) fn character(value: i128, s: Span) -> Result<Value> {
+    u32::try_from(value)
+        .ok()
+        .and_then(char::from_u32)
+        .map(Value::Character)
+        .ok_or_else(|| err(s, "文字コードが不正です"))
+}
 pub(super) fn char_vec_type(ty: &syn::Type) -> bool {
     use syn::{GenericArgument, PathArguments, Type};
     let Type::Path(path) = ty else {
@@ -913,11 +920,7 @@ impl Machine<'_> {
                     return Ok(Value::Bool(value != 0));
                 }
                 if is_char {
-                    return u32::try_from(value)
-                        .ok()
-                        .and_then(char::from_u32)
-                        .map(Value::Character)
-                        .ok_or_else(|| err(s, "文字コードが不正です"));
+                    return character(value, s);
                 }
                 Ok(Value::Int(value))
             }

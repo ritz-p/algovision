@@ -143,19 +143,20 @@ impl Machine<'_> {
     pub(super) fn iterator(&mut self, e: &Expr) -> Result<Iteration> {
         self.iteration(e, false)
     }
-    // Scalar pipelines must not accidentally treat the two cells as two items.
-    fn iteration(&mut self, e: &Expr, allow_pair_deque: bool) -> Result<Iteration> {
-        let mut current = e;
-        let mut indexed = false;
+    fn split_enumerate(e: &Expr) -> (&Expr, bool) {
+        match e {
+            Expr::MethodCall(m) if m.method == "enumerate" && m.args.is_empty() => {
+                (&m.receiver, true)
+            }
+            _ => (e, false),
+        }
+    }
+    // Numeric pipelines must not treat character codes or tuple fields as integers.
+    fn iteration(&mut self, e: &Expr, allow_non_numeric: bool) -> Result<Iteration> {
+        let (mut current, indexed) = Self::split_enumerate(e);
         let mut borrowed = false;
         let mut copied = false;
         let mut adapters = Vec::new();
-        if let Expr::MethodCall(m) = current {
-            if m.method == "enumerate" && m.args.is_empty() {
-                indexed = true;
-                current = &m.receiver;
-            }
-        }
         while let Expr::MethodCall(m) = current {
             if matches!(m.method.to_string().as_str(), "take" | "skip" | "step_by")
                 && m.args.len() == 1
@@ -217,8 +218,13 @@ impl Machine<'_> {
             }
         }
         let n = ident(current)?;
-        let kind = &self.variable(&n, e.span())?.shape;
-        if !(allow_pair_deque && kind.tuple_width().is_some()
+        let source = self.variable(&n, e.span())?;
+        let kind = &source.shape;
+        let chars = matches!(
+            (&source.shape, &source.value),
+            (Shape::Chars, Value::Array(_))
+        );
+        if !(allow_non_numeric && (kind.tuple_width().is_some() || chars)
             || matches!(
                 kind,
                 Shape::Plain
@@ -232,13 +238,11 @@ impl Machine<'_> {
         {
             return Err(err(e.span(), "配列またはキューが必要です"));
         }
-        let len = match &self.variable(&n, e.span())?.value {
+        let len = match &source.value {
             Value::Array(data) if kind.tuple_width().is_some() => {
                 data.len() / kind.tuple_width().unwrap_or(1)
             }
-            Value::Matrix { data, cols } if self.variable(&n, e.span())?.shape == Shape::Tuples => {
-                data.len() / cols
-            }
+            Value::Matrix { data, cols } if *kind == Shape::Tuples => data.len() / cols,
             Value::Matrix { cols: 2, data } => data.len() / 2,
             _ => self.array(&n, e.span())?.len(),
         };
@@ -262,7 +266,7 @@ impl Machine<'_> {
             name: n,
             indices,
             indexed,
-            borrowed: borrowed && !copied,
+            borrowed: (borrowed || *kind == Shape::RefItems) && !copied,
         })
     }
     pub(super) fn iter_read(&mut self, n: &str, index: usize, s: Span) -> Result<i128> {
@@ -357,8 +361,13 @@ impl Machine<'_> {
             }
             return Ok(());
         }
-        // Let iteration resolve enumerate after it knows the element width.
-        if !matches!(&*f.expr,Expr::MethodCall(m) if m.method=="enumerate") {
+        let (source, indexed) = Self::split_enumerate(&f.expr);
+        if let Expr::MethodCall(m) = source {
+            if m.method == "chars" {
+                return self.character_loop(f, m, indexed);
+            }
+        }
+        if !indexed {
             if let Some(p) = self.pairs(&f.expr)? {
                 return self.pair_loop(f, p);
             }
@@ -381,16 +390,14 @@ impl Machine<'_> {
             {
                 return self.lines_loop(&f.pat, &f.body, f.span(), true);
             }
-            if m.method == "chars" {
-                return self.character_loop(f, m);
-            }
         }
         let Iteration {
             name,
             indices,
             indexed,
-            ..
+            borrowed,
         } = self.iteration(&f.expr, true)?;
+        let chars = self.variable(&name, f.span())?.shape == Shape::Chars;
         let s = f.span();
         self.emit(s, Action::LoopStarted { depth: 1 })?;
         for (j, i) in indices.into_iter().enumerate() {
@@ -446,14 +453,12 @@ impl Machine<'_> {
                 self.scoped(&f.body, Some((&f.pat, pair[1], Some(pair[0]))), false)?;
             } else {
                 let v = self.iter_read(&name, i, s)?;
-                if indexed {
-                    self.pending.cells = vec![vec![], std::mem::take(&mut self.pending.inputs)];
-                }
-                self.scoped(
-                    &f.body,
-                    Some((&f.pat, v, indexed.then_some(j as i128))),
-                    false,
-                )?;
+                let value = if chars {
+                    eval::character(v, s)?
+                } else {
+                    Value::Int(v)
+                };
+                self.scalar_body(f, value, indexed.then_some(j), borrowed)?;
             }
             if self.end_iteration() {
                 break;

@@ -95,7 +95,11 @@ impl Machine<'_> {
             *shape = Shape::Bools;
             return Ok(Value::Int(b.into()));
         }
-        if kind == Shape::Bools {
+        if let Value::Character(c) = value {
+            *shape = Shape::Chars;
+            return Ok(Value::Int(c as i128));
+        }
+        if matches!(kind, Shape::Bools | Shape::Chars) {
             *shape = kind;
         }
         if let Value::Array(row) = &value {
@@ -128,7 +132,7 @@ impl Machine<'_> {
         s: Span,
         shape: Option<&mut Shape>,
     ) -> Result<Value> {
-        let mut bools = None;
+        let mut element_kind = None;
         let mut values = vec![];
         let mut width = None;
         let mut cells = vec![];
@@ -136,10 +140,13 @@ impl Machine<'_> {
             let outer = std::mem::take(&mut self.pending);
             let mut kind = Shape::Plain;
             let value = self.eval_element(expr, &mut kind)?;
-            let flag = kind == Shape::Bools;
-            if (flag && shape.is_none()) || bools.replace(flag).is_some_and(|prev| prev != flag) {
-                return Err(err(s, "整数と真偽値は混在できません"));
+            if kind != Shape::Plain && shape.is_none() {
+                return Err(err(s, "整数が必要です"));
             }
+            if element_kind.as_ref().is_some_and(|prev| prev != &kind) {
+                return Err(err(s, "整数・真偽値・文字は混在できません"));
+            }
+            element_kind = Some(kind);
             let inputs = std::mem::replace(&mut self.pending, outer);
             self.merge_inputs(&inputs);
             match value {
@@ -175,10 +182,8 @@ impl Machine<'_> {
         if cells.iter().any(|c| !c.is_empty()) {
             self.pending.cells = cells
         }
-        if bools == Some(true) {
-            if let Some(dest) = shape {
-                *dest = Shape::Bools;
-            }
+        if let (Some(dest), Some(kind)) = (shape, element_kind) {
+            *dest = kind;
         }
         Ok(match width {
             Some(cols) => Value::Matrix { data: values, cols },
@@ -186,7 +191,13 @@ impl Machine<'_> {
         })
     }
     pub fn repeat(&mut self, r: &syn::ExprRepeat, shape: Option<&mut Shape>) -> Result<Value> {
-        let v = self.eval_element(&r.expr, shape.unwrap_or(&mut Shape::Plain))?;
+        let mut kind = Shape::Plain;
+        let v = self.eval_element(&r.expr, &mut kind)?;
+        if let Some(dest) = shape {
+            *dest = kind;
+        } else if kind == Shape::Chars {
+            return Err(err(r.span(), "文字配列が必要です"));
+        }
         let n = self.index(&r.len)?;
         match v {
             Value::Int(x) if n <= self.array_limit() => Ok(Value::Array(vec![x; n])),

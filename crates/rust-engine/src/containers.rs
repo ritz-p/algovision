@@ -505,7 +505,7 @@ impl Machine<'_> {
                         return Err(bad());
                     }
                     self.start_composite(&name, Form::Map, vec![key, value], s)?;
-                    return Ok(None);
+                    return Ok(Some(Value::Optional(None)));
                 };
                 let (k, v) = (*k, *v);
                 self.put_map(name, k, v, s)?;

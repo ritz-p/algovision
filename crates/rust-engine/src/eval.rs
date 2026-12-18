@@ -84,9 +84,15 @@ impl Machine<'_> {
         self.pending = Inputs::default();
         Ok(result)
     }
-    fn operand(&mut self, e: &Expr) -> Result<(Value, Option<Access>)> {
+    fn operand(&mut self, e: &Expr, equality: bool) -> Result<(Value, Option<Access>)> {
         let (value, kind) = self.eval_shaped(e)?;
-        let v = composite::normalize_set(value, kind);
+        // Equality uses the same tuple representation as collection entries.
+        // Keep packed integer tuples for lexicographic ordering.
+        let v = if equality || kind == Shape::Set {
+            composite::normalize_item(value, kind)
+        } else {
+            value
+        };
         let at = match self.events.last().map(|ev| &ev.action) {
             Some(Action::ArrayRead { name, index, .. }) if matches!(e, Expr::Index(_)) => {
                 Some(Access {
@@ -110,7 +116,8 @@ impl Machine<'_> {
             B::Gt(_) | B::Lt(_) | B::Ge(_) | B::Le(_) | B::Eq(_) | B::Ne(_)
         );
         let outer = comparison.then(|| std::mem::take(&mut self.pending));
-        let (lhs, left) = self.operand(&b.left)?;
+        let equality = matches!(b.op, B::Eq(_) | B::Ne(_));
+        let (lhs, left) = self.operand(&b.left, equality)?;
         // Fenwick's low bit is independent of the width of the unsigned type.
         // Do not approximate wrapping_neg() for arbitrary expressions.
         if let (B::BitAnd(_), Expr::Path(p), Expr::MethodCall(m)) = (&b.op, &*b.left, &*b.right) {
@@ -135,7 +142,7 @@ impl Machine<'_> {
             }
             _ => (),
         }
-        let (rhs, right) = self.operand(&b.right)?;
+        let (rhs, right) = self.operand(&b.right, equality)?;
         if let (Value::Float(a), Value::Float(c)) = (&lhs, &rhs) {
             if !comparison {
                 return numeric::float_math(&b.op, *a, *c, s);
@@ -1204,8 +1211,16 @@ impl Machine<'_> {
                     || m.method == "contains_key"
                     || matches!(&*m.receiver,Expr::Path(_) if matches!(self.variable(&ident(&m.receiver)?,s)?.shape,Shape::OrderedMap|Shape::OrderedSet(_)|Shape::Map|Shape::Heap|Shape::MinPairs|Shape::Set|Shape::Record(_))) =>
             {
-                self.container_method(m, false)?
-                    .ok_or_else(|| err(s, "値を返す操作が必要です"))
+                let result = self
+                    .container_method(m, false)?
+                    .ok_or_else(|| err(s, "値を返す操作が必要です"))?;
+                // The first insertion promotes an empty map during this call.
+                if m.method == "insert" && matches!(result, Value::Optional(None)) {
+                    if let Some(out) = shape {
+                        *out = Shape::Composite;
+                    }
+                }
+                Ok(result)
             }
             Expr::MethodCall(m) if m.method == "len" && m.args.is_empty() => {
                 self.length(&m.receiver)

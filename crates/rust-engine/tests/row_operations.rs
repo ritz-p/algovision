@@ -208,3 +208,16 @@ fn character_row_slices_are_relative_to_the_row_before_adapters() {
             .contains("スライスの範囲外"));
     }
 }
+
+#[test]
+fn option_closures_preserve_the_reference_from_find() {
+    check(
+        r#"fn main(){
+        let v=vec!['a','猫'];
+        let n=v.iter().find(|c| **c=='猫').map(|c| (*c).to_string().len()).unwrap();
+        println!("{n}");
+    }"#,
+        "",
+        "3\n",
+    );
+}

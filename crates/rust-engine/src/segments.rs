@@ -228,7 +228,7 @@ impl Machine<'_> {
         })
     }
     pub(super) fn segment_debug(shape: &Shape, data: &[i128]) -> Option<String> {
-        if *shape == Shape::Chars {
+        if matches!(shape, Shape::Chars | Shape::SharedChars) {
             return Some(format!("{:?}", text(data).chars().collect::<Vec<_>>()));
         }
         let Shape::Segments(kind, offsets) = shape else {

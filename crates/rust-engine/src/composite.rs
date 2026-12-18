@@ -50,6 +50,29 @@ pub(super) fn same_kind(a: &Value, b: &Value) -> bool {
         _ => std::mem::discriminant(a) == std::mem::discriminant(b),
     }
 }
+pub(super) fn replacement(current: &Value, next: Value, shape: Shape, s: Span) -> Result<Value> {
+    let mismatch = || err(s, "複合コレクションの種類または要素型が一致しません");
+    let Value::Composite(old) = current else {
+        return Err(mismatch());
+    };
+    // Empty constructors have no element tags yet. Preserve the collection form.
+    if matches!(&next,Value::Array(a) if a.is_empty())
+        && matches!(
+            (old.form, &shape),
+            (Form::Vector, Shape::Plain)
+                | (Form::Queue, Shape::EmptyDeque)
+                | (Form::Map, Shape::Map)
+                | (Form::Set, Shape::Set)
+        )
+    {
+        return Ok(group(old.form, vec![]));
+    }
+    if shape == Shape::Composite && same_kind(current, &next) {
+        Ok(next)
+    } else {
+        Err(mismatch())
+    }
+}
 pub(super) fn cells(v: &Value) -> usize {
     match v {
         Value::Composite(c) => c.items.iter().map(cells).sum::<usize>().max(1),

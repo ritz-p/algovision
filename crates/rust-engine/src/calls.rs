@@ -434,7 +434,6 @@ impl Machine<'_> {
             | (Shape::EmptyDeque, Shape::Deque | Shape::TupleDeque(_)) => shape.clone(),
             _ => layout,
         };
-        let (value, layout) = checked(Kind::Container(target), value, &shape, s)?;
         // A call on the right may have consumed the old binding (s = update(s)).
         if let Some(frame) = self.frames[self.base..]
             .iter_mut()
@@ -443,6 +442,15 @@ impl Machine<'_> {
         {
             frame.moved.remove(&name);
         }
+        if target == Shape::Composite {
+            let dst = self.writable(&name, s)?;
+            if dst.fixed {
+                return Err(err(s, "固定長配列は置換できません"));
+            }
+            dst.value = composite::replacement(&dst.value, value, shape, s)?;
+            return self.commit_composite(&name, s);
+        }
+        let (value, layout) = checked(Kind::Container(target), value, &shape, s)?;
         let dst = self.writable(&name, s)?;
         dst.shape = layout;
         dst.value = value.clone();

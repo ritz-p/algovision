@@ -1,7 +1,7 @@
 import { literal } from "../editor/literals";
 import { samples } from "../samples";
 import { History } from "../playback/history";
-import type { Event, Value } from "../playback/types";
+import { decodeValue, type Event, type Value } from "../playback/types";
 import { execute } from "../engine";
 import { measurements, type Measurement } from "./metrics";
 export type Custom = { source: string; input: string; output: string };
@@ -99,10 +99,11 @@ export function frame(run: Run, index: number) {
   let active: number[] = [];
   if (!done && event) {
     if (event.kind === "FunctionReturned") {
-      data = event.result ?? undefined;
+      data =
+        event.result === null ? undefined : decodeValue(event.result).value;
       name = "戻り値";
     } else if (event.kind === "FunctionEntered") {
-      data = event.args[0]?.[1];
+      data = state.vars[0]?.value;
       name = "引数";
     } else {
       const a =

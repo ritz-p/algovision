@@ -3,6 +3,7 @@ import { detail, labels } from "../playback/describe";
 import type { History } from "../playback/history";
 import {
   format,
+  decodeValue,
   type Event,
   type Origin,
   type Variable,
@@ -50,10 +51,13 @@ export function title(h: History, o: Origin): string {
   const e = h.events[o.step - 1],
     i = o.index;
   if (e.kind === "FunctionEntered" && o.arg !== undefined) {
-    const [name, v] = e.args[o.arg];
+    const [name, raw] = e.args[o.arg];
+    const { value: v, cols } = decodeValue(raw);
     return i !== undefined && Array.isArray(v)
-      ? cell(name, i) + " = " + v[i]
-      : name + " = " + format(v);
+      ? cell(name, i, cols) +
+          " = " +
+          cellText(e.flow?.args?.[o.arg]?.kind ?? "", v[i])
+      : name + " = " + format(raw);
   }
   if (e.kind === "ArraySwap" && i !== undefined) {
     const v = h.at(e.step).vars.findLast((v) => v.name === e.name);
@@ -64,24 +68,14 @@ export function title(h: History, o: Origin): string {
     (e.kind === "ArrayCreated" || e.kind === "VariableChanged") &&
     i !== undefined
   ) {
-    if (Array.isArray(e.value))
-      return (
-        cell(e.name, i) +
-        " = " +
-        cellText(
-          e.kind === "ArrayCreated" ? (e.hint?.fields.kind ?? "") : "",
-          e.value[i],
-        )
-      );
-    if (typeof e.value === "object")
-      return (
-        cell(e.name, i, e.value.cols) +
-        " = " +
-        cellText(
-          e.kind === "ArrayCreated" ? (e.hint?.fields.kind ?? "") : "",
-          e.value.data[i],
-        )
-      );
+    const { value, cols } = decodeValue(e.value);
+    if (Array.isArray(value)) {
+      const kind =
+        e.kind === "ArrayCreated"
+          ? e.hint?.fields.kind
+          : h.at(e.step).vars.findLast((v) => v.name === e.name)?.type;
+      return cell(e.name, i, cols) + " = " + cellText(kind ?? "", value[i]);
+    }
   }
   if (e.kind === "ConditionEvaluated")
     return e.result ? "条件成立" : "条件不成立";

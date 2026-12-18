@@ -1,3 +1,4 @@
+import { decodeValue } from "../playback/types";
 import type { Event } from "../playback/types";
 import { trackBindings } from "./traceMaps";
 import { reads } from "../explore/explain";
@@ -37,10 +38,11 @@ function* updates(events: Event[]) {
       const key = "call:" + e.function;
       const call = (counts.get(key) ?? 0) + 1;
       counts.set(key, call);
-      for (const [name, value] of e.args) {
+      for (const [name, raw] of e.args) {
+        const { value, cols } = decodeValue(raw);
         active.set(name, {
           id: key + "#" + call + "." + name,
-          cols: 0,
+          cols: cols ?? 0,
           data: Array.isArray(value) ? value.slice() : undefined,
         });
       }
@@ -95,12 +97,9 @@ function* updates(events: Event[]) {
       [a[e.left], a[e.right]] = [a[e.right], a[e.left]];
       yield* one(e, cell(e.left), a[e.left]);
       yield* one(e, cell(e.right), a[e.right]);
-    } else if (e.kind === "ArrayCreated" || Array.isArray(e.value)) {
-      const data = Array.isArray(e.value)
-        ? e.value
-        : e.kind === "ArrayCreated" && !Array.isArray(e.value)
-          ? e.value.data
-          : [];
+    } else if (typeof e.value === "object") {
+      const data = Array.isArray(e.value) ? e.value : e.value.data;
+      if (!Array.isArray(e.value)) b.cols = e.value.cols;
       b.data = data.slice();
       yield* one(e, e.name + ".len", data.length);
       for (const [i, x] of data.entries()) yield* one(e, cell(i), x);

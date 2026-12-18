@@ -1,3 +1,4 @@
+import { decodeValue } from "../playback/types";
 import { trackBindings } from "./traceMaps";
 import type { Event } from "../playback/types";
 
@@ -20,12 +21,13 @@ export function changes(events: Event[]) {
   for (const e of events) {
     const active = track(e);
     if (e.kind === "FunctionEntered") {
-      for (const [name, value] of e.args) {
+      for (const [name, raw] of e.args) {
+        const { value, cols } = decodeValue(raw);
         const binding = {
           name,
           scope: e.id,
           start: e.step,
-          cols: 0,
+          cols: cols ?? 0,
           array: Array.isArray(value),
         };
         active.set(name, binding);

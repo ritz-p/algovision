@@ -266,7 +266,7 @@ impl Machine<'_> {
         if allow_non_numeric {
             if let Expr::Index(row) = current {
                 let n = ident(&row.expr)?;
-                if self.row_kind(&n, e.span())? == Shape::Chars {
+                if matches!(self.row_kind(&n, e.span())?, Shape::Chars | Shape::Bools) {
                     let i = self.index(&row.index)?;
                     let (range, _) = self.row_bounds(&n, i, e.span())?;
                     let indices = apply_adapters(sliced(range)?, adapters);
@@ -454,7 +454,7 @@ impl Machine<'_> {
             borrowed,
             row_cells,
         } = self.iteration(&f.expr, true)?;
-        let chars = row_cells || self.variable(&name, f.span())?.shape == Shape::Chars;
+        let cell_kind = self.row_kind(&name, f.span())?;
         let s = f.span();
         let mode = if borrowed {
             TupleItem::Borrowed
@@ -473,9 +473,9 @@ impl Machine<'_> {
                 self.tuple_body(&f.pat, values, &f.body, indexed.then_some(j), mode)?;
             } else {
                 let v = self.iter_read(&name, i, s)?;
-                let value = if chars {
+                let value = if cell_kind == Shape::Chars {
                     eval::character(v, s)?
-                } else if self.variable(&name, s)?.shape == Shape::Bools {
+                } else if cell_kind == Shape::Bools {
                     Value::Bool(v != 0)
                 } else {
                     Value::Int(v)

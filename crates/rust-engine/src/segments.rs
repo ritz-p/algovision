@@ -6,6 +6,7 @@ pub(super) enum RowKind {
     Numbers,
     Weighted,
     Chars,
+    Bools,
     Text,
 }
 impl RowKind {
@@ -14,6 +15,7 @@ impl RowKind {
             Self::Numbers => "Vec<Vec<int>>",
             Self::Weighted => "Vec<Vec<(int,int)>>",
             Self::Chars => "Vec<Vec<char>>",
+            Self::Bools => "Vec<Vec<bool>>",
             Self::Text => "Vec<String>",
         }
     }
@@ -34,25 +36,27 @@ impl Machine<'_> {
         let s = row.span();
         let name = ident(&row.expr)?;
         let (r, address) = self.address_inputs(|vm| vm.index(&row.index))?;
-        let values = if matches!(expr, Expr::Tuple(_)) {
+        let (element, values) = if matches!(expr, Expr::Tuple(_)) {
             let (to, w) = self.edge_pair(expr)?;
-            vec![to, w]
+            (RowKind::Weighted, vec![to, w])
         } else {
-            vec![self.integer(expr)?]
+            match self.eval(expr)? {
+                Value::Int(n) => (RowKind::Numbers, vec![n]),
+                Value::Character(c) => (RowKind::Chars, vec![c as i128]),
+                Value::Bool(b) => (RowKind::Bools, vec![i128::from(b)]),
+                _ => return Err(err(s, "行の要素型が一致しません")),
+            }
         };
         let width = values.len();
         let var = self.writable(&name, s)?;
         let (Shape::Segments(kind, offsets), Value::Array(data)) = (&mut var.shape, &mut var.value)
         else {
-            return Err(err(s, "整数の可変長配列が必要です"));
+            return Err(err(s, "可変長の行が必要です"));
         };
-        if width == 2 && data.is_empty() && *kind == RowKind::Numbers {
-            *kind = RowKind::Weighted;
+        if data.is_empty() && *kind == RowKind::Numbers {
+            *kind = element;
         }
-        if !matches!(
-            (*kind, width),
-            (RowKind::Weighted, 2) | (RowKind::Numbers, 1)
-        ) {
+        if *kind != element {
             return Err(err(s, "行の要素型が一致しません"));
         }
         if data.len() + width > MAX_ARRAY {
@@ -169,7 +173,7 @@ impl Machine<'_> {
     pub(super) fn row_kind(&self, name: &str, s: Span) -> Result<Shape> {
         Ok(match self.variable(name, s)?.shape {
             Shape::Chars | Shape::Segments(RowKind::Chars, _) => Shape::Chars,
-            Shape::Bools => Shape::Bools,
+            Shape::Bools | Shape::Segments(RowKind::Bools, _) => Shape::Bools,
             Shape::Segments(RowKind::Weighted, _) => Shape::Pairs,
             _ => Shape::Plain,
         })
@@ -245,6 +249,9 @@ impl Machine<'_> {
                             .collect::<Vec<_>>()
                     ),
                     RowKind::Text => format!("{:?}", text(row)),
+                    RowKind::Bools => {
+                        format!("{:?}", row.iter().map(|n| *n != 0).collect::<Vec<_>>())
+                    }
                     RowKind::Chars => format!("{:?}", text(row).chars().collect::<Vec<_>>()),
                 }
             })

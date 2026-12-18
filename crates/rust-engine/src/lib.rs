@@ -120,7 +120,7 @@ struct Frame {
     loans: HashMap<String, Vec<bool>>,
     versions: HashMap<String, flow::Writers>,
     // A hidden &mut parameter still owns the value to copy back on return.
-    hidden_refs: HashMap<String, (Value, Option<Origin>)>,
+    hidden_refs: HashMap<String, (Value, Shape, Option<Origin>)>,
     vars: HashMap<String, Variable>,
 }
 struct Machine<'a> {
@@ -298,12 +298,23 @@ impl Machine<'_> {
                 _ if option_layout.is_some() => option_layout.map(String::from),
                 _ if inline => Some("inline".into()),
                 Action::ArrayRead { name, .. } | Action::ArrayWrite { name, .. }
-                    if self.variable(name, s)?.shape == Shape::Bools =>
+                    if self.row_kind(name, s)? == Shape::Bools =>
                 {
                     Some("bool".into())
                 }
                 _ if char_cell => Some("chars".into()),
                 Action::VariableChanged { name, .. } => match self.variable(name, s)?.shape {
+                    Shape::Bools
+                        if matches!(
+                            &a,
+                            Action::VariableChanged {
+                                value: Value::Array(_),
+                                ..
+                            }
+                        ) =>
+                    {
+                        Some("bool".into())
+                    }
                     Shape::Chars
                         if matches!(
                             &a,
@@ -323,6 +334,8 @@ impl Machine<'_> {
                     }
                     Shape::MinPairs => Some("minPairs".into()),
                     Shape::Segments(RowKind::Weighted, _) => Some("weighted".into()),
+                    Shape::Segments(RowKind::Bools, _) => Some("boolRows".into()),
+                    Shape::Segments(RowKind::Chars, _) => Some("charRows".into()),
                     _ => None,
                 },
                 _ => None,
@@ -411,7 +424,7 @@ impl Machine<'_> {
                     frame
                         .hidden_refs
                         .entry(n.clone())
-                        .or_insert((old.value, last));
+                        .or_insert((old.value, old.shape, last));
                 }
                 frame.shared_slices.remove(&n);
                 frame.moved.remove(&n);

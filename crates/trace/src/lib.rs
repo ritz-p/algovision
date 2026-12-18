@@ -191,6 +191,8 @@ pub struct Borrow {
 #[derive(Debug, Default, Serialize)]
 pub struct Argument {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub row_offsets: Option<Vec<usize>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub moved: Option<(String, usize)>,

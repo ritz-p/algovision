@@ -170,7 +170,7 @@ impl Machine<'_> {
                     Shape::Chars | Shape::Segments(RowKind::Chars, _) => {
                         Shape::character_payload(borrowed)
                     }
-                    Shape::Bools => {
+                    Shape::Bools | Shape::Segments(RowKind::Bools, _) => {
                         if borrowed {
                             Shape::RefBoolOption
                         } else {
@@ -294,7 +294,7 @@ impl Machine<'_> {
     fn item_value(&self, name: &str, x: i128, s: Span) -> Result<Value> {
         Ok(match self.variable(name, s)?.shape {
             Shape::Chars | Shape::Segments(RowKind::Chars, _) => eval::character(x, s)?,
-            Shape::Bools => Value::Bool(x != 0),
+            Shape::Bools | Shape::Segments(RowKind::Bools, _) => Value::Bool(x != 0),
             _ => Value::Int(x),
         })
     }

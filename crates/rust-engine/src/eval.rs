@@ -95,11 +95,11 @@ impl Machine<'_> {
         self.pending = Inputs::default();
         Ok(result)
     }
-    fn operand(&mut self, e: &Expr, comparison: bool) -> Result<(Value, Option<Access>)> {
+    fn operand(&mut self, e: &Expr, comparison: bool) -> Result<(Value, Shape, Option<Access>)> {
         let (value, kind) = self.eval_shaped(e)?;
         // Tuple literals and collection entries must compare in the same representation.
         let v = if comparison || kind == Shape::Set {
-            composite::normalize_item(value, kind)
+            composite::normalize_item(value, &kind)
         } else {
             value
         };
@@ -117,7 +117,7 @@ impl Machine<'_> {
             }
             _ => None,
         };
-        Ok((v, at))
+        Ok((v, kind, at))
     }
     fn binary(&mut self, b: &syn::ExprBinary) -> Result<Value> {
         let s = b.span();
@@ -126,7 +126,7 @@ impl Machine<'_> {
             B::Gt(_) | B::Lt(_) | B::Ge(_) | B::Le(_) | B::Eq(_) | B::Ne(_)
         );
         let outer = comparison.then(|| std::mem::take(&mut self.pending));
-        let (lhs, left) = self.operand(&b.left, comparison)?;
+        let (lhs, lhs_shape, left) = self.operand(&b.left, comparison)?;
         // Fenwick's low bit is independent of the width of the unsigned type.
         // Do not approximate wrapping_neg() for arbitrary expressions.
         if let (B::BitAnd(_), Expr::Path(p), Expr::MethodCall(m)) = (&b.op, &*b.left, &*b.right) {
@@ -151,7 +151,7 @@ impl Machine<'_> {
             }
             _ => (),
         }
-        let (rhs, right) = self.operand(&b.right, comparison)?;
+        let (rhs, rhs_shape, right) = self.operand(&b.right, comparison)?;
         if let (Value::Float(a), Value::Float(c)) = (&lhs, &rhs) {
             if !comparison {
                 return numeric::float_math(&b.op, *a, *c, s);
@@ -163,6 +163,23 @@ impl Machine<'_> {
                 a.partial_cmp(c).ok_or_else(|| err(s, "比較できません"))? as i128,
                 0,
             ),
+            (Value::Composite(c), Value::Array(a)) | (Value::Array(a), Value::Composite(c))
+                if matches!(b.op, B::Eq(_) | B::Ne(_)) && c.form == Form::Vector =>
+            {
+                let kind = if matches!(lhs, Value::Array(_)) {
+                    &lhs_shape
+                } else {
+                    &rhs_shape
+                };
+                let equal = if *kind == Shape::Plain && a.is_empty() {
+                    c.items.is_empty()
+                } else {
+                    let cells = composite::vector_cells(c, kind)
+                        .ok_or_else(|| err(s, "配列の要素型が一致しません"))?;
+                    &cells == a
+                };
+                (i128::from(!equal), 0)
+            }
             (Value::Composite(a), Value::Composite(c)) if matches!(b.op, B::Eq(_) | B::Ne(_)) => {
                 (i128::from(a != c), 0)
             }
@@ -446,6 +463,16 @@ impl Machine<'_> {
                     let (value, layout) = self.initializer(&m.receiver)?;
                     let length = match value {
                         Value::Text(t) => t.len(),
+                        Value::Matrix { data, cols } => data.len() / cols.max(1),
+                        Value::Composite(c) if c.form != Form::Tuple => {
+                            c.items.len() / if c.form == Form::Map { 2 } else { 1 }
+                        }
+                        Value::Array(_) if matches!(layout, Shape::Segments(..)) => {
+                            let Shape::Segments(_, offsets) = layout else {
+                                unreachable!()
+                            };
+                            offsets.len() - 1
+                        }
                         Value::Array(data) => {
                             data.len()
                                 / match layout {
@@ -606,6 +633,9 @@ impl Machine<'_> {
                     unreachable!()
                 };
                 let n = match path.path.get_ident().unwrap().to_string().as_str() {
+                    "i128" => v,
+                    "u128" if v >= 0 => v,
+                    "u128" => return Err(err(s, "整数の範囲超過です")),
                     "i8" => i128::from(v as i8),
                     "i16" => i128::from(v as i16),
                     "i32" => i128::from(v as i32),
@@ -1163,7 +1193,7 @@ impl Machine<'_> {
                         *dest = Shape::Reference;
                     }
                 }
-                let is_bool = self.variable(&name, s)?.shape == Shape::Bools;
+                let is_bool = self.row_kind(&name, s)? == Shape::Bools;
                 let is_char = matches!(
                     self.variable(&name, s)?.shape,
                     Shape::Chars | Shape::Segments(RowKind::Chars, _)

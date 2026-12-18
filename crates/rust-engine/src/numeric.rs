@@ -48,6 +48,9 @@ pub(super) fn cast_float(f: f64, ty: &syn::Type, s: Span) -> Result<Value> {
         return Err(err(s, "整数型が必要です"));
     };
     Ok(Value::Int(match input::path(&p.path).as_str() {
+        "i128" if (MIN_INT..=MAX_INT).contains(&(f as i128)) => f as i128,
+        "u128" if (f as u128) <= MAX_INT as u128 => (f as u128) as i128,
+        "i128" | "u128" => return Err(err(s, "整数の範囲超過です")),
         "i8" => i128::from(f as i8),
         "i16" => i128::from(f as i16),
         "i32" => i128::from(f as i32),

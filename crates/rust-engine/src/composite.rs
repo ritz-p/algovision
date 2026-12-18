@@ -37,6 +37,11 @@ pub(super) fn tuple(items: Vec<Value>, s: Span) -> Result<(Value, Shape)> {
 }
 pub(super) fn same_kind(a: &Value, b: &Value) -> bool {
     match (a, b) {
+        (Value::Array(a), Value::Composite(c)) | (Value::Composite(c), Value::Array(a))
+            if a.is_empty() && c.form == Form::Vector =>
+        {
+            true
+        }
         (Value::Composite(a), Value::Composite(b)) => {
             a.form == b.form
                 && (a.form != Form::Tuple || a.items.len() == b.items.len())
@@ -162,7 +167,22 @@ pub(super) fn inner(e: &Expr) -> &Expr {
     }
 }
 
-pub(super) fn normalize_item(value: Value, kind: Shape) -> Value {
+pub(super) fn vector_cells(c: &Composite, expected: &Shape) -> Option<Vec<i128>> {
+    if c.form != Form::Vector
+        || !matches!(expected, Shape::Chars | Shape::SharedChars | Shape::Bools)
+    {
+        return None;
+    }
+    c.items
+        .iter()
+        .map(|item| match (expected, item) {
+            (Shape::Chars | Shape::SharedChars, Value::Character(ch)) => Some(*ch as i128),
+            (Shape::Bools, Value::Bool(b)) => Some(i128::from(*b)),
+            _ => None,
+        })
+        .collect()
+}
+pub(super) fn normalize_item(value: Value, kind: &Shape) -> Value {
     match (value, kind) {
         (Value::Array(a), Shape::Tuple(_) | Shape::RefTuple(_)) => {
             group(Form::Tuple, a.into_iter().map(Value::Int).collect())
@@ -175,10 +195,21 @@ pub(super) fn normalize_item(value: Value, kind: Shape) -> Value {
 impl Machine<'_> {
     pub(super) fn typed_value(&mut self, e: &Expr) -> Result<Value> {
         let (value, kind) = self.initializer(e)?;
-        if kind == Shape::CharOption {
-            return stored_char_option(value, e.span());
-        }
-        Ok(normalize_item(value, kind))
+        Ok(match (value, kind) {
+            (v, Shape::CharOption) => stored_char_option(v, e.span())?,
+            // Nested values have no separate Shape field, so preserve their scalar tags here.
+            (Value::Array(a), Shape::Chars) => group(
+                Form::Vector,
+                a.into_iter()
+                    .map(|x| eval::character(x, e.span()))
+                    .collect::<Result<_>>()?,
+            ),
+            (Value::Array(a), Shape::Bools) => group(
+                Form::Vector,
+                a.into_iter().map(|x| Value::Bool(x != 0)).collect(),
+            ),
+            (v, kind) => normalize_item(v, &kind),
+        })
     }
     pub(super) fn tuple_value(&mut self, t: &syn::ExprTuple) -> Result<(Value, Shape)> {
         let mut items = vec![];

@@ -288,11 +288,34 @@ impl Machine<'_> {
     ) -> Result<Value> {
         if let Expr::MethodCall(m) = e {
             if let Some(call) = self.record_call(m) {
-                return self
-                    .call(&call)?
-                    .ok_or_else(|| err(m.span(), "戻り値がありません"));
+                return self.call_value(&call, shape);
             }
             match m.method.to_string().as_str() {
+                "len" | "is_empty"
+                    if m.args.is_empty() && matches!(&*m.receiver, Expr::Call(_)) =>
+                {
+                    let (value, layout) = self.initializer(&m.receiver)?;
+                    let length = match value {
+                        Value::Text(t) => t.len(),
+                        Value::Array(data) => {
+                            data.len()
+                                / match layout {
+                                    Shape::Map | Shape::OrderedMap => 2,
+                                    Shape::OrderedSet(w) => w.max(1),
+                                    Shape::Tuple(_) | Shape::Record(_) => {
+                                        return Err(err(m.span(), "コレクションが必要です"))
+                                    }
+                                    _ => layout.tuple_width().unwrap_or(1),
+                                }
+                        }
+                        _ => return Err(err(m.span(), "コレクションが必要です")),
+                    };
+                    return Ok(if m.method == "len" {
+                        Value::Int(length as i128)
+                    } else {
+                        Value::Bool(length == 0)
+                    });
+                }
                 "get" | "pop_first" | "pop_last"
                     if ident(&m.receiver).is_ok_and(|n| {
                         self.variable(&n, m.span())
@@ -624,6 +647,11 @@ impl Machine<'_> {
                     | Shape::Tuples
                     | Shape::Deque
                     | Shape::EmptyDeque
+                    | Shape::Map
+                    | Shape::OrderedMap
+                    | Shape::Set
+                    | Shape::Heap
+                    | Shape::Tuple(_)
                     | Shape::OrderedSet(_)
                     | Shape::TupleDeque(_)
                     | Shape::TupleVec(_)
@@ -700,9 +728,10 @@ impl Machine<'_> {
                         self.eval(&u.expr)
                     }
                     Expr::Path(_)
-                        if self.variable(&ident(&u.expr)?, s)?.shape == Shape::Reference =>
+                        if self.reference_param(&ident(&u.expr)?)
+                            || self.variable(&ident(&u.expr)?, s)?.shape == Shape::Reference =>
                     {
-                        self.eval(&u.expr)
+                        self.eval_into(&u.expr, None, shape)
                     }
 
                     Expr::MethodCall(m)
@@ -795,9 +824,7 @@ impl Machine<'_> {
             {
                 Ok(Value::Array(vec![]))
             }
-            Expr::Call(c) => self
-                .call(c)?
-                .ok_or_else(|| err(s, "この関数には戻り値がありません")),
+            Expr::Call(c) => self.call_value(c, shape),
             Expr::Macro(m) if m.mac.path.is_ident("format") => {
                 self.format_text(&m.mac).map(Value::Text)
             }
@@ -815,19 +842,17 @@ impl Machine<'_> {
                     return Ok(v);
                 }
                 if let syn::Member::Unnamed(field) = &f.member {
-                    if let Expr::MethodCall(m) = &*f.base {
-                        if m.method == "unwrap" {
-                            let (Value::Array(pair), Shape::Tuple(_) | Shape::RefTuple(_)) =
-                                self.eval_shaped(&f.base)?
-                            else {
-                                return Err(err(s, "整数ペアが必要です"));
-                            };
-                            return pair
-                                .get(field.index as usize)
-                                .copied()
-                                .map(Value::Int)
-                                .ok_or_else(|| err(s, "タプルのフィールドが範囲外です"));
-                        }
+                    if matches!(&*f.base, Expr::Call(_) | Expr::MethodCall(_)) {
+                        let (Value::Array(pair), Shape::Tuple(_) | Shape::RefTuple(_)) =
+                            self.eval_shaped(&f.base)?
+                        else {
+                            return Err(err(s, "整数ペアが必要です"));
+                        };
+                        return pair
+                            .get(field.index as usize)
+                            .copied()
+                            .map(Value::Int)
+                            .ok_or_else(|| err(s, "タプルのフィールドが範囲外です"));
                     }
                 }
                 if let Expr::Index(row) = &*f.base {

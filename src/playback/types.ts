@@ -15,6 +15,8 @@ export type Flow = {
   guard?: number;
   partial: boolean;
   args?: {
+    kind?: string;
+    moved?: [string, number];
     direct_binding?: boolean;
     inputs: Origin[];
     cells?: Origin[][];

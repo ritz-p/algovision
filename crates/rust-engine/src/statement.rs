@@ -355,11 +355,11 @@ impl Machine<'_> {
             }
             Expr::Block(b) => self.scoped(&b.block, None, tail)?,
             Expr::Return(r) => {
-                let value = r.expr.as_ref().map(|e| self.eval(e)).transpose()?;
+                let value = r.expr.as_ref().map(|e| self.initializer(e)).transpose()?;
                 self.returning = Some((s, value));
             }
             _ if tail => {
-                let value = self.eval(e)?;
+                let value = self.initializer(e)?;
                 self.returning = Some((s, Some(value)));
             }
             Expr::Call(c) => {
@@ -401,6 +401,35 @@ impl Machine<'_> {
         let s = left.span();
         if op.is_none() {
             self.pending = flow::expression(right);
+            if let Ok(n) = ident(left) {
+                if !self.reference_param(&n)
+                    && matches!(
+                        self.variable(&n, s)?.shape,
+                        Shape::Map
+                            | Shape::OrderedMap
+                            | Shape::OrderedSet(_)
+                            | Shape::Set
+                            | Shape::Heap
+                            | Shape::EmptyDeque
+                            | Shape::Deque
+                            | Shape::TupleDeque(_)
+                            | Shape::Tuple(_)
+                    )
+                {
+                    return self.assign_collection(n, right, s);
+                }
+            }
+            if let Expr::Unary(u) = left {
+                if matches!(u.op, syn::UnOp::Deref(_)) {
+                    if let Ok(n) = ident(&u.expr) {
+                        if self.reference_param(&n)
+                            && self.variable(&n, s)?.shape != Shape::Reference
+                        {
+                            return self.assign_collection(n, right, s);
+                        }
+                    }
+                }
+            }
         }
         let (mut value, rhs_shape) = self.eval_shaped(right)?;
         if let Expr::Unary(u) = left {

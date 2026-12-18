@@ -421,3 +421,21 @@ it("BTreeSet のタプルを辞書順のまとまりで再生する", () => {
   expect(variableText(at(1))).toBe("[(1, 5), (2, 4)]");
   expect(at(1).type).toBe("BTreeSet<(int,int)>");
 });
+
+it("関数の引数でもタプル集合の型、参照元、移動先が分かる", () => {
+  const events = trace(`use std::collections::BTreeSet;
+    fn main(){
+      fn change(t:&mut BTreeSet<(i32,i32)>){t.insert((2,3));}
+      fn take(u:BTreeSet<(i32,i32)>)->usize{u.len()}
+      let mut s=BTreeSet::from([(4,5)]);change(&mut s);let n=take(s);
+    }`);
+  const h = new History(events);
+  const entry = events.find(
+    (e) => e.kind === "FunctionEntered" && e.function === "change",
+  );
+  expect(entry.flow.args[0].borrow.name).toBe("s");
+  expect(h.at(entry.step).vars[0].type).toBe("BTreeSet<(int,int)>");
+  const s = h.at(events.length).vars.find((v) => v.name === "s");
+  expect(s.movedTo).toBe("u");
+  expect(variableText(s)).toBe("[(2, 3), (4, 5)]");
+});

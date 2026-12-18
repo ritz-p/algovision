@@ -5,7 +5,7 @@
 |機能|例と制約|
 |---|---|
 |エントリ|引数・戻り値なしの fn main() 1 個。空の本体も可|
-|関数|トップレベルとブロック内の fn。通常の呼び出し、再帰、相互再帰。引数・戻り値は整数、bool、char、String、整数の Vec、整数を格納する Option と Result。値渡しと参照引数に対応。戻り値なしは型を省略|
+|関数|トップレベルとブロック内の fn。通常の呼び出し、再帰、相互再帰。引数・戻り値は整数、bool、char、String、整数の Vec、整数を格納する Option と Result、整数タプル、下記のコレクション。値渡しと参照引数に対応。戻り値なしは型を省略|
 |復帰|return、return 式、戻り値を持つ関数の末尾式。末尾の if / else の各ブロックでも値を返せる。途中の return はループを抜けて関数を終了する|
 |整数・真偽値|10、-7、0、true、false。変数と式の値は整数、bool、一次元・二次元の整数配列|
 |宣言|let x = 2;、let mut done = false;。初期値が必要。同じブロックでも let x = x + 1; のように再宣言できる。新しい変数の型と可変性は以前の宣言から独立する|
@@ -31,7 +31,7 @@
 
 |機能|対応する使い方|
 |---|---|
-|参照引数|整数、bool、整数の Vec とスライス。例は fn inc(x: &mut i32) { *x += 1; }、fn update(a: &mut [i32]) { a[0] += 1; }。呼び出し時は &変数、&mut 変数 を明示。受け取った参照引数はその名前で次の関数へ渡せる。スライスは長さ固定。可変参照を含む同じ変数の重複指定を拒否。呼び出し中は引数の値を記録し、復帰時に変更分を呼び出し元に反映|
+|参照引数|整数、bool、整数の Vec とスライス、整数タプル、下記のコレクション。例は fn inc(x: &mut i32) { *x += 1; }、fn update(a: &mut [i32]) { a[0] += 1; }。呼び出し時は &変数、&mut 変数 を明示。受け取った参照引数はその名前で次の関数へ渡せる。スライスは長さ固定。可変参照を含む同じ変数の重複指定を拒否。呼び出し中は引数の値を記録し、復帰時に変更分を呼び出し元に反映|
 |構造体|トップレベルで struct Visit { id: i32, count: i32 } のように 1 ～ 64 個の名前付き整数フィールドを宣言。let mut item = Visit { id: 1, count: 0 }; item.count += 1; のように初期化・読み書きする。構造体型を通常の関数に値渡しする操作は対象外|
 |HashMap|let mut m = HashMap::new(); で整数キーと整数値の表を作成。最大 512 組。m.insert(k,v);、m[&k]、*m.get(&k).unwrap()、m.contains_key(&k)、m.remove(&k);、m.remove(&k).unwrap()、len、is_empty。履歴にはキーと値の順に交互に格納|
 |VecDeque|let mut q = VecDeque::new(); で作成。整数 1,024 個または2～4 要素の整数タプルを合計 1,024 セルまで。push_front、push_back、pop_front、pop_back、front、back、len、is_empty、添字アクセス。取り出した値を使うときは q.pop_front().unwrap() または while let Some(x) = q.pop_front() { … }。pop_back も同様。空の取り出しに unwrap を使うと診断を表示|
@@ -355,6 +355,7 @@ fn main() {
 
 ### 整数コレクションと探索
 
+- 関数の引数と戻り値には、整数の `HashMap` / `BTreeMap` / `HashSet` / `BinaryHeap`、整数または整数2～4個のタプルを入れる `BTreeSet` / `VecDeque` / `Vec`、整数タプルを指定できます。型名と型引数を明記します。例は `fn visit(s: &mut BTreeSet<(usize, usize)>, p: (usize, usize)) -> bool { s.insert(p) }` です。`&` と `&mut` の引数は次の関数に転送できます。値渡しで集合・マップ・キューを渡した後も元の変数を使うときは `.clone()` で複製します。参照の戻り値、入れ子のコレクション、任意のジェネリック型は対象外です。
 - `BTreeSet` の要素は整数または整数2～4個のタプルです。`new()`、`BTreeSet::from([(1, 3), (1, 2)])`、`insert`、`remove`、`contains`、`get`、`pop_first()`、`pop_last()`、`while let Some((x,y)) = s.pop_first()` に対応します。タプルは辞書順で比較し、反復と `range((1, 0)..)` にも使えます。通常の履歴では全フィールド合計で最大1,024個です。
 - BTreeMap / BTreeSet はキー順に反復します。整数キーと整数値、range、keys / values、next / next_back、集合の first / last、マップの first_key_value / last_key_value に対応します。HashMap と BTreeMap で `*m.entry(k).or_insert(0) += 1` と or_default() が使えます。
 - 整数列・タプル列の sort_by_key / sort_unstable_by_key は整数、Reverse、複合キー、sort_by / sort_unstable_by は cmp と then / reverse を使った比較式に対応します。二分探索には binary_search、binary_search_by、binary_search_by_key、partition_point を使えます。

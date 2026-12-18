@@ -10,11 +10,11 @@ fn value_arg(p: &Pat) -> Result<(String, bool)> {
 impl Machine<'_> {
     // A missing payload must not execute the closure, even to find its result type.
     // Only inspect syntax and binding metadata, never evaluate a receiver or an index.
-    fn returns_char(&self, expr: &Expr, locals: &HashMap<String, bool>) -> bool {
-        let is_char = |e: &Expr| self.returns_char(e, locals);
+    fn char_result(&self, expr: &Expr, locals: &HashMap<String, Option<Shape>>) -> Option<Shape> {
+        let infer = |e: &Expr| self.char_result(e, locals);
         let tail = |b: &syn::Block| {
             let Some((syn::Stmt::Expr(value, None), prefix)) = b.stmts.split_last() else {
-                return false;
+                return None;
             };
             // A let initializer sees the previous binding. The new binding only
             // shadows it for subsequent statements in this branch.
@@ -27,40 +27,51 @@ impl Machine<'_> {
                     scope.extend(bindings);
                 }
             }
-            self.returns_char(value, &scope)
+            self.char_result(value, &scope)
         };
         match expr {
-            Expr::Lit(l) => matches!(l.lit, syn::Lit::Char(_)),
-            Expr::Path(p) => p.path.get_ident().is_some_and(|id| {
-                if let Some(&ch) = locals.get(&id.to_string()) {
-                    return ch;
+            Expr::Lit(l) => matches!(l.lit, syn::Lit::Char(_)).then_some(Shape::CharOption),
+            Expr::Path(p) => {
+                let name = p.path.get_ident()?.to_string();
+                if let Some(ch) = locals.get(&name) {
+                    return ch.clone();
                 }
-                self.variable(&id.to_string(), expr.span())
-                    .is_ok_and(|v| v.shape.char_option() || matches!(v.value, Value::Character(_)))
-            }),
-            Expr::Paren(p) => is_char(&p.expr),
-            Expr::Block(b) => tail(&b.block),
-            Expr::If(b) => {
-                tail(&b.then_branch) || b.else_branch.as_ref().is_some_and(|(_, e)| is_char(e))
+                let v = self.variable(&name, expr.span()).ok()?;
+                if v.shape.char_option() {
+                    Some(v.shape.clone())
+                } else {
+                    matches!(v.value, Value::Character(_))
+                        .then(|| Shape::character_payload(v.shape == Shape::Reference))
+                }
             }
-            Expr::Cast(c) => matches!(&*c.ty,syn::Type::Path(t) if t.path.is_ident("char")),
-            Expr::Index(i) => ident(&i.expr).is_ok_and(|n| {
-                !locals.contains_key(&n)
-                    && self
-                        .variable(&n, expr.span())
-                        .is_ok_and(|v| v.shape == Shape::Chars)
-            }),
+            Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => {
+                infer(&u.expr).map(|_| Shape::CharOption)
+            }
+            Expr::Paren(p) => infer(&p.expr),
+            Expr::Block(b) => tail(&b.block),
+            Expr::If(b) => tail(&b.then_branch).or_else(|| infer(&b.else_branch.as_ref()?.1)),
+            Expr::Cast(c) => matches!(&*c.ty,syn::Type::Path(t) if t.path.is_ident("char"))
+                .then_some(Shape::CharOption),
+            Expr::Index(i) => ident(&i.expr)
+                .is_ok_and(|n| {
+                    !locals.contains_key(&n)
+                        && self
+                            .variable(&n, expr.span())
+                            .is_ok_and(|v| v.shape == Shape::Chars)
+                })
+                .then_some(Shape::CharOption),
             Expr::Call(call) => {
                 let Ok(name) = ident(&call.func) else {
-                    return false;
+                    return None;
                 };
                 if name == "Some" {
-                    return call.args.first().is_some_and(is_char);
+                    return call.args.first().and_then(infer);
                 }
-                self.functions.get(&name).is_some_and(|f|matches!(&f.sig.output,syn::ReturnType::Type(_,t) if matches!(&**t,syn::Type::Path(p) if p.path.is_ident("char"))))
+                self.functions.get(&name).is_some_and(|f|matches!(&f.sig.output,syn::ReturnType::Type(_,t) if matches!(&**t,syn::Type::Path(p) if p.path.is_ident("char")))).then_some(Shape::CharOption)
             }
             Expr::MethodCall(m) if m.method == "nth" => {
                 matches!(&*m.receiver,Expr::MethodCall(it) if it.method=="chars")
+                    .then_some(Shape::CharOption)
             }
             Expr::MethodCall(m)
                 if m.method == "clone"
@@ -68,9 +79,9 @@ impl Machine<'_> {
                     || m.method == "unwrap_or"
                     || m.method == "unwrap_or_default" =>
             {
-                is_char(&m.receiver)
+                infer(&m.receiver)
             }
-            _ => false,
+            _ => None,
         }
     }
 
@@ -78,16 +89,24 @@ impl Machine<'_> {
         &self,
         pat: &Pat,
         init: Option<&Expr>,
-        scope: &HashMap<String, bool>,
-        bindings: &mut Vec<(String, bool)>,
+        scope: &HashMap<String, Option<Shape>>,
+        bindings: &mut Vec<(String, Option<Shape>)>,
     ) {
         match pat {
             Pat::Ident(p) => {
-                let ch = init.is_some_and(|e| self.returns_char(e, scope));
+                let ch = init.and_then(|e| self.char_result(e, scope));
                 bindings.push((p.ident.to_string(), ch));
             }
             Pat::Type(t) => self.infer_char_binding(&t.pat, init, scope, bindings),
-            Pat::Reference(r) => self.infer_char_binding(&r.pat, init, scope, bindings),
+            Pat::Reference(r) => {
+                let start = bindings.len();
+                self.infer_char_binding(&r.pat, init, scope, bindings);
+                for (_, kind) in &mut bindings[start..] {
+                    if kind.is_some() {
+                        *kind = Some(Shape::CharOption);
+                    }
+                }
+            }
             Pat::Tuple(t) => {
                 for (i, p) in t.elems.iter().enumerate() {
                     let field = match init {
@@ -133,13 +152,7 @@ impl Machine<'_> {
             }
             if let (Some(out), "find") = (dest, op.as_str()) {
                 *out = match self.variable(&name, s)?.shape {
-                    Shape::Chars => {
-                        if borrowed {
-                            Shape::RefCharOption
-                        } else {
-                            Shape::CharOption
-                        }
-                    }
+                    Shape::Chars => Shape::character_payload(borrowed),
                     _ if borrowed => Shape::RefOption,
                     _ => Shape::Plain,
                 };
@@ -183,10 +196,16 @@ impl Machine<'_> {
                 if let Some(dest) = dest {
                     let mut scope = HashMap::new();
                     if let Some(name) = param {
-                        scope.insert(name.to_string(), kind.char_option());
+                        let borrowed =
+                            kind.borrowed_option() && !matches!(c.inputs[0], Pat::Reference(_));
+                        scope.insert(
+                            name.to_string(),
+                            kind.char_option()
+                                .then(|| Shape::character_payload(borrowed)),
+                        );
                     }
-                    if self.returns_char(&c.body, &scope) {
-                        *dest = Shape::CharOption;
+                    if let Some(result) = self.char_result(&c.body, &scope) {
+                        *dest = result;
                     }
                 }
                 return Ok(v);
@@ -208,7 +227,7 @@ impl Machine<'_> {
             if op == "and_then" {
                 *dest = output_kind;
             } else if matches!(out, Value::Character(_)) {
-                *dest = Shape::CharOption;
+                *dest = Shape::character_payload(output_kind == Shape::Reference);
             }
         }
         match (v, op.as_str(), out) {
@@ -575,7 +594,16 @@ impl Machine<'_> {
         } else if let Some(rows) = matrix {
             rows
         } else {
-            let it = self.iterator(source)?;
+            let extrema = (m.method == "min" || m.method == "max")
+                && flat.is_none()
+                && !stages
+                    .iter()
+                    .any(|(op, ..)| op == "map" || op == "filter_map");
+            let it = self.iteration(source, extrema)?;
+            if self.variable(&it.name, s)?.shape.tuple_width().is_some() || (it.indexed && extrema)
+            {
+                return Err(err(s, "一次元配列が必要です"));
+            }
             (it.name, it.indices, it.borrowed)
         };
         if pairs.is_none()
@@ -586,6 +614,13 @@ impl Machine<'_> {
                 s,
                 "行列には flat_map、タプル配列には for の分解パターンを使用してください",
             ));
+        }
+        let chars =
+            pairs.is_none() && !flatten_rows && self.variable(&name, s)?.shape == Shape::Chars;
+        if chars {
+            if let Some(dest) = shape {
+                *dest = Shape::character_payload(source_borrowed);
+            }
         }
         let mut data = Vec::new();
         let mut cells = vec![];
@@ -638,6 +673,8 @@ impl Machine<'_> {
                 }
                 if let Some(values) = pair.take() {
                     self.push_pair(&c.inputs[0], values)?;
+                } else if chars {
+                    self.closure_item(&c.inputs[0], eval::character(x, s)?, borrowed, true)?;
                 } else {
                     // Predicates take an additional reference to the iterator item.
                     let pat = match &c.inputs[0] {

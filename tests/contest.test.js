@@ -449,3 +449,24 @@ it("空の Vec に文字を追加した時点で文字表示へ切り替える",
   expect(variableText(after)).toContain("猫");
   expect(history.at(step - 1).vars.find((v) => v.name === "v").value).toEqual([]);
 });
+
+it("文字配列の代入から再生と巻き戻しで文字型を保持する", () => {
+  const events = trace("fn main(){let mut v=vec![];v=vec!['猫'];v.push('犬');}");
+  const change = events.find((e) => e.kind === "VariableChanged");
+  expect(change.layout).toBe("chars");
+  const history = new History(events);
+  const at = (step) => history.at(step).vars.find((v) => v.name === "v");
+  expect(variableText(at(events.length))).toBe("['猫', '犬']");
+  expect(at(change.step).type).toBe("Vec<char>");
+  expect(variableText(at(change.step))).toContain("猫");
+  expect(at(change.step - 1).value).toEqual([]);
+});
+
+it("空の Vec への insert で文字と真偽値を表示する", () => {
+  const events = trace(
+    "fn main(){let mut v=Vec::with_capacity(2);v.insert(0,'猫');let mut b=vec![];b.insert(0,true);}",
+  );
+  const vars = new History(events).at(events.length).vars;
+  expect(variableText(vars.find((v) => v.name === "v"))).toContain("猫");
+  expect(variableText(vars.find((v) => v.name === "b"))).toContain("true");
+});

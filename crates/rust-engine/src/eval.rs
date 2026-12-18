@@ -149,6 +149,13 @@ impl Machine<'_> {
             (Value::Composite(a), Value::Composite(c)) if matches!(b.op, B::Eq(_) | B::Ne(_)) => {
                 (i128::from(a != c), 0)
             }
+            (Value::Composite(c), Value::Optional(n))
+            | (Value::Optional(n), Value::Composite(c))
+                if c.form == Form::Some && matches!(b.op, B::Eq(_) | B::Ne(_)) =>
+            {
+                let equal = matches!((c.items.as_slice(),n),([Value::Int(x)],Some(y)) if x==y);
+                (i128::from(!equal), 0)
+            }
             (Value::Optional(a), Value::Optional(c)) if comparison => (a.cmp(c) as i128, 0),
             (Value::Character(a), Value::Character(c)) if comparison => (*a as i128, *c as i128),
             (Value::Text(a), Value::Text(c)) if comparison => (a.cmp(c) as i128, 0),
@@ -303,6 +310,8 @@ impl Machine<'_> {
                 if let Some(out) = shape {
                     *out = if m.method == "get" {
                         Shape::RefOption
+                    } else if matches!(value, Value::Optional(None)) {
+                        Shape::Composite
                     } else {
                         composite::item_kind(&value)
                     };
@@ -655,16 +664,18 @@ impl Machine<'_> {
                         return Err(err(s, "一次元の行が必要です"));
                     };
                     let separator = self.text_value(&m.args[0])?;
-                    let chars = self.row_kind(&name, s)? == Shape::Chars;
+                    let row_kind = self.row_kind(&name, s)?;
                     let mut text = String::new();
                     for (i, value) in data.into_iter().enumerate() {
                         if i > 0 {
                             text.push_str(&separator);
                         }
-                        if chars {
-                            text.push_str(&segments::text(&[value]));
-                        } else {
-                            text.push_str(&value.to_string());
+                        match row_kind {
+                            Shape::Chars => text.push_str(&segments::text(&[value])),
+                            Shape::Bools => {
+                                text.push_str(if value == 0 { "false" } else { "true" })
+                            }
+                            _ => text.push_str(&value.to_string()),
                         }
                         if text.len() > MAX_STDIN {
                             return Err(err(s, "連結結果が長すぎます"));
@@ -875,6 +886,21 @@ impl Machine<'_> {
                     if let Value::Array(row) = value {
                         return Ok(Value::SomeTuple(row));
                     }
+                }
+                if ident(&c.func)? == "Some"
+                    && matches!(
+                        value,
+                        Value::Character(_)
+                            | Value::Bool(_)
+                            | Value::Text(_)
+                            | Value::Float(_)
+                            | Value::Composite(_)
+                    )
+                {
+                    if let Some(out) = shape {
+                        *out = Shape::Composite;
+                    }
+                    return Ok(composite::group(Form::Some, vec![value]));
                 }
                 let v = int(value, s)?;
                 Ok(match ident(&c.func)?.as_str() {

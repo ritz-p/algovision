@@ -1,4 +1,5 @@
 use super::*;
+use deque::TupleItem;
 use std::collections::BinaryHeap;
 
 pub(super) struct Iteration {
@@ -101,6 +102,15 @@ impl Machine<'_> {
         values: &[i128],
         borrowed: bool,
     ) -> Result<()> {
+        self.unpack_pattern(t, values, borrowed, true)
+    }
+    pub(super) fn unpack_pattern(
+        &mut self,
+        t: &syn::PatTuple,
+        values: &[i128],
+        borrowed: bool,
+        allow_shadowing: bool,
+    ) -> Result<()> {
         if t.elems.len() != values.len() {
             return Err(err(t.span(), "タプルの要素数が一致しません"));
         }
@@ -122,20 +132,22 @@ impl Machine<'_> {
             if let Some(inputs) = cells.get(i) {
                 self.pending.inputs = inputs.clone()
             }
-            self.bind_local(
-                name,
-                Variable {
-                    shape: if borrowed && matches!(pat, Pat::Ident(_)) {
-                        Shape::Reference
-                    } else {
-                        Shape::Plain
-                    },
-                    mutable,
-                    value: Value::Int(v),
-                    fixed: false,
+            let shared = borrowed && matches!(pat, Pat::Ident(_));
+            let variable = Variable {
+                shape: if shared {
+                    Shape::Reference
+                } else {
+                    Shape::Plain
                 },
-                pat.span(),
-            )?
+                mutable: mutable && !shared,
+                value: Value::Int(v),
+                fixed: false,
+            };
+            if allow_shadowing {
+                self.bind_local(name, variable, pat.span())?;
+            } else {
+                self.declare(name, variable, pat.span())?;
+            }
         }
         Ok(())
     }
@@ -318,42 +330,28 @@ impl Machine<'_> {
                 return Ok(());
             }
         }
-        if let Some(items) = self.ordered_items(&f.expr)? {
-            let borrowed = items.borrowed;
+        let (source, indexed) = Self::split_enumerate(&f.expr);
+        if let Some(items) = self.ordered_items(source)? {
+            let mode = if !items.borrowed {
+                TupleItem::Owned
+            } else if matches!(
+                self.variable(&items.name, f.span())?.shape,
+                Shape::OrderedSet(_)
+            ) {
+                TupleItem::Borrowed
+            } else {
+                TupleItem::MapEntry
+            };
             self.emit(f.span(), Action::LoopStarted { depth: 1 })?;
-            for range in items.rows {
+            for (i, range) in items.rows.into_iter().enumerate() {
                 self.pending = Inputs::default();
                 self.emit(f.span(), Action::LoopIteration)?;
                 let row = self.read_ordered_row(&items.name, range, f.span())?;
-                if borrowed && matches!(&*f.pat, Pat::Tuple(_) | Pat::Ident(_)) {
-                    if let Pat::Tuple(t) = &*f.pat {
-                        self.sequence += 1;
-                        self.frames.push(Frame {
-                            id: self.sequence,
-                            ..Default::default()
-                        });
-                        self.unpack_items(t, &row, true)?;
-                    } else if row.len() == 1 {
-                        self.push_shaped_item(&f.pat, Value::Int(row[0]), Shape::Reference)?;
-                    } else {
-                        // Set iterators yield &(K1, K2, ...). A map row is instead
-                        // a tuple of references, not a reference to the row.
-                        let kind = if matches!(
-                            self.variable(&items.name, f.span())?.shape,
-                            Shape::OrderedSet(_)
-                        ) {
-                            Shape::RefTuple(row.len())
-                        } else {
-                            Shape::Tuple(row.len())
-                        };
-                        self.push_shaped_item(&f.pat, Value::Array(row), kind)?;
-                    }
-                    self.block(&f.body, false)?;
-                    self.leave_binding(f.span())?;
-                } else if row.len() == 1 {
-                    self.scoped(&f.body, Some((&f.pat, row[0], None)), false)?;
+                let ordinal = indexed.then_some(i);
+                if row.len() == 1 {
+                    self.scalar_body(f, Value::Int(row[0]), ordinal, items.borrowed)?;
                 } else {
-                    self.pair_body(&f.pat, row, &f.body)?;
+                    self.tuple_body(&f.pat, row, &f.body, ordinal, mode)?;
                 }
                 if self.end_iteration() {
                     break;
@@ -361,7 +359,6 @@ impl Machine<'_> {
             }
             return Ok(());
         }
-        let (source, indexed) = Self::split_enumerate(&f.expr);
         if let Expr::MethodCall(m) = source {
             if m.method == "chars" {
                 return self.character_loop(f, m, indexed);
@@ -399,16 +396,21 @@ impl Machine<'_> {
         } = self.iteration(&f.expr, true)?;
         let chars = self.variable(&name, f.span())?.shape == Shape::Chars;
         let s = f.span();
+        let mode = if borrowed {
+            TupleItem::Borrowed
+        } else {
+            TupleItem::Owned
+        };
         self.emit(s, Action::LoopStarted { depth: 1 })?;
         for (j, i) in indices.into_iter().enumerate() {
             self.pending = Inputs::default();
             self.emit(s, Action::LoopIteration)?;
             if self.variable(&name, s)?.shape.tuple_width().is_some() {
                 let values = self.sequence_tuple(&name, i, s)?;
-                self.tuple_body(&f.pat, values, &f.body, indexed.then_some(j))?;
+                self.tuple_body(&f.pat, values, &f.body, indexed.then_some(j), mode)?;
             } else if indexed && matches!(self.variable(&name, s)?.value, Value::Matrix { .. }) {
                 let values = self.tuple_row(&name, i, s)?;
-                self.tuple_body(&f.pat, values, &f.body, Some(j))?;
+                self.tuple_body(&f.pat, values, &f.body, Some(j), mode)?;
             } else if self.variable(&name, s)?.shape == Shape::Tuples {
                 let pattern = if let Pat::Reference(p) = &*f.pat {
                     &*p.pat

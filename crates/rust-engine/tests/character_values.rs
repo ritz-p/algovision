@@ -55,3 +55,21 @@ fn convert_and_append() {
         assert!(execute(&format!("fn main(){{{src}}}")).is_err());
     }
 }
+
+#[test]
+fn mutable_char_option_and_method_dispatch() {
+    check(
+        r#"struct Item { digit:u32 }
+impl Item {fn to_digit(&self,radix:u32)->u32{self.digit%radix}}
+fn main(){
+    let item=Item{digit:12};
+    let mut a="ab".chars().nth(0);a="ab".chars().nth(1);
+    let mut b=None;b="猫".chars().nth(0);
+    println!("{a:?} {} {:?} {}",b.unwrap(),"猫".chars().nth(0),item.to_digit(10));
+    a=None;println!("{a:?}");
+}"#,
+        "",
+        "Some('b') 猫 Some('猫') 2\nNone\n",
+    );
+    assert!(execute(r#"fn main(){let mut c="a".chars().nth(0);c=Some(2);}"#).is_err());
+}

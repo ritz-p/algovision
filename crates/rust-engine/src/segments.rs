@@ -174,7 +174,12 @@ impl Machine<'_> {
             _ => Shape::Plain,
         })
     }
-    fn row_bounds(&self, name: &str, row: usize, s: Span) -> Result<(Range<usize>, usize)> {
+    pub(super) fn row_bounds(
+        &self,
+        name: &str,
+        row: usize,
+        s: Span,
+    ) -> Result<(Range<usize>, usize)> {
         let v = self.variable(name, s)?;
         match (&v.shape, &v.value) {
             (Shape::Segments(_, offsets), Value::Array(a)) => {

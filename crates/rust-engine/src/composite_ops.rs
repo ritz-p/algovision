@@ -20,7 +20,7 @@ pub(super) fn put(
     value: Value,
     overwrite: bool,
     s: Span,
-) -> Result<usize> {
+) -> Result<(usize, Option<Value>)> {
     if !items.is_empty() && (!same_kind(&items[0], &key) || !same_kind(&items[1], &value)) {
         return Err(err(s, "キーまたは値の型が一致しません"));
     }
@@ -30,14 +30,13 @@ pub(super) fn put(
         .iter()
         .position(|row| row[0] == key)
     {
-        if overwrite {
-            items[2 * i + 1] = value;
-        }
-        return Ok(2 * i + 1);
+        let index = 2 * i + 1;
+        let previous = overwrite.then(|| std::mem::replace(&mut items[index], value));
+        return Ok((index, previous));
     }
     items.push(key);
     items.push(value);
-    Ok(items.len() - 1)
+    Ok((items.len() - 1, None))
 }
 impl Machine<'_> {
     pub(super) fn composite_mut(&mut self, name: &str, s: Span) -> Result<&mut Composite> {
@@ -82,7 +81,7 @@ impl Machine<'_> {
                 if c.form != Form::Map {
                     return Err(bad());
                 }
-                let index = put(&mut c.items, key, init, false, s)?;
+                let (index, _) = put(&mut c.items, key, init, false, s)?;
                 let Value::Array(a) = &mut c.items[index] else {
                     return Err(bad());
                 };
@@ -224,7 +223,9 @@ impl Machine<'_> {
             }
             (Form::Map, "insert", 2) => {
                 let k = args.remove(0);
-                put(items, k, args.remove(0), true, s)?;
+                if let (_, Some(old)) = put(items, k, args.remove(0), true, s)? {
+                    result = group(Form::Some, vec![old]);
+                }
             }
             (Form::Map, "remove", 1) => {
                 if let Some(i) = items

@@ -32,7 +32,11 @@ impl Machine<'_> {
                             self.eval(&m.args[0])?;
                         }
                         if let Some(out) = dest {
-                            *out = composite::item_kind(&value);
+                            *out = if kind == Shape::RefOption {
+                                Shape::Reference
+                            } else {
+                                composite::item_kind(&value)
+                            };
                         }
                         Ok(value)
                     }
@@ -40,21 +44,35 @@ impl Machine<'_> {
                 };
             }
         }
-        if let (Shape::CharOption, Value::Optional(ch)) = (&kind, &v) {
-            let fallback = match op.as_str() {
-                "unwrap_or" => match self.eval(&m.args[0])? {
-                    Value::Character(c) => Some(c),
-                    _ => return Err(err(s, "文字が必要です")),
-                },
-                "unwrap_or_default" => Some(char::default()),
-                _ => None,
-            };
-            if op == "unwrap" || fallback.is_some() {
-                return match ch {
-                    Some(x) => eval::character(*x, s),
-                    None => fallback
-                        .map(Value::Character)
-                        .ok_or_else(|| err(s, "文字がありません")),
+        if let (
+            Shape::CharOption | Shape::RefCharOption | Shape::BoolOption | Shape::RefBoolOption,
+            Value::Optional(x),
+        ) = (&kind, &v)
+        {
+            if matches!(op.as_str(), "unwrap" | "unwrap_or" | "unwrap_or_default") {
+                if let Some(out) = dest {
+                    if kind.borrowed_option() {
+                        *out = Shape::Reference;
+                    }
+                }
+                let fallback = match op.as_str() {
+                    "unwrap_or" => Some(self.eval(&m.args[0])?),
+                    "unwrap_or_default" if kind.char_option() => {
+                        Some(Value::Character(char::default()))
+                    }
+                    "unwrap_or_default" => Some(Value::Bool(false)),
+                    _ => None,
+                };
+                if fallback.as_ref().is_some_and(|v| {
+                    !(kind.char_option() && matches!(v, Value::Character(_))
+                        || kind.bool_option() && matches!(v, Value::Bool(_)))
+                }) {
+                    return Err(err(s, "Option の要素型が異なります"));
+                }
+                return match x {
+                    Some(x) if kind.char_option() => eval::character(*x, s),
+                    Some(x) => Ok(Value::Bool(*x != 0)),
+                    None => fallback.ok_or_else(|| err(s, "取り出す値がありません")),
                 };
             }
         }
@@ -257,14 +275,14 @@ impl Machine<'_> {
                     match (value, &t.elems[0]) {
                         (None, _) => false,
                         (Some(_), Pat::Wild(_)) => true,
-                        (Some(x), Pat::Reference(r)) if subject_kind == Shape::RefOption => {
+                        (Some(x), Pat::Reference(r)) if subject_kind.borrowed_option() => {
                             if !matches!(*r.pat, Pat::Wild(_)) {
                                 bind.push((binding(&r.pat)?, x));
                             }
                             true
                         }
                         (Some(x), p @ Pat::Ident(_)) => {
-                            ref_binding = subject_kind == Shape::RefOption;
+                            ref_binding = subject_kind.borrowed_option();
                             bind.push((binding(p)?, x));
                             true
                         }
@@ -287,7 +305,7 @@ impl Machine<'_> {
             });
             let bound = !bind.is_empty() || tuple_bind.is_some() || composite_bind.is_some();
             if let Some((pat, value)) = composite_bind {
-                self.bind_composite(pat, value, false, false)?;
+                self.bind_composite(pat, value, subject_kind == Shape::RefOption, false)?;
             }
             if let Some(((name, mutable), row)) = tuple_bind {
                 self.declare(
@@ -309,7 +327,9 @@ impl Machine<'_> {
                 self.declare(
                     name,
                     Variable {
-                        value: if subject_kind == Shape::CharOption {
+                        value: if subject_kind.bool_option() {
+                            Value::Bool(x != 0)
+                        } else if subject_kind.char_option() {
                             eval::character(x, s)?
                         } else {
                             Value::Int(x)

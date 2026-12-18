@@ -600,6 +600,10 @@ impl Machine<'_> {
                 if !matches!(
                     self.variable(&n, s)?.shape,
                     Shape::Plain
+                        | Shape::BoolOption
+                        | Shape::RefBoolOption
+                        | Shape::RefCharOption
+                        | Shape::CharOption
                         | Shape::RefOption
                         | Shape::RefTupleOption(_)
                         | Shape::TupleOption(_)
@@ -639,6 +643,20 @@ impl Machine<'_> {
                     return Err(err(s, "タプル配列の要素型が一致しません"))
                 }
                 _ => (),
+            }
+            if var.shape.char_option()
+                || var.shape.bool_option()
+                || rhs_shape.char_option()
+                || rhs_shape.bool_option()
+            {
+                if var.shape == Shape::Plain && matches!(var.value, Value::Optional(None)) {
+                    var.shape = rhs_shape.clone();
+                }
+                if var.shape != rhs_shape
+                    && !(rhs_shape == Shape::Plain && matches!(value, Value::Optional(None)))
+                {
+                    return Err(err(s, "Option の要素型が異なります"));
+                }
             }
             if var.shape == Shape::RefOption {
                 if !(rhs_shape == Shape::RefOption
@@ -1008,6 +1026,13 @@ impl Machine<'_> {
                     }
                     Value::Bool(b) => b.to_string(),
                     Value::SomeTuple(row) => algovision_trace::some_tuple_label(&row),
+                    Value::Optional(Some(x)) if shape.bool_option() => format!("Some({})", x != 0),
+                    Value::Optional(Some(x)) if shape.char_option() => {
+                        let Value::Character(ch) = eval::character(x, m.span())? else {
+                            unreachable!()
+                        };
+                        format!("Some({ch:?})")
+                    }
                     Value::Optional(v) => format!("{v:?}"),
                     Value::Outcome(v) => format!("{v:?}"),
                     Value::Array(a) if matches!(shape, Shape::OrderedSet(_)) => {

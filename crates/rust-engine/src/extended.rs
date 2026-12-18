@@ -9,7 +9,11 @@ fn value_arg(p: &Pat) -> Result<(String, bool)> {
 
 impl Machine<'_> {
     // Accepted closures run synchronously once per selected payload. No escaping values.
-    pub(super) fn transform(&mut self, m: &syn::ExprMethodCall) -> Result<Value> {
+    pub(super) fn transform(
+        &mut self,
+        m: &syn::ExprMethodCall,
+        dest: Option<&mut Shape>,
+    ) -> Result<Value> {
         let s = m.span();
         let [Expr::Closure(c)] = m.args.iter().collect::<Vec<_>>()[..] else {
             return Err(err(s, "クロージャを一つ指定してください"));
@@ -39,6 +43,26 @@ impl Machine<'_> {
                 || self.variable(&name, s)?.shape.tuple_width().is_some()
             {
                 return Err(err(s, "一次元配列が必要です"));
+            }
+            if let (Some(out), "find") = (dest, op.as_str()) {
+                *out = match self.variable(&name, s)?.shape {
+                    Shape::Chars => {
+                        if borrowed {
+                            Shape::RefCharOption
+                        } else {
+                            Shape::CharOption
+                        }
+                    }
+                    Shape::Bools => {
+                        if borrowed {
+                            Shape::RefBoolOption
+                        } else {
+                            Shape::BoolOption
+                        }
+                    }
+                    _ if borrowed => Shape::RefOption,
+                    _ => Shape::Plain,
+                };
             }
             for i in indices {
                 let x = if compound {
@@ -476,8 +500,16 @@ impl Machine<'_> {
             );
         let typed =
             ordinary && matches!(self.variable(&name, s)?.shape, Shape::Chars | Shape::Bools);
-        if (tuple || compound) && !matches!(stages.last(),Some((op,..)) if op=="map") {
+        if tuple && !matches!(stages.last(),Some((op,..)) if op=="map") {
             return Err(err(s, "タプル列には map で変換を指定してください"));
+        }
+        if compound
+            && (stages.is_empty()
+                || !stages
+                    .iter()
+                    .any(|(op, ..)| matches!(op.as_str(), "map" | "filter_map")))
+        {
+            return Err(err(s, "複合型には map で整数への変換を指定してください"));
         }
         if typed && !stages.iter().any(|(op, ..)| op == "map") && m.method != "count" {
             return Err(err(s, "整数への変換が必要です"));
@@ -545,12 +577,12 @@ impl Machine<'_> {
                 if *skipped {
                     continue;
                 }
-                if std::mem::take(&mut compound_item) {
+                if compound_item {
                     self.bind_composite_item(&name, i, &c.inputs[0], borrowed, s)?;
                 } else if let Some(values) = pair.take() {
                     self.push_pair(&c.inputs[0], values)?;
                 } else if let Some(values) = row.take() {
-                    self.bind_row(&c.inputs[0], &values)?;
+                    self.bind_elements(&c.inputs[0], &values, true)?;
                 } else {
                     let value = if typed_item {
                         self.item_value(&name, x, s)?
@@ -569,6 +601,7 @@ impl Machine<'_> {
                 if op == "map" || op == "filter_map" {
                     borrowed = false;
                     typed_item = false;
+                    compound_item = false;
                 }
                 if op == "filter_map" {
                     let Value::Optional(item) = value else {

@@ -125,3 +125,34 @@ fn main(){
         "true 4\n1 猫\n",
     );
 }
+
+#[test]
+fn filters_preserve_mixed_items() {
+    check(
+        r#"fn main(){
+    let v=vec![("a",1),("b",2)];
+    let sum=v.iter().filter(|_|true).filter(|(_,n)|*n>0).map(|(_,n)|*n).sum::<usize>();
+    println!("{sum}");
+}"#,
+        "",
+        "3\n",
+    );
+}
+#[test]
+fn map_overwrite_lookup_and_unordered_equality() {
+    check(
+        r#"use std::collections::{HashMap,HashSet};fn main(){
+    let mut m=HashMap::new();m.insert('a',1);
+    let old=m.insert('a',2).unwrap();println!("{old}");
+    match m.get(&'a'){Some(n)=>println!("{}",*n),None=>{}}
+    m.insert('b',4);
+    let mut n=HashMap::new();n.insert('b',4);n.insert('a',2);
+    let mut a=HashSet::new();a.insert((1,2));a.insert((3,4));
+    let mut b=HashSet::new();b.insert((3,4));b.insert((1,2));
+    println!("{} {}",a==b,m==n);
+    n.insert('b',2);println!("{}",m!=n);
+}"#,
+        "",
+        "1\n2\ntrue true\ntrue\n",
+    );
+}

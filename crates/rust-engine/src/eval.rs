@@ -301,18 +301,22 @@ impl Machine<'_> {
         if let Expr::MethodCall(m) = e {
             if let Some(value) = self.composite_method(m)? {
                 if let Some(out) = shape {
-                    *out = composite::item_kind(&value);
+                    *out = if m.method == "get" {
+                        Shape::RefOption
+                    } else {
+                        composite::item_kind(&value)
+                    };
                 }
-                return Ok(value);
-            }
-            if let Some(value) = self.range_method(m, shape.as_deref_mut())? {
-                return Ok(value);
-            }
-            if let Some(value) = self.character_method(m, hint, shape.as_deref_mut())? {
                 return Ok(value);
             }
             if let Some(call) = self.record_call(m) {
                 return self.call_value(&call, shape);
+            }
+            if let Some(value) = self.range_method(m, hint, shape.as_deref_mut())? {
+                return Ok(value);
+            }
+            if let Some(value) = self.character_method(m, hint, shape.as_deref_mut())? {
+                return Ok(value);
             }
             match m.method.to_string().as_str() {
                 "pop"
@@ -324,6 +328,7 @@ impl Machine<'_> {
                                     Shape::Plain
                                         | Shape::Reference
                                         | Shape::Chars
+                                        | Shape::Bools
                                         | Shape::TupleVec(_)
                                 )
                             })
@@ -333,6 +338,7 @@ impl Machine<'_> {
                     if let Some(out) = shape {
                         match self.variable(&n, m.span())?.shape {
                             Shape::Chars => *out = Shape::CharOption,
+                            Shape::Bools => *out = Shape::BoolOption,
                             Shape::TupleVec(w) => *out = Shape::TupleOption(w),
                             _ => (),
                         }
@@ -706,7 +712,7 @@ impl Machine<'_> {
                     "map" | "map_err" | "and_then" | "any" | "all" | "find"
                 ) =>
             {
-                self.transform(m)
+                self.transform(m, shape)
             }
             Expr::MethodCall(m) if m.args.is_empty() && m.method == "clone" => {
                 let name = ident(clone_source(&m.receiver))?;

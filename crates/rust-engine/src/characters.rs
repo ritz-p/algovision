@@ -99,26 +99,10 @@ impl Machine<'_> {
             let Ok(name) = ident(base) else {
                 return Ok(None);
             };
-            if self.variable(&name, s)?.shape != Shape::Chars {
+            if self.row_kind(&name, s)? != Shape::Chars {
                 return Ok(None);
             }
-            if let Expr::Index(i) = cur {
-                if !matches!(&*i.index, Expr::Range(_)) {
-                    let row = self.index(&i.index)?;
-                    let Value::Array(mut values) = self.read_segment(&name, row, s)? else {
-                        return Err(err(s, "文字の行が必要です"));
-                    };
-                    if reverse {
-                        values.reverse();
-                        self.pending.cells.reverse();
-                    }
-                    data = values;
-                } else {
-                    self.read_character_items(m, &name, &mut data)?;
-                }
-            } else {
-                self.read_character_items(m, &name, &mut data)?;
-            }
+            self.read_character_items(m, &name, &mut data)?;
         }
         self.finish_characters(data, m, hint, shape)
     }

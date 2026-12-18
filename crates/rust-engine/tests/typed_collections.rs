@@ -239,3 +239,48 @@ fn integer_sets_compare_across_storage_formats() {
         "true\ntrue true\ntrue\n",
     );
 }
+
+#[test]
+fn count_does_not_require_a_numeric_conversion() {
+    check(
+        r#"fn main(){
+        let v=vec![("a",1),("b",2)];
+        let n=v.iter().filter(|(_, n)| *n>1).count();
+        let k=v.iter().take_while(|(_, n)| *n<3).count();
+        println!("{n} {k}");
+    }"#,
+        "",
+        "1 2\n",
+    );
+    assert!(
+        execute("fn main(){let v=vec![1.0];let x=v.iter().filter(|_|true).sum::<usize>();}")
+            .is_err()
+    );
+}
+
+#[test]
+fn borrowed_composite_loop_items_can_be_dereferenced() {
+    check(
+        r#"fn main(){
+        let v=vec![('a',1),('猫',2)];
+        for p in &v{let (ch,n)=*p;println!("{ch} {n}");}
+        for (i,p) in v.iter().enumerate(){let (ch,n)=*p;println!("{i} {ch} {n}");}
+    }"#,
+        "",
+        "a 1\n猫 2\n0 a 1\n1 猫 2\n",
+    );
+    assert!(execute("fn main(){let v=vec![('a',1)];for p in v{let (c,n)=*p;}}").is_err());
+}
+
+#[test]
+fn comparison_budget_includes_both_nested_payloads() {
+    // With the escaped-text allowance one side fits in the budget, but both exceed it.
+    let src = format!(
+        r#"fn main(){{let v=vec![("{}",1)];for i in 0..500{{let b=v==v;}}}}"#,
+        "x".repeat(1000)
+    );
+    assert!(execute(&src)
+        .unwrap_err()
+        .message
+        .contains("メモリ使用量の上限"));
+}

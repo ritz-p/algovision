@@ -520,7 +520,7 @@ impl Machine<'_> {
         let converts = stages
             .iter()
             .any(|(op, ..)| matches!(op.as_str(), "map" | "filter_map"));
-        if !converts && (compound || typed && m.method != "count") {
+        if (compound || typed) && !converts && (m.method != "count" || flat.is_some()) {
             return Err(err(s, "整数への変換が必要です"));
         }
         if ordinary

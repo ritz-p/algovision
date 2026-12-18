@@ -111,3 +111,31 @@ fn annotated_character_slices_keep_their_element_type() {
         execute("fn main(){let s=vec!['a'];let mut part:&[char]=&s[..];part.push('b');}").is_err()
     );
 }
+
+#[test]
+fn shared_char_slice_can_be_rebound_but_not_mutated() {
+    check(
+        r#"fn main(){
+        let s=vec!['a','猫'];
+        let mut part:&[char]=&s[..1];
+        println!("{}",part.len());
+        part=&s[..];println!("{} {}",part.len(),part[1]);
+        let empty=&s[..0];part=empty;println!("{}",part.len());
+        let mut part=vec!['a'];part.push('b');println!("{}",part[1]);
+    }"#,
+        "",
+        "1\n2 猫\n0\nb\n",
+    );
+    for stmt in [
+        "part[0]='x';",
+        "part.reverse();",
+        "part.push('x');",
+        "part=vec!['x'];",
+        "let mut alias=part;alias.pop();",
+    ] {
+        let src = format!("fn main(){{let s=vec!['a'];let mut part:&[char]=&s[..];{stmt}}}");
+        assert!(execute(&src).is_err(), "{src}");
+    }
+    assert!(execute("fn main(){let mut a=['a'];a=['b','c'];}").is_err());
+    assert!(execute("fn main(){let a=vec!['a'];let p:&[char]=&a[..];p=&a[..0];}").is_err());
+}

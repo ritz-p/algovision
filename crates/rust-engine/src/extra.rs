@@ -254,13 +254,22 @@ impl Machine<'_> {
                 bounds = Some((lo, hi));
             }
         }
+        // Slice indices are relative to the selected row. Trace reads use absolute indices.
+        let sliced = |range: std::ops::Range<usize>| {
+            let (lo, end) = bounds.unwrap_or((0, None));
+            let hi = end.unwrap_or(range.len());
+            if lo > hi || hi > range.len() {
+                return Err(err(e.span(), "スライスの範囲外です"));
+            }
+            Ok(range.start + lo..range.start + hi)
+        };
         if allow_non_numeric {
             if let Expr::Index(row) = current {
                 let n = ident(&row.expr)?;
                 if self.row_kind(&n, e.span())? == Shape::Chars {
                     let i = self.index(&row.index)?;
                     let (range, _) = self.row_bounds(&n, i, e.span())?;
-                    let indices = apply_adapters(range, adapters);
+                    let indices = apply_adapters(sliced(range)?, adapters);
                     return Ok(Iteration {
                         name: n,
                         indices,
@@ -304,12 +313,7 @@ impl Machine<'_> {
             Value::Matrix { cols: 2, data } => data.len() / 2,
             _ => self.array(&n, e.span())?.len(),
         };
-        let (lo, end) = bounds.unwrap_or((0, None));
-        let hi = end.unwrap_or(len);
-        if lo > hi || hi > len {
-            return Err(err(e.span(), "スライスの範囲外です"));
-        }
-        let indices = apply_adapters(lo..hi, adapters);
+        let indices = apply_adapters(sliced(0..len)?, adapters);
         Ok(Iteration {
             name: n,
             indices,

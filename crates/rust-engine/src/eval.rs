@@ -853,8 +853,7 @@ impl Machine<'_> {
                     if self.is_shared_slice(&name) {
                         *dest = Shape::SharedChars;
                     } else if !matches!(var.shape, Shape::Reference | Shape::DoubleRef)
-                        || (var.shape == Shape::Reference
-                            && matches!(var.value, Value::Character(_)))
+                        || matches!(var.value, Value::Character(_))
                     {
                         *dest = var.shape.clone();
                     }

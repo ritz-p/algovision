@@ -594,13 +594,14 @@ impl Machine<'_> {
         } else if let Some(rows) = matrix {
             rows
         } else {
-            let extrema = (m.method == "min" || m.method == "max")
+            let allow_chars = matches!(m.method.to_string().as_str(), "min" | "max" | "count")
                 && flat.is_none()
                 && !stages
                     .iter()
                     .any(|(op, ..)| op == "map" || op == "filter_map");
-            let it = self.iteration(source, extrema)?;
-            if self.variable(&it.name, s)?.shape.tuple_width().is_some() || (it.indexed && extrema)
+            let it = self.iteration(source, allow_chars)?;
+            if self.variable(&it.name, s)?.shape.tuple_width().is_some()
+                || (it.indexed && allow_chars)
             {
                 return Err(err(s, "一次元配列が必要です"));
             }
@@ -617,7 +618,7 @@ impl Machine<'_> {
         }
         let chars =
             pairs.is_none() && !flatten_rows && self.variable(&name, s)?.shape == Shape::Chars;
-        if chars {
+        if chars && (m.method == "min" || m.method == "max") {
             if let Some(dest) = shape {
                 *dest = Shape::character_payload(source_borrowed);
             }

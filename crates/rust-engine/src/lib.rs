@@ -192,7 +192,10 @@ impl Machine<'_> {
                 value: value @ Value::Text(_),
                 ..
             } => calls::cost(value),
-            Action::Comparison { lhs, rhs, .. } if matches!(lhs, Value::Text(_)) => {
+            Action::Comparison { lhs, rhs, .. }
+                if matches!(lhs, Value::Text(_) | Value::Composite(_))
+                    || matches!(rhs, Value::Text(_) | Value::Composite(_)) =>
+            {
                 calls::cost(lhs) + calls::cost(rhs)
             }
             Action::ArrayCreated {

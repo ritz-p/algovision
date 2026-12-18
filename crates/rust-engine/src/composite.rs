@@ -195,7 +195,7 @@ impl Machine<'_> {
             }
             (pat, value) => {
                 let (name, mutable) = binding(pat)?;
-                let shape = if borrowed && !matches!(value, Value::Composite(_)) {
+                let shape = if borrowed {
                     Shape::Reference
                 } else {
                     item_kind(&value)

@@ -756,7 +756,11 @@ impl Machine<'_> {
                         if self.reference_param(&ident(&u.expr)?)
                             || self.variable(&ident(&u.expr)?, s)?.shape == Shape::Reference =>
                     {
-                        self.eval_into(&u.expr, None, shape)
+                        let value = self.eval_into(&u.expr, None, shape.as_deref_mut())?;
+                        if let Some(dest @ Shape::Reference) = shape {
+                            *dest = Shape::Plain;
+                        }
+                        Ok(value)
                     }
 
                     Expr::MethodCall(m)
@@ -799,7 +803,7 @@ impl Machine<'_> {
                 if ident(&c.func)? == "Some" {
                     if let Value::Character(ch) = value {
                         if let Some(out) = shape {
-                            *out = Shape::CharOption;
+                            *out = Shape::character_payload(kind == Shape::Reference);
                         }
                         return Ok(Value::Optional(Some(ch as i128)));
                     }
@@ -848,7 +852,10 @@ impl Machine<'_> {
                 if let Some(dest) = shape {
                     if self.is_shared_slice(&name) {
                         *dest = Shape::SharedChars;
-                    } else if !matches!(var.shape, Shape::Reference | Shape::DoubleRef) {
+                    } else if !matches!(var.shape, Shape::Reference | Shape::DoubleRef)
+                        || (var.shape == Shape::Reference
+                            && matches!(var.value, Value::Character(_)))
+                    {
                         *dest = var.shape.clone();
                     }
                 }

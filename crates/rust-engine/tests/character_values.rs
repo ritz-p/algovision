@@ -451,3 +451,64 @@ fn declared_empty_character_options_retain_layout_in_profile_and_trace() {
         .scalars
         .contains(&("opt".into(), "Some('猫')".into())));
 }
+
+#[test]
+fn character_maps_distinguish_identity_and_dereference() {
+    check(
+        r#"fn main(){
+        let v=vec!['a'];
+        let found=v.iter().find(|&&c|c=='a');
+        let c=found.map(|c|c).unwrap();
+        let copied=found.map(|c|*c).unwrap();
+        let pattern=found.map(|&c|c).unwrap();
+        let wrapped=found.and_then(|c|Some(c)).unwrap();
+        println!("{} {} {} {}",*c,copied as u32,pattern,*wrapped);
+    }"#,
+        "",
+        "a 97 a a\n",
+    );
+    assert!(execute("fn main(){let v=vec!['a'];let c=v.iter().find(|&&c|c=='a').map(|c|*c).unwrap();println!(\"{}\",*c);}").is_err());
+}
+
+#[test]
+fn missing_character_maps_keep_reference_depth_without_running_the_body() {
+    let src = r#"fn main(){
+        let v=vec!['a'];let missing=v.iter().find(|&&c|c=='z');
+        let identity=missing.map(|c|{println!("unexpected");let x=c;x});
+        let copied=missing.map(|c|*c);
+        let pattern=missing.map(|&c|c);
+        let wrapped=missing.and_then(|c|Some(c));
+    }"#;
+    check(src, "", "");
+    let events = execute(src).unwrap();
+    for (binding, layout) in [
+        ("identity", "refCharOption"),
+        ("copied", "charOption"),
+        ("pattern", "charOption"),
+        ("wrapped", "refCharOption"),
+    ] {
+        let event = events
+            .iter()
+            .find(|e| matches!(&e.action,Action::VariableDeclared{name,..} if name==binding))
+            .unwrap();
+        assert_eq!(event.layout.as_deref(), Some(layout), "{binding}");
+    }
+}
+
+#[test]
+fn character_extrema_preserve_item_type_and_borrowing() {
+    check(
+        r#"fn main(){
+        let s=vec!['b','a','猫'];let v=s[..].to_vec();
+        let lo=v.iter().copied().min().unwrap();
+        let hi=v.iter().max().unwrap();
+        let first=v.iter().rev().take(2).min().unwrap();
+        let filtered=v.iter().filter(|&&c|c!='猫').max().unwrap();
+        let empty=v.iter().take(0).copied().max().unwrap_or('?');
+        let moved=v.into_iter().max().unwrap();
+        println!("{} {} {} {} {} {}",lo as u32,*hi,*first,*filtered,empty,moved);
+    }"#,
+        "",
+        "97 猫 a b ? 猫\n",
+    );
+}

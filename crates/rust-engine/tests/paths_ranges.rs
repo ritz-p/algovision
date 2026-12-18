@@ -61,3 +61,26 @@ fn integer_ranges() {
     );
     assert!(execute("fn main(){let a=(0..=usize::MAX).collect::<Vec<_>>();}").is_err());
 }
+
+#[test]
+fn declared_destinations_and_overridden_pi() {
+    check(
+        r#"use std::collections::{VecDeque,BTreeSet,HashSet};
+const TAU:f64=2.0*PI; const PI:f64=3.0;
+fn main(){
+    let mut q:VecDeque<usize>=(0..3).collect();q.push_front(5);
+    let mut t:BTreeSet<i32>=(0..3).rev().collect();
+    let h:HashSet<i32>=(2..4).collect();
+    println!("{} {} {} {}",TAU,q.pop_front().unwrap(),t.pop_first().unwrap(),h.contains(&3));
+}"#,
+        "",
+        "6 5 0 true\n",
+    );
+    assert!(execute("const PI:f64=PI;fn main(){}").is_err());
+}
+#[test]
+fn range_aggregation_records_each_step() {
+    let src = "fn main(){input!{n:usize}let x=(0..n).sum::<usize>();}";
+    let steps = |input| run_profile(src, input, Default::default()).unwrap().steps;
+    assert_eq!(steps("10") - steps("2"), 8);
+}

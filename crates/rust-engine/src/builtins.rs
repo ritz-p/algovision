@@ -2,14 +2,15 @@
 use super::*;
 use syn::ExprMethodCall;
 
-fn ready(e: &Expr, vm: &Machine<'_>) -> Result<bool> {
+fn ready(e: &Expr, vm: &Machine<'_>, declared_pi: bool) -> Result<bool> {
     Ok(match e {
         Expr::Lit(_) => true,
+        Expr::Path(p) if declared_pi && p.path.is_ident("PI") => vm.constants.contains_key("PI"),
         Expr::Path(p) => numeric::constant(&p.path).is_some() || vm.constant(&p.path).is_some(),
-        Expr::Unary(u) => ready(&u.expr, vm)?,
-        Expr::Binary(b) => ready(&b.left, vm)? && ready(&b.right, vm)?,
-        Expr::Paren(p) => ready(&p.expr, vm)?,
-        Expr::Cast(c) => ready(&c.expr, vm)?,
+        Expr::Unary(u) => ready(&u.expr, vm, declared_pi)?,
+        Expr::Binary(b) => ready(&b.left, vm, declared_pi)? && ready(&b.right, vm, declared_pi)?,
+        Expr::Paren(p) => ready(&p.expr, vm, declared_pi)?,
+        Expr::Cast(c) => ready(&c.expr, vm, declared_pi)?,
         _ => return Err(err(e.span(), "定数にはリテラルと定数式を指定してください")),
     })
 }
@@ -51,12 +52,13 @@ impl Machine<'_> {
                 }
             })
             .collect::<Vec<_>>();
+        let declared_pi = todo.iter().any(|c| c.ident == "PI");
         // Resolve forward references without recursively expanding named constants.
         while !todo.is_empty() {
             let before = todo.len();
             let mut next = vec![];
             for c in todo {
-                if !ready(&c.expr, self)? {
+                if !ready(&c.expr, self, declared_pi)? {
                     next.push(c);
                     continue;
                 }
@@ -114,6 +116,7 @@ impl Machine<'_> {
     pub(super) fn range_method(
         &mut self,
         m: &ExprMethodCall,
+        hint: Option<&str>,
         shape: Option<&mut Shape>,
     ) -> Result<Option<Value>> {
         if !m.args.is_empty()
@@ -135,14 +138,23 @@ impl Machine<'_> {
                     syn::GenericArgument::Type(syn::Type::Path(p)) => Some(input::path(&p.path)),
                     _ => None,
                 });
-            let (v, k) = collect_into(kind.as_deref().unwrap_or("Vec"), data, s)?;
+            // Vec<T> annotations normally supply T as a scalar parsing hint.
+            let inferred = hint.filter(|name| {
+                matches!(
+                    name.strip_prefix("std::collections::").unwrap_or(name),
+                    "HashSet" | "BTreeSet" | "VecDeque"
+                )
+            });
+            let (v, k) = collect_into(kind.as_deref().or(inferred).unwrap_or("Vec"), data, s)?;
             if let Some(out) = shape {
                 *out = k;
             }
             return Ok(Some(v));
         }
         let mut total = 0i128;
+        self.emit(s, Action::LoopStarted { depth: 1 })?;
         for (i, x) in range.enumerate() {
+            self.emit(s, Action::LoopIteration)?;
             if i >= self.array_limit() {
                 return Err(err(s, "範囲の集計が実行上限を超えました"));
             }

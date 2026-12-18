@@ -109,6 +109,8 @@ struct Frame {
     id: usize,
     moved: std::collections::HashSet<String>,
     reference_params: std::collections::HashSet<String>,
+    // A mutable binding can change which shared slice it points to, never its contents.
+    shared_slices: std::collections::HashSet<String>,
     loans: HashMap<String, Vec<bool>>,
     versions: HashMap<String, flow::Writers>,
     // A hidden &mut parameter still owns the value to copy back on return.
@@ -331,6 +333,19 @@ impl Machine<'_> {
             .ok_or_else(|| err(s, format!("変数 {n} が見つかりません")))
     }
     fn writable(&mut self, n: &str, s: Span) -> Result<&mut Variable> {
+        if self.is_shared_slice(n) {
+            return Err(err(s, "共有スライスの内容は変更できません"));
+        }
+        self.writable_binding(n, s)
+    }
+    fn is_shared_slice(&self, n: &str) -> bool {
+        self.frames[self.base..]
+            .iter()
+            .rev()
+            .find(|f| f.vars.contains_key(n))
+            .is_some_and(|f| f.shared_slices.contains(n))
+    }
+    fn writable_binding(&mut self, n: &str, s: Span) -> Result<&mut Variable> {
         self.variable(n, s)?;
         let frame = self.frames[self.base..]
             .iter_mut()
@@ -370,6 +385,7 @@ impl Machine<'_> {
                         .entry(n.clone())
                         .or_insert((old.value, last));
                 }
+                frame.shared_slices.remove(&n);
                 frame.moved.remove(&n);
                 frame.loans.remove(&n);
             }

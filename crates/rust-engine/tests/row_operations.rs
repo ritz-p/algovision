@@ -183,3 +183,28 @@ fn typed_filter_map_converts_chars_and_row_cells() {
         "[1] 7\n",
     );
 }
+
+#[test]
+fn character_row_slices_are_relative_to_the_row_before_adapters() {
+    check(
+        r#"fn main(){
+        let a=[['a','b','c'],['x','猫','犬']];
+        println!("{}",a[0][1..2].iter().any(|c| *c=='a'));
+        for c in a[1][1..=2].iter().rev(){println!("{}",*c);}
+        input!{s:[Chars;2]}
+        for c in s[1][1..].iter().skip(1){println!("{}",*c);}
+        println!("{}",s[1][2..2].iter().any(|_| true));
+    }"#,
+        "a wxyz",
+        "false\n犬\n猫\ny\nz\nfalse\n",
+    );
+    for range in ["1..3", "2..1", "3..", "..=2"] {
+        let src = format!(
+            "fn main(){{let a=[['a','b'],['c','d']];let x=a[0][{range}].iter().any(|c| *c=='a');}}"
+        );
+        assert!(execute(&src)
+            .unwrap_err()
+            .message
+            .contains("スライスの範囲外"));
+    }
+}

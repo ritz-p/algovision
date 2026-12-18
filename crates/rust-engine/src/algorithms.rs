@@ -18,9 +18,16 @@ fn inner(e: &Expr) -> &Expr {
 
 impl Machine<'_> {
     pub(super) fn bind_row(&mut self, pat: &Pat, row: &[i128]) -> Result<()> {
-        self.bind_elements(pat, row, false)
+        self.bind_elements(pat, row, false, true)
     }
-    pub(super) fn bind_elements(&mut self, pat: &Pat, row: &[i128], tuple: bool) -> Result<()> {
+    pub(super) fn bind_elements(
+        &mut self,
+        pat: &Pat,
+        row: &[i128],
+        tuple: bool,
+        borrowed: bool,
+    ) -> Result<()> {
+        let by_ref = borrowed && !matches!(pat, Pat::Reference(_));
         let p = if let Pat::Reference(r) = pat {
             &*r.pat
         } else {
@@ -40,7 +47,7 @@ impl Machine<'_> {
                 id: self.sequence,
                 ..Default::default()
             });
-            self.unpack_items(t, row, !matches!(pat, Pat::Reference(_)))
+            self.unpack_items(t, row, by_ref)
         } else if !tuple && row.len() == 1 {
             self.push_shaped_item(
                 pat,
@@ -52,7 +59,12 @@ impl Machine<'_> {
                 },
             )
         } else {
-            self.push_shaped_item(pat, Value::Array(row.to_vec()), Shape::Tuple(row.len()))
+            let layout = if tuple && by_ref {
+                Shape::RefTuple(row.len())
+            } else {
+                Shape::Tuple(row.len())
+            };
+            self.push_shaped_item(pat, Value::Array(row.to_vec()), layout)
         }
     }
     fn cmp_expr(&mut self, e: &Expr) -> Result<Ordering> {

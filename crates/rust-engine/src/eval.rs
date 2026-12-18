@@ -651,16 +651,18 @@ impl Machine<'_> {
                         return Err(err(s, "一次元の行が必要です"));
                     };
                     let separator = self.text_value(&m.args[0])?;
-                    let chars = self.row_kind(&name, s)? == Shape::Chars;
+                    let row_kind = self.row_kind(&name, s)?;
                     let mut text = String::new();
                     for (i, value) in data.into_iter().enumerate() {
                         if i > 0 {
                             text.push_str(&separator);
                         }
-                        if chars {
-                            text.push_str(&segments::text(&[value]));
-                        } else {
-                            text.push_str(&value.to_string());
+                        match row_kind {
+                            Shape::Chars => text.push_str(&segments::text(&[value])),
+                            Shape::Bools => {
+                                text.push_str(if value == 0 { "false" } else { "true" })
+                            }
+                            _ => text.push_str(&value.to_string()),
                         }
                         if text.len() > MAX_STDIN {
                             return Err(err(s, "連結結果が長すぎます"));

@@ -84,3 +84,13 @@ fn range_aggregation_records_each_step() {
     let steps = |input| run_profile(src, input, Default::default()).unwrap().steps;
     assert_eq!(steps("10") - steps("2"), 8);
 }
+
+#[test]
+fn materialized_ranges_record_each_element() {
+    for expr in ["(0..n).collect::<Vec<_>>()", "Vec::from_iter((0..n).rev())"] {
+        let src =
+            format!("use std::iter::FromIterator;fn main(){{input!{{n:usize}}let x={expr};}}");
+        let steps = |input| run_profile(&src, input, Default::default()).unwrap().steps;
+        assert_eq!(steps("10") - steps("2"), 8);
+    }
+}

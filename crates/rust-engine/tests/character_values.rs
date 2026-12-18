@@ -73,3 +73,13 @@ fn main(){
     );
     assert!(execute(r#"fn main(){let mut c="a".chars().nth(0);c=Some(2);}"#).is_err());
 }
+
+#[test]
+fn empty_assignments_retain_char_type() {
+    check(
+        r#"fn main(){let mut v=vec![];v=vec!['a'];v=vec![];v.push('猫');v=vec!['犬'];println!("{}",v[0]);}"#,
+        "",
+        "犬\n",
+    );
+    assert!(execute("fn main(){let mut v=vec!['a'];v=vec![];v.push(1);}").is_err());
+}

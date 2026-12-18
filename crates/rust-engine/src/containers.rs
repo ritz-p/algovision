@@ -9,6 +9,8 @@ pub(super) enum Shape {
     Lines,
     LineResult,
     Chars,
+    // Expression result, normalized to Chars when recorded in a local frame.
+    SharedChars,
     CharOption,
     Bools,
     Pairs,

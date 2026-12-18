@@ -9,7 +9,11 @@ fn value_arg(p: &Pat) -> Result<(String, bool)> {
 
 impl Machine<'_> {
     // Accepted closures run synchronously once per selected payload. No escaping values.
-    pub(super) fn transform(&mut self, m: &syn::ExprMethodCall) -> Result<Value> {
+    pub(super) fn transform(
+        &mut self,
+        m: &syn::ExprMethodCall,
+        dest: Option<&mut Shape>,
+    ) -> Result<Value> {
         let s = m.span();
         let [Expr::Closure(c)] = m.args.iter().collect::<Vec<_>>()[..] else {
             return Err(err(s, "クロージャを一つ指定してください"));
@@ -18,9 +22,9 @@ impl Machine<'_> {
             return Err(err(s, "引数 1 個のクロージャを指定してください"));
         }
         let op = m.method.to_string();
-        let invoke = |vm: &mut Self, x: i128| -> Result<Value> {
-            vm.push_binding(&c.inputs[0], Value::Int(x))?;
-            let value = vm.eval(&c.body)?;
+        let invoke = |vm: &mut Self, x: Value| -> Result<(Value, Shape)> {
+            vm.push_binding(&c.inputs[0], x)?;
+            let value = vm.eval_shaped(&c.body)?;
             vm.leave_binding(c.body.span())?;
             Ok(value)
         };
@@ -36,7 +40,7 @@ impl Machine<'_> {
             }
             for i in indices {
                 let x = self.iter_read(&name, i, s)?;
-                let Value::Bool(test) = invoke(self, x)? else {
+                let (Value::Bool(test), _) = invoke(self, Value::Int(x))? else {
                     return Err(err(s, "条件には bool が必要です"));
                 };
                 self.emit(c.body.span(), Action::ConditionEvaluated { result: test })?;
@@ -53,7 +57,7 @@ impl Machine<'_> {
                 Value::Bool(op == "all")
             });
         }
-        let v = self.eval(&m.receiver)?;
+        let (v, kind) = self.eval_shaped(&m.receiver)?;
         let x = match (&v, op.as_str()) {
             (Value::Optional(Some(x)) | Value::Outcome(Ok(x)), "map" | "and_then")
             | (Value::Outcome(Err(x)), "map_err") => *x,
@@ -61,8 +65,23 @@ impl Machine<'_> {
             | (Value::Outcome(Ok(_)), "map_err") => return Ok(v),
             _ => return Err(err(s, "Option / Result の種類を確認してください")),
         };
-        let out = invoke(self, x)?;
+        let item = if kind == Shape::CharOption {
+            eval::character(x, s)?
+        } else {
+            Value::Int(x)
+        };
+        let (out, output_kind) = invoke(self, item)?;
+        if let Some(dest) = dest {
+            if op == "and_then" {
+                *dest = output_kind;
+            } else if matches!(out, Value::Character(_)) {
+                *dest = Shape::CharOption;
+            }
+        }
         match (v, op.as_str(), out) {
+            (Value::Optional(_), "map", Value::Character(y)) => {
+                Ok(Value::Optional(Some(y as i128)))
+            }
             (Value::Optional(_), "map", Value::Int(y)) => Ok(Value::Optional(Some(y))),
             (Value::Outcome(_), "map", Value::Int(y)) => Ok(Value::Outcome(Ok(y))),
             (Value::Outcome(_), "map_err", Value::Int(y)) => Ok(Value::Outcome(Err(y))),

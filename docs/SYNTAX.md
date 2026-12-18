@@ -359,6 +359,7 @@ fn main() {
 
 - 関数の引数と戻り値には、整数の `HashMap` / `BTreeMap` / `HashSet` / `BinaryHeap`、整数または整数2～4個のタプルを入れる `BTreeSet` / `VecDeque` / `Vec`、整数タプルを指定できます。型名と型引数を明記します。例は `fn visit(s: &mut BTreeSet<(usize, usize)>, p: (usize, usize)) -> bool { s.insert(p) }` です。`&` と `&mut` の引数は次の関数に転送できます。値渡しで集合・マップ・キューを渡した後も元の変数を使うときは `.clone()` で複製します。参照の戻り値、入れ子のコレクション、任意のジェネリック型は対象外です。
 - `BTreeSet` の要素は整数または整数2～4個のタプルです。`new()`、`BTreeSet::from([(1, 3), (1, 2)])`、`insert`、`remove`、`contains`、`get`、`pop_first()`、`pop_last()`、`while let Some((x,y)) = s.pop_first()` に対応します。タプルは辞書順で比較し、反復と `range((1, 0)..)` にも使えます。通常の履歴では全フィールド合計で最大1,024個です。
+- `BTreeSet` では `for (i, x) in s.iter().enumerate() { println!("{} {}", i, *x); }` や `for (i, &(x, y)) in s.range((1, 0)..).rev().enumerate() { println!("{i} {x} {y}"); }` が使えます。範囲と順序が決まってから 0 から数えるため、逆順でも最初の要素は 0 番です。タプルは `(i, p)` で受け取り、`p.0` や `*p` で読むこともできます。
 - BTreeMap / BTreeSet はキー順に反復します。整数キーと整数値、range、keys / values、next / next_back、集合の first / last、マップの first_key_value / last_key_value に対応します。HashMap と BTreeMap で `*m.entry(k).or_insert(0) += 1` と or_default() が使えます。
 - 整数列・タプル列の sort_by_key / sort_unstable_by_key は整数、Reverse、複合キー、sort_by / sort_unstable_by は cmp と then / reverse を使った比較式に対応します。二分探索には binary_search、binary_search_by、binary_search_by_key、partition_point を使えます。
 - 整数列と有限範囲から itertools の permutations(k) / combinations(k) を for または count() で列挙できます。入力は 1024 要素までで、各候補はステップ上限に含みます。任意のイテレータ連鎖は対象外です。

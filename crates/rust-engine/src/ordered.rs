@@ -88,7 +88,7 @@ impl Machine<'_> {
             match c.method.to_string().as_str() {
                 "rev" if c.args.is_empty() => reverse = !reverse,
                 "iter" if c.args.is_empty() => borrowed = true,
-                "copied" if c.args.is_empty() => copied = true,
+                "copied" | "cloned" if c.args.is_empty() => copied = true,
                 "into_iter" if c.args.is_empty() => (),
                 "keys" | "values" if c.args.is_empty() => {
                     projection = Some(usize::from(c.method == "values"))

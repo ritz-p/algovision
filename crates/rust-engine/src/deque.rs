@@ -1,6 +1,14 @@
 use super::*;
 use syn::{GenericArgument, PathArguments, Type};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TupleItem {
+    Owned,
+    Borrowed,
+    // Map iterators yield (&K, &V), whereas a set iterator yields &(K1, K2).
+    MapEntry,
+}
+
 // An unannotated empty deque acquires its element kind on the first push.
 // Keep it even after the last pop so a later push cannot change the type.
 pub(super) fn kind(path: &syn::Path) -> Result<Shape> {
@@ -203,7 +211,7 @@ impl Machine<'_> {
         values: Vec<i128>,
         body: &syn::Block,
     ) -> Result<()> {
-        self.tuple_body(pat, values, body, None)
+        self.tuple_body(pat, values, body, None, TupleItem::Owned)
     }
 
     fn start_item<'p>(&mut self, pat: &'p Pat, ordinal: Option<usize>) -> Result<&'p Pat> {
@@ -280,22 +288,28 @@ impl Machine<'_> {
         values: Vec<i128>,
         body: &syn::Block,
         ordinal: Option<usize>,
+        mode: TupleItem,
     ) -> Result<()> {
         let pat = self.start_item(pat, ordinal)?;
-        let pat = if let Pat::Reference(p) = pat {
-            &*p.pat
+        let (pat, mode) = if let Pat::Reference(p) = pat {
+            (&*p.pat, TupleItem::Owned)
         } else {
-            pat
+            (pat, mode)
         };
         match pat {
-            Pat::Tuple(t) => self.unpack(t, &values)?,
+            // The ordinal and the fields are all part of one pattern.
+            Pat::Tuple(t) => self.unpack_pattern(t, &values, mode != TupleItem::Owned, false)?,
             Pat::Wild(_) => (),
             _ => {
                 let (name, mutable) = binding(pat)?;
                 self.declare(
                     name,
                     Variable {
-                        shape: Shape::Tuple(values.len()),
+                        shape: if mode == TupleItem::Borrowed {
+                            Shape::RefTuple(values.len())
+                        } else {
+                            Shape::Tuple(values.len())
+                        },
                         value: Value::Array(values),
                         mutable,
                         fixed: false,

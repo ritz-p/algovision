@@ -61,7 +61,6 @@ impl Machine<'_> {
         }
         let char_slice =
             shape == Shape::Chars && matches!(pat,Pat::Type(t) if char_slice_type(&t.ty));
-        let fixed = fixed || char_slice;
         if shape == Shape::Chars
             && !char_slice
             && matches!(value, Value::Array(_))
@@ -171,7 +170,16 @@ impl Machine<'_> {
                         continue;
                     }
                     let (name, variable) = self.prepare_local(&l.pat, &init.expr, s)?;
-                    self.bind_local(name, variable, s)?
+                    let shared = variable.shape == Shape::Chars
+                        && matches!(variable.value, Value::Array(_))
+                        && (matches!(&l.pat,Pat::Type(t) if char_slice_type(&t.ty))
+                            || self.shared_slice_expr(&init.expr));
+                    if shared {
+                        self.bind_local(name.clone(), variable, s)?;
+                        self.frames.last_mut().unwrap().shared_slices.insert(name);
+                    } else {
+                        self.bind_local(name, variable, s)?;
+                    }
                 }
                 Stmt::Expr(e, semi) => {
                     self.statement(e, tail && semi.is_none() && index + 1 == stmts.len())?
@@ -421,6 +429,14 @@ impl Machine<'_> {
         }
         Ok(())
     }
+    fn shared_slice_expr(&self, expr: &Expr) -> bool {
+        match expr {
+            Expr::Reference(r) => r.mutability.is_none(),
+            Expr::Path(_) => ident(expr).is_ok_and(|n| self.is_shared_slice(&n)),
+            Expr::Paren(p) => self.shared_slice_expr(&p.expr),
+            _ => false,
+        }
+    }
     fn assign(&mut self, left: &Expr, right: &Expr, op: Option<&BinOp>) -> Result<()> {
         let s = left.span();
         if op.is_none() {
@@ -587,7 +603,12 @@ impl Machine<'_> {
                 value = Value::Int(math(op, a, b, s)?);
                 self.pending.operands = Some([a, b]);
             }
-            let var = self.writable(&name, s)?;
+            if self.is_shared_slice(&name)
+                && (!self.shared_slice_expr(right) || rhs_shape != Shape::Chars)
+            {
+                return Err(err(s, "文字の共有スライスが必要です"));
+            }
+            let var = self.writable_binding(&name, s)?;
             match (&var.shape, &rhs_shape) {
                 (Shape::TupleVec(w), Shape::TupleVec(other)) if w == other => (),
                 (Shape::TupleVec(_), Shape::Plain) if matches!(&value,Value::Array(a) if a.is_empty()) =>

@@ -381,3 +381,10 @@ fn main() {
 - `for (i, row) in a.iter().enumerate()`、`for x in &g[i] { println!("{}", *x); }`、`for row in grid { println!("{}", row.iter().collect::<String>()); }` に対応します。行は読み取り用のコピーです。
 - 整数タプルの比較・辞書順 sort、`pairs.iter().map(|&(x, _)| x)`、`BTreeMap` の `pop_first()` / `pop_last()` が使えます。
 - `any(|x| *x == 2)`、`all(|x| *x)`、`filter(|x| **x == 'a').count()` など、反復元や述語の参照を区別します。
+
+### 文字や文字列を含むコレクション
+
+- `input!{ pairs: [(String,usize);n], queries: [(usize,char);q], points: [(f64,f64);n] }` のようなタプル配列を読み、添字、位置フィールド、分解、for で取り出せます。`[char;n]` は空白区切りの文字を読みます。
+- `VecDeque` には `(String,usize)` などのタプルを push_front / push_back し、pop_front / pop_back と unwrap、if let、while let で取り出せます。文字、文字列、整数タプルは HashSet のキーに使えます。
+- 文字キーの HashMap、`*m.entry(c).or_insert(0) += 1`、`m.entry(k).or_insert(vec![]).push(x)`、`vec![HashSet::<usize>::new();n]`、`vec![None;n]` の整数 Option、文字列の Vec に対応します。
+- 異なる型のフィールドや入れ子を含む場合は、更新されたコレクション全体を Rust 風の文字列表記で履歴に残します。各セルの個別編集と任意の深さの入れ子には対応していません。

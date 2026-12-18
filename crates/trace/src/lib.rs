@@ -3,6 +3,7 @@ use serde::Serialize;
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Value {
+    Composite(Composite),
     #[serde(serialize_with = "integer")]
     Int(i128),
     #[serde(serialize_with = "display_variant")]
@@ -25,6 +26,65 @@ pub enum Value {
         data: Vec<i128>,
         cols: usize,
     },
+}
+
+/// Values whose fields cannot be represented by a flat integer grid. Keep the
+/// element types during execution and serialize one Rust-style display value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    Tuple,
+    Vector,
+    Queue,
+    Set,
+    Map,
+    Some,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct Composite {
+    pub form: Form,
+    pub items: Vec<Value>,
+}
+impl Composite {
+    pub fn display(&self) -> String {
+        let (open, close) = match self.form {
+            Form::Tuple => ("(", ")"),
+            Form::Vector | Form::Queue => ("[", "]"),
+            Form::Set | Form::Map => ("{", "}"),
+            Form::Some => ("Some(", ")"),
+        };
+        let mut out = open.to_string();
+        for (i, item) in self.items.iter().enumerate() {
+            if i > 0 {
+                out.push_str(if self.form == Form::Map && i % 2 == 1 {
+                    ": "
+                } else {
+                    ", "
+                });
+            }
+            out.push_str(&match item {
+                Value::Int(x) => x.to_string(),
+                Value::Float(x) => format!("{x:?}"),
+                Value::Text(x) => format!("{x:?}"),
+                Value::Bool(x) => x.to_string(),
+                Value::Character(x) => format!("{x:?}"),
+                Value::Optional(x) => format!("{x:?}"),
+                Value::SomeTuple(x) => some_tuple_label(x),
+                Value::Outcome(x) => format!("{x:?}"),
+                Value::Array(x) => format!("{x:?}"),
+                Value::Composite(c) => c.display(),
+                Value::Matrix { data, cols } => {
+                    format!("{:?}", data.chunks(*cols).collect::<Vec<_>>())
+                }
+            });
+        }
+        out.push_str(close);
+        out
+    }
+}
+impl Serialize for Composite {
+    fn serialize<S: serde::Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        out.serialize_str(&self.display())
+    }
 }
 
 // Keep the original JSON number format in the safe range. Outside it,

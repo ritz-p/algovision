@@ -21,6 +21,25 @@ impl Machine<'_> {
             return Err(err(s, "引数が正しくありません"));
         }
         let (v, kind) = self.eval_shaped(&m.receiver)?;
+        if let Value::Composite(c) = &v {
+            if c.form == Form::Some {
+                return match op.as_str() {
+                    "is_none" => Ok(Value::Bool(false)),
+                    "is_some" => Ok(Value::Bool(true)),
+                    "unwrap" | "unwrap_or_default" | "unwrap_or" => {
+                        let value = c.items[0].clone();
+                        if op == "unwrap_or" {
+                            self.eval(&m.args[0])?;
+                        }
+                        if let Some(out) = dest {
+                            *out = composite::item_kind(&value);
+                        }
+                        Ok(value)
+                    }
+                    _ => Err(err(s, "Option の操作を確認してください")),
+                };
+            }
+        }
         if let (Shape::CharOption, Value::Optional(ch)) = (&kind, &v) {
             let fallback = match op.as_str() {
                 "unwrap_or" => match self.eval(&m.args[0])? {
@@ -165,8 +184,20 @@ impl Machine<'_> {
             let mut bind = Vec::new();
             let mut tuple_bind = None;
             let mut ref_binding = false;
+            let mut composite_bind = None;
             let result = match (&arm.pat, &subject) {
                 (Pat::Wild(_), _) => true,
+                (Pat::Ident(id), Value::Composite(c))
+                    if id.ident == "None" && c.form == Form::Some =>
+                {
+                    false
+                }
+                (Pat::TupleStruct(t), Value::Composite(c))
+                    if t.path.is_ident("Some") && t.elems.len() == 1 && c.form == Form::Some =>
+                {
+                    composite_bind = Some((&t.elems[0], c.items[0].clone()));
+                    true
+                }
                 (Pat::Tuple(t), Value::Array(items)) if tuple && t.elems.len() == items.len() => {
                     ref_binding = matches!(subject_kind, Shape::RefTuple(_));
                     let mut yes = true;
@@ -254,7 +285,10 @@ impl Machine<'_> {
                 id,
                 ..Default::default()
             });
-            let bound = !bind.is_empty() || tuple_bind.is_some();
+            let bound = !bind.is_empty() || tuple_bind.is_some() || composite_bind.is_some();
+            if let Some((pat, value)) = composite_bind {
+                self.bind_composite(pat, value, false, false)?;
+            }
             if let Some(((name, mutable), row)) = tuple_bind {
                 self.declare(
                     name,

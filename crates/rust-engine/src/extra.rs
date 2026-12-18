@@ -40,6 +40,15 @@ impl Machine<'_> {
             return Ok(Some(Value::Int(value)));
         }
         let arg = match (op.as_str(), m.args.len(), unwrap) {
+            ("insert", 1, false) if shape == Shape::Set => {
+                let key = self.typed_value(&m.args[0])?;
+                if let Value::Int(k) = key {
+                    k
+                } else {
+                    self.start_composite(n, Form::Set, vec![key], s)?;
+                    return Ok(Some(Value::Bool(true)));
+                }
+            }
             ("push" | "insert", 1, false) => self.integer(&m.args[0])?,
             ("contains" | "remove", 1, false) => self.map_key(&m.args[0])?,
             ("pop", 0, _) => 0,
@@ -333,6 +342,9 @@ impl Machine<'_> {
             }
         }
         let (source, indexed) = Self::split_enumerate(&f.expr);
+        if self.composite_loop(f, source, indexed)? {
+            return Ok(());
+        }
         if let Some(range) = self.integer_range(source)? {
             let inputs = self.pending.clone();
             self.emit(f.span(), Action::LoopStarted { depth: 1 })?;

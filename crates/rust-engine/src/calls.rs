@@ -5,6 +5,7 @@ const MAX_DEPTH: usize = 32;
 
 pub fn cost(v: &Value) -> usize {
     match v {
+        Value::Composite(c) => 32 + c.items.iter().map(cost).sum::<usize>(),
         Value::Text(t) => t.len() * 6 + 8,
         Value::Array(a) => 16 * a.len(),
         Value::Matrix { data, .. } => 16 * data.len(),

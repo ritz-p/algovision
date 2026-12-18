@@ -1,0 +1,110 @@
+use algovision_trace::Action;
+use rust_engine::{execute, execute_with_input, run_profile};
+
+fn check(src: &str, input: &str, expected: &str) {
+    let events = execute_with_input(src, input).unwrap_or_else(|f| panic!("{:?}", f.error));
+    let output: String = events
+        .iter()
+        .filter_map(|e| match &e.action {
+            Action::Output { text } => Some(format!("{text}\n")),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(output, expected);
+    assert_eq!(
+        run_profile(src, input, Default::default()).unwrap().output,
+        expected
+    );
+}
+
+#[test]
+fn typed_input_and_loop_bindings() {
+    check(
+        r#"use proconio::input;fn main(){
+    input!{a:[(String,usize);2],b:[(usize,char);1],p:[(f64,f64);1],chars:[char;2]}
+    let (text,x)=a[1];println!("{} {} {}",a[0].0,text,x);
+    for (i,(name,n)) in a.iter().enumerate(){println!("{} {} {}",i,name,*n);}
+    for (n,ch) in b{println!("{n} {ch}");}
+    println!("{} {}",p[0].0+p[0].1,chars[1]);
+}"#,
+        "猫 3 fox 4 5 a 2.5 3.0 b c",
+        "猫 fox 4\n0 猫 3\n1 fox 4\n5 a\n5.5 c\n",
+    );
+}
+#[test]
+fn map_set_and_optional_items() {
+    check(
+        r#"use std::collections::{HashSet,HashMap};fn main(){
+    let mut s=HashSet::new();s.insert((2,3));s.insert((2,3));
+    println!("{} {}",s.len(),s.contains(&(2,3)));
+    for &(x,y) in &s{println!("{x} {y}");}
+    let mut m=HashMap::new();m.insert('a','猫');
+    println!("{} {}",m[&'a'],*m.get(&'a').unwrap());
+    let mut counts=HashMap::new();
+    for c in "abba".chars(){*counts.entry(c).or_insert(0)+=1;}
+    println!("{} {}",counts[&'a'],counts[&'b']);
+    let mut groups=HashMap::new();
+    groups.entry(4).or_insert(vec![]).push(3);
+    groups.entry(4).or_insert(vec![]).push(8);
+    println!("{:?} {}",groups[&4],groups[&4].len());
+    let mut g=vec![HashSet::<usize>::new();2];
+    g[0].insert(7);println!("{} {}",g[0].contains(&7),g[1].len());
+    let mut v:Vec<Option<usize>>=vec![None;2];v[0]=Some(9);
+    println!("{} {}",v[0].unwrap(),v[1].is_none());
+}"#,
+        "",
+        "1 true\n2 3\n猫 猫\n2 2\n[3, 8] 2\ntrue 0\n9 true\n",
+    );
+}
+#[test]
+fn mixed_queues_and_strings() {
+    check(
+        r#"use std::collections::VecDeque;fn main(){
+    let mut q:VecDeque<(String,usize)>=VecDeque::new();
+    q.push_back((String::from("a"),1));
+    q.push_front((String::from("b"),2));
+    let mut v:Vec<String>=vec![];
+    while let Some((x,i))=q.pop_front(){v.push(x);println!("{i}");}
+    println!("{:?} {}",v,v[0]);
+    q.push_back((String::from("c"),3));
+    let (x,i)=q.pop_back().unwrap();println!("{x} {i}");
+    q.push_back((String::from("d"),4));
+    if let Some((z,n))=q.pop_front(){println!("{z} {n}");}
+}"#,
+        "",
+        "2\n1\n[\"b\", \"a\"] b\nc 3\nd 4\n",
+    );
+    for src in [
+        "let mut v=vec![None;2];v[1]=2;",
+        "let mut q=VecDeque::new();q.push_back(('a',1));q.push_back(('b','c'));",
+        "let mut s=HashSet::new();s.insert((1,2));s.insert(3);",
+    ] {
+        assert!(
+            execute(&format!(
+                "use std::collections::{{VecDeque,HashSet}};fn main(){{{src}}}"
+            ))
+            .is_err(),
+            "{src}"
+        );
+    }
+}
+
+#[test]
+fn constructors_and_nested_indexing() {
+    check(
+        r#"use std::{iter::FromIterator,collections::{HashMap,HashSet}};
+fn main(){
+    input!{s:Chars,t:[String;2]}
+    let set=HashSet::from_iter(s.iter().cloned());
+    let words=HashSet::from_iter(t);
+    println!("{} {}",set.contains(&'猫'),words.len());
+    let mut m=HashMap::new();
+    m.entry(4).or_insert(vec![]).push(8);
+    let a=vec![("猫",5),("犬",6)];
+    let b=vec![Some(2),None];
+    println!("{} {} {} {}",m[&4][0],a[1].0,a[1].1,b[0].unwrap());
+}"#,
+        "猫猫 hello hello",
+        "true 1\n8 犬 6 2\n",
+    );
+}

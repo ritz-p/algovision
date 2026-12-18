@@ -16,6 +16,9 @@ use containers::Shape;
 mod algorithms;
 mod characters;
 mod collection;
+mod composite;
+mod composite_ops;
+use algovision_trace::{Composite, Form};
 mod eval;
 mod extended;
 mod extra;
@@ -171,6 +174,14 @@ impl Machine<'_> {
             ));
         }
         let cost = match &a {
+            Action::VariableDeclared {
+                value: v @ Value::Composite(_),
+                ..
+            }
+            | Action::VariableChanged {
+                value: v @ Value::Composite(_),
+                ..
+            } => calls::cost(v),
             Action::VariableDeclared {
                 value: value @ Value::Text(_),
                 ..

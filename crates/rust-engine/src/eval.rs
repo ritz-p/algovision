@@ -146,6 +146,9 @@ impl Machine<'_> {
                 a.partial_cmp(c).ok_or_else(|| err(s, "比較できません"))? as i128,
                 0,
             ),
+            (Value::Composite(a), Value::Composite(c)) if matches!(b.op, B::Eq(_) | B::Ne(_)) => {
+                (i128::from(a != c), 0)
+            }
             (Value::Optional(a), Value::Optional(c)) if comparison => (a.cmp(c) as i128, 0),
             (Value::Character(a), Value::Character(c)) if comparison => (*a as i128, *c as i128),
             (Value::Text(a), Value::Text(c)) if comparison => (a.cmp(c) as i128, 0),
@@ -296,6 +299,12 @@ impl Machine<'_> {
         mut shape: Option<&mut Shape>,
     ) -> Result<Value> {
         if let Expr::MethodCall(m) = e {
+            if let Some(value) = self.composite_method(m)? {
+                if let Some(out) = shape {
+                    *out = composite::item_kind(&value);
+                }
+                return Ok(value);
+            }
             if let Some(value) = self.range_method(m, shape.as_deref_mut())? {
                 return Ok(value);
             }
@@ -398,6 +407,9 @@ impl Machine<'_> {
                 }
                 "or_insert" | "or_default" => {
                     let (name, index) = self.entry_slot(m)?;
+                    if self.is_composite(&name, m.span()) {
+                        return self.composite_read(&name, index, m.span());
+                    }
                     return self.iter_read(&name, index, m.span()).map(Value::Int);
                 }
                 "binary_search"
@@ -825,11 +837,12 @@ impl Machine<'_> {
                 _ => Err(err(s, "未対応の単項演算です")),
             },
             Expr::Binary(b) => self.binary(b),
-            Expr::Tuple(t) if !t.elems.is_empty() && t.elems.len() <= 64 => {
-                if let Some(dest) = shape {
-                    *dest = Shape::Tuple(t.elems.len());
+            Expr::Tuple(t) => {
+                let (value, kind) = self.tuple_value(t)?;
+                if let Some(out) = shape {
+                    *out = kind;
                 }
-                self.list(t.elems.iter(), s)
+                Ok(value)
             }
             Expr::Match(m) => self.choose(m, None)?.ok_or_else(|| err(s, "値が必要です")),
             Expr::Path(p) if p.path.is_ident("None") => Ok(Value::Optional(None)),
@@ -908,6 +921,23 @@ impl Machine<'_> {
             }
             Expr::Repeat(r) => self.repeat(r, shape),
             Expr::Field(f) => {
+                if let syn::Member::Unnamed(k) = &f.member {
+                    let base = if let Expr::Index(row) = &*f.base {
+                        &*row.expr
+                    } else {
+                        &*f.base
+                    };
+                    if ident(base).is_ok_and(|n| self.is_composite(&n, s)) {
+                        let Value::Composite(c) = self.eval(&f.base)? else {
+                            return Err(err(s, "タプルが必要です"));
+                        };
+                        return c
+                            .items
+                            .get(k.index as usize)
+                            .cloned()
+                            .ok_or_else(|| err(s, "タプルの範囲外です"));
+                    }
+                }
                 if let Some(v) = self.tree_field(f)? {
                     return Ok(v);
                 }
@@ -947,7 +977,29 @@ impl Machine<'_> {
                 Ok(Value::Int(value))
             }
             Expr::Index(i) => {
+                if let Expr::Index(row) = &*i.expr {
+                    if ident(&row.expr).is_ok_and(|n| self.is_composite(&n, s)) {
+                        let row = self.eval(&i.expr)?;
+                        let index = self.index(&i.index)?;
+                        return match row {
+                            Value::Array(a) => a.get(index).copied().map(Value::Int),
+                            Value::Composite(c) if c.form == Form::Vector => {
+                                c.items.get(index).cloned()
+                            }
+                            _ => None,
+                        }
+                        .ok_or_else(|| err(s, "コレクションの添字が不正です"));
+                    }
+                }
                 if let Ok(name) = ident(&i.expr) {
+                    if self.is_composite(&name, s) {
+                        let index = self.composite_index(&name, &i.index, s)?;
+                        let v = self.composite_read(&name, index, s)?;
+                        if let Some(out) = shape {
+                            *out = composite::item_kind(&v);
+                        }
+                        return Ok(v);
+                    }
                     if let Some(width) = self.variable(&name, s)?.shape.tuple_width() {
                         let row = self.index(&i.index)?;
                         if let Some(dest) = shape {
@@ -1024,6 +1076,26 @@ impl Machine<'_> {
                 let Expr::MethodCall(inner) = &*m.receiver else {
                     return Err(err(s, "未対応の unwrap です"));
                 };
+                if ident(&inner.receiver).is_ok_and(|n| self.is_composite(&n, s)) {
+                    let value = self
+                        .composite_method(inner)?
+                        .ok_or_else(|| err(s, "取り出す値がありません"))?;
+                    let Value::Composite(mut c) = value else {
+                        return Err(err(s, "取り出す値がありません"));
+                    };
+                    if c.form != Form::Some || c.items.len() != 1 {
+                        return Err(err(s, "Option が必要です"));
+                    }
+                    let v = c.items.remove(0);
+                    if let Some(out) = shape {
+                        *out = if inner.method == "get" {
+                            Shape::Reference
+                        } else {
+                            composite::item_kind(&v)
+                        };
+                    }
+                    return Ok(v);
+                }
                 let value = self
                     .container_method(inner, true)?
                     .ok_or_else(|| err(s, "値がありません"))?;

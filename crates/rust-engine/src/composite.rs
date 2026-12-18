@@ -1,0 +1,281 @@
+//! Compound values keep their Rust element types. Each mutation commits a
+//! single snapshot, so playback cannot stop in the middle of a tuple or entry.
+use super::*;
+
+pub(super) fn group(form: Form, items: Vec<Value>) -> Value {
+    Value::Composite(Composite { form, items })
+}
+pub(super) fn tuple(items: Vec<Value>, s: Span) -> Result<(Value, Shape)> {
+    if items.is_empty()
+        || items.len() > 64
+        || !items.iter().all(|x| {
+            matches!(
+                x,
+                Value::Int(_)
+                    | Value::Character(_)
+                    | Value::Bool(_)
+                    | Value::Text(_)
+                    | Value::Float(_)
+            )
+        })
+    {
+        return Err(err(s, "タプルにはスカラー値を指定してください"));
+    }
+    if items.iter().all(|x| matches!(x, Value::Int(_))) {
+        let n = items.len();
+        return Ok((
+            Value::Array(
+                items
+                    .into_iter()
+                    .map(|x| eval::int(x, s))
+                    .collect::<Result<_>>()?,
+            ),
+            Shape::Tuple(n),
+        ));
+    }
+    Ok((group(Form::Tuple, items), Shape::Composite))
+}
+pub(super) fn same_kind(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Composite(a), Value::Composite(b)) => {
+            a.form == b.form
+                && (a.form != Form::Tuple || a.items.len() == b.items.len())
+                && a.items.iter().zip(&b.items).all(|(a, b)| same_kind(a, b))
+        }
+        _ => std::mem::discriminant(a) == std::mem::discriminant(b),
+    }
+}
+pub(super) fn cells(v: &Value) -> usize {
+    match v {
+        Value::Composite(c) => c.items.iter().map(cells).sum::<usize>().max(1),
+        Value::Array(a) | Value::Matrix { data: a, .. } => a.len().max(1),
+        Value::Text(t) => t.len().max(1),
+        _ => 1,
+    }
+}
+pub(super) fn item_kind(v: &Value) -> Shape {
+    if matches!(v, Value::Composite(_)) {
+        Shape::Composite
+    } else {
+        Shape::Plain
+    }
+}
+pub(super) fn inner(e: &Expr) -> &Expr {
+    if let Expr::Reference(r) = e {
+        &r.expr
+    } else {
+        e
+    }
+}
+
+impl Machine<'_> {
+    pub(super) fn typed_value(&mut self, e: &Expr) -> Result<Value> {
+        let (value, kind) = self.initializer(e)?;
+        Ok(match (value, kind) {
+            (Value::Array(a), Shape::Tuple(_) | Shape::RefTuple(_)) => {
+                group(Form::Tuple, a.into_iter().map(Value::Int).collect())
+            }
+            (Value::Array(a), Shape::Set) => {
+                group(Form::Set, a.into_iter().map(Value::Int).collect())
+            }
+            (v, _) => v,
+        })
+    }
+    pub(super) fn tuple_value(&mut self, t: &syn::ExprTuple) -> Result<(Value, Shape)> {
+        let mut items = vec![];
+        let mut cells = vec![];
+        for e in &t.elems {
+            let outer = std::mem::take(&mut self.pending);
+            items.push(self.eval(e)?);
+            let inputs = std::mem::replace(&mut self.pending, outer);
+            self.merge_inputs(&inputs);
+            cells.push(inputs.inputs);
+        }
+        if cells.iter().any(|v| !v.is_empty()) {
+            self.pending.cells = cells;
+        }
+        tuple(items, t.span())
+    }
+    pub(super) fn start_composite(
+        &mut self,
+        name: &str,
+        form: Form,
+        items: Vec<Value>,
+        s: Span,
+    ) -> Result<()> {
+        let var = self.writable(name, s)?;
+        if var.fixed || !matches!(&var.value,Value::Array(v) if v.is_empty()) {
+            return Err(err(s, "異なる要素型は混在できません"));
+        }
+        var.shape = Shape::Composite;
+        var.value = group(form, items);
+        self.commit_composite(name, s)
+    }
+    pub(super) fn commit_composite(&mut self, name: &str, s: Span) -> Result<()> {
+        let value = &self.variable(name, s)?.value;
+        if cells(value) > self.array_limit() || calls::cost(value) > self.budget {
+            return Err(err(
+                s,
+                "複合コレクションの要素数または記録量が上限を超えました",
+            ));
+        }
+        let value = value.clone();
+        self.note(name, None);
+        self.emit(
+            s,
+            Action::VariableChanged {
+                name: name.into(),
+                value,
+            },
+        )
+    }
+    pub(super) fn is_composite(&self, name: &str, s: Span) -> bool {
+        self.variable(name, s)
+            .is_ok_and(|v| matches!(v.value, Value::Composite(_)))
+    }
+    pub(super) fn composite_index(&mut self, name: &str, e: &Expr, s: Span) -> Result<usize> {
+        if matches!(&self.variable(name,s)?.value,Value::Composite(c) if c.form==Form::Map) {
+            let key = self.typed_value(inner(e))?;
+            let Value::Composite(c) = &self.variable(name, s)?.value else {
+                unreachable!()
+            };
+            return c
+                .items
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .position(|r| r[0] == key)
+                .map(|i| i * 2 + 1)
+                .ok_or_else(|| err(s, "キーが見つかりません"));
+        }
+        self.index(e)
+    }
+    pub(super) fn composite_read(&mut self, name: &str, i: usize, s: Span) -> Result<Value> {
+        self.note(name, None);
+        let Value::Composite(c) = &self.variable(name, s)?.value else {
+            return Err(err(s, "複合値が必要です"));
+        };
+        c.items
+            .get(i)
+            .cloned()
+            .ok_or_else(|| err(s, "コレクションの範囲外です"))
+    }
+    pub(super) fn bind_composite(
+        &mut self,
+        p: &Pat,
+        v: Value,
+        borrowed: bool,
+        local: bool,
+    ) -> Result<()> {
+        match (p, v) {
+            (Pat::Wild(_), _) => Ok(()),
+            (Pat::Reference(r), v) => self.bind_composite(&r.pat, v, false, local),
+            (Pat::Tuple(p), Value::Composite(c))
+                if c.form == Form::Tuple && c.items.len() == p.elems.len() =>
+            {
+                let mut names = std::collections::HashSet::new();
+                let inputs = self.pending.clone();
+                for (i, (field, value)) in p.elems.iter().zip(c.items).enumerate() {
+                    if let Pat::Ident(id) = field {
+                        if !names.insert(id.ident.to_string()) {
+                            return Err(err(field.span(), "同じ名前の束縛が複数あります"));
+                        }
+                    }
+                    self.pending = inputs.clone();
+                    if let Some(row) = inputs.cells.get(i) {
+                        self.pending.inputs = row.clone();
+                    }
+                    self.bind_composite(field, value, borrowed, local)?;
+                }
+                Ok(())
+            }
+            (pat, value) => {
+                let (name, mutable) = binding(pat)?;
+                let shape = if borrowed && !matches!(value, Value::Composite(_)) {
+                    Shape::Reference
+                } else {
+                    item_kind(&value)
+                };
+                let var = Variable {
+                    value,
+                    shape,
+                    mutable: mutable && !borrowed,
+                    fixed: false,
+                };
+                if local {
+                    self.bind_local(name, var, pat.span())
+                } else {
+                    self.declare(name, var, pat.span())
+                }
+            }
+        }
+    }
+    pub(super) fn composite_loop(
+        &mut self,
+        f: &syn::ExprForLoop,
+        source: &Expr,
+        indexed: bool,
+    ) -> Result<bool> {
+        let mut cur = source;
+        let (mut rev, mut borrowed, mut copy, mut projection) = (false, false, false, None);
+        while let Expr::MethodCall(m) = cur {
+            if !m.args.is_empty() {
+                return Ok(false);
+            }
+            match m.method.to_string().as_str() {
+                "rev" => rev = !rev,
+                "iter" => borrowed = true,
+                "into_iter" => (),
+                "copied" | "cloned" => copy = true,
+                "keys" | "values" => {
+                    projection = Some(usize::from(m.method == "values"));
+                    borrowed = true;
+                }
+                _ => return Ok(false),
+            }
+            cur = &m.receiver;
+        }
+        borrowed |= matches!(cur, Expr::Reference(_));
+        let s = f.span();
+        let Ok(name) = ident(inner(cur)) else {
+            return Ok(false);
+        };
+        if !self.is_composite(&name, s) {
+            return Ok(false);
+        }
+        let Value::Composite(c) = &self.variable(&name, s)?.value else {
+            unreachable!()
+        };
+        let mut rows = match c.form {
+            Form::Map => c
+                .items
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|pair| match projection {
+                    Some(i) => pair[i].clone(),
+                    None => group(Form::Tuple, pair.to_vec()),
+                })
+                .collect(),
+            Form::Vector | Form::Queue | Form::Set if projection.is_none() => c.items.clone(),
+            _ => return Err(err(s, "反復できるコレクションが必要です")),
+        };
+        if rev {
+            rows.reverse();
+        }
+        self.emit(s, Action::LoopStarted { depth: 1 })?;
+        for (i, item) in rows.into_iter().enumerate() {
+            self.pending = Inputs::default();
+            self.emit(s, Action::LoopIteration)?;
+            self.note(&name, None);
+            let pat = self.start_item(&f.pat, indexed.then_some(i))?;
+            self.bind_composite(pat, item, borrowed && !copy, false)?;
+            self.block(&f.body, false)?;
+            self.leave_binding(f.body.brace_token.span.close())?;
+            if self.end_iteration() {
+                break;
+            }
+        }
+        Ok(true)
+    }
+}

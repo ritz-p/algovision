@@ -1,0 +1,259 @@
+use super::*;
+use composite::{group, inner, same_kind};
+use syn::ExprMethodCall;
+
+fn push_checked(items: &mut Vec<Value>, v: Value, front: bool, s: Span) -> Result<()> {
+    if items.first().is_some_and(|x| !same_kind(x, &v)) {
+        return Err(err(s, "要素型が一致しません"));
+    }
+    if front {
+        items.insert(0, v)
+    } else {
+        items.push(v)
+    }
+    Ok(())
+}
+
+pub(super) fn put(
+    items: &mut Vec<Value>,
+    key: Value,
+    value: Value,
+    overwrite: bool,
+    s: Span,
+) -> Result<usize> {
+    if !items.is_empty() && (!same_kind(&items[0], &key) || !same_kind(&items[1], &value)) {
+        return Err(err(s, "キーまたは値の型が一致しません"));
+    }
+    if let Some(i) = items
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .position(|row| row[0] == key)
+    {
+        if overwrite {
+            items[2 * i + 1] = value;
+        }
+        return Ok(2 * i + 1);
+    }
+    items.push(key);
+    items.push(value);
+    Ok(items.len() - 1)
+}
+impl Machine<'_> {
+    pub(super) fn composite_mut(&mut self, name: &str, s: Span) -> Result<&mut Composite> {
+        match &mut self.writable(name, s)?.value {
+            Value::Composite(c) => Ok(c),
+            _ => Err(err(s, "複合値が必要です")),
+        }
+    }
+    pub(super) fn composite_method(&mut self, m: &ExprMethodCall) -> Result<Option<Value>> {
+        let s = m.span();
+        let op = m.method.to_string();
+        let bad = || err(s, "このコレクションでは使用できない操作です");
+        if let Expr::MethodCall(entry) = &*m.receiver {
+            if op == "push"
+                && m.args.len() == 1
+                && (entry.method == "or_insert" || entry.method == "or_default")
+            {
+                let Expr::MethodCall(call) = &*entry.receiver else {
+                    return Err(bad());
+                };
+                let name = ident(&call.receiver)?;
+                if call.method != "entry"
+                    || call.args.len() != 1
+                    || !matches!(
+                        self.variable(&name, s)?.shape,
+                        Shape::Map | Shape::Composite
+                    )
+                {
+                    return Err(bad());
+                }
+                let key = self.typed_value(&call.args[0])?;
+                let init = match (entry.method.to_string().as_str(), entry.args.len()) {
+                    ("or_insert", 1) => self.eval(&entry.args[0])?,
+                    ("or_default", 0) => Value::Array(vec![]),
+                    _ => return Err(bad()),
+                };
+                let v = self.integer(&m.args[0])?;
+                if !self.is_composite(&name, s) {
+                    self.start_composite(&name, Form::Map, vec![], s)?;
+                }
+                let c = self.composite_mut(&name, s)?;
+                if c.form != Form::Map {
+                    return Err(bad());
+                }
+                let index = put(&mut c.items, key, init, false, s)?;
+                let Value::Array(a) = &mut c.items[index] else {
+                    return Err(bad());
+                };
+                a.push(v);
+                self.commit_composite(&name, s)?;
+                return Ok(Some(Value::Optional(None)));
+            }
+        }
+        let (name, index) = match &*m.receiver {
+            Expr::Index(i) if !matches!(&*i.index, Expr::Range(_)) => {
+                let Ok(n) = ident(&i.expr) else {
+                    return Ok(None);
+                };
+                if !self.is_composite(&n, s)
+                    || !matches!(
+                        op.as_str(),
+                        "insert" | "remove" | "contains" | "len" | "is_empty" | "push" | "clone"
+                    )
+                {
+                    return Ok(None);
+                }
+                let k = self.composite_index(&n, &i.index, s)?;
+                (n, Some(k))
+            }
+            Expr::Path(_) => {
+                let Ok(n) = ident(&m.receiver) else {
+                    return Ok(None);
+                };
+                if !self.is_composite(&n, s) {
+                    return Ok(None);
+                }
+                (n, None)
+            }
+            _ => return Ok(None),
+        };
+        if matches!(
+            op.as_str(),
+            "unwrap" | "is_some" | "is_none" | "unwrap_or" | "unwrap_or_default" | "or_insert"
+        ) {
+            return Ok(None);
+        }
+        self.note(&name, None);
+        let mut args = m
+            .args
+            .iter()
+            .map(|e| self.typed_value(inner(e)))
+            .collect::<Result<Vec<_>>>()?;
+        let var = self.variable(&name, s)?;
+        if var.fixed && matches!(op.as_str(), "push" | "pop") && index.is_none() {
+            return Err(bad());
+        }
+        let base = if let Some(i) = index {
+            let Value::Composite(c) = &var.value else {
+                return Err(bad());
+            };
+            c.items.get(i).ok_or_else(bad)?
+        } else {
+            &var.value
+        };
+        if op == "clone" && args.is_empty() {
+            return Ok(Some(base.clone()));
+        }
+        if let Value::Text(t) = base {
+            if op == "len" && args.is_empty() {
+                return Ok(Some(Value::Int(t.len() as i128)));
+            }
+            if op == "is_empty" && args.is_empty() {
+                return Ok(Some(Value::Bool(t.is_empty())));
+            }
+            return Err(bad());
+        }
+        if let Value::Array(a) = base {
+            match (op.as_str(), args.as_slice()) {
+                ("len", []) => return Ok(Some(Value::Int(a.len() as i128))),
+                ("is_empty", []) => return Ok(Some(Value::Bool(a.is_empty()))),
+                ("contains", [Value::Int(v)]) => return Ok(Some(Value::Bool(a.contains(v)))),
+                ("push", [Value::Int(v)]) => {
+                    let c = self.composite_mut(&name, s)?;
+                    let Value::Array(a) = &mut c.items[index.ok_or_else(bad)?] else {
+                        return Err(bad());
+                    };
+                    a.push(*v);
+                    self.commit_composite(&name, s)?;
+                    return Ok(Some(Value::Optional(None)));
+                }
+                _ => return Err(bad()),
+            }
+        }
+        let Value::Composite(c) = base else {
+            return Ok(None);
+        };
+        let len = if c.form == Form::Map {
+            c.items.len() / 2
+        } else {
+            c.items.len()
+        };
+        match (op.as_str(), args.as_slice()) {
+            ("len", []) => return Ok(Some(Value::Int(len as i128))),
+            ("is_empty", []) => return Ok(Some(Value::Bool(len == 0))),
+            ("contains", [key]) => return Ok(Some(Value::Bool(c.items.contains(key)))),
+            ("contains_key" | "get", [key]) if c.form == Form::Map => {
+                let found = c.items.as_chunks::<2>().0.iter().find(|r| &r[0] == key);
+                if op == "contains_key" {
+                    return Ok(Some(Value::Bool(found.is_some())));
+                }
+                return Ok(Some(match found {
+                    Some(pair) => group(Form::Some, vec![pair[1].clone()]),
+                    None => Value::Optional(None),
+                }));
+            }
+            _ => (),
+        }
+        let c = self.composite_mut(&name, s)?;
+        let c = if let Some(i) = index {
+            let Some(Value::Composite(child)) = c.items.get_mut(i) else {
+                return Err(bad());
+            };
+            child
+        } else {
+            c
+        };
+        let items = &mut c.items;
+        let mut result = Value::Optional(None);
+        match (c.form, op.as_str(), args.len()) {
+            (Form::Set, "insert", 1) => {
+                let key = args.remove(0);
+                let new = !items.contains(&key);
+                if new {
+                    push_checked(items, key, false, s)?;
+                }
+                result = Value::Bool(new);
+            }
+            (Form::Set, "remove", 1) => {
+                let found = items.iter().position(|v| v == &args[0]);
+                if let Some(i) = found {
+                    items.remove(i);
+                }
+                result = Value::Bool(found.is_some());
+            }
+            (Form::Map, "insert", 2) => {
+                let k = args.remove(0);
+                put(items, k, args.remove(0), true, s)?;
+            }
+            (Form::Map, "remove", 1) => {
+                if let Some(i) = items
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .position(|p| p[0] == args[0])
+                {
+                    let v = items.remove(i * 2 + 1);
+                    items.remove(i * 2);
+                    result = group(Form::Some, vec![v]);
+                }
+            }
+            (Form::Vector, "push", 1) | (Form::Queue, "push_back" | "push_front", 1) => {
+                push_checked(items, args.remove(0), op == "push_front", s)?
+            }
+            (Form::Queue, "pop_back" | "pop_front", 0) | (Form::Vector, "pop", 0) => {
+                if !items.is_empty() {
+                    let i = if op == "pop_front" {
+                        0
+                    } else {
+                        items.len() - 1
+                    };
+                    result = group(Form::Some, vec![items.remove(i)]);
+                }
+            }
+            _ => return Err(bad()),
+        }
+        self.commit_composite(&name, s)?;
+        Ok(Some(result))
+    }
+}

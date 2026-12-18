@@ -22,6 +22,7 @@ pub(super) fn kind(path: &syn::Path) -> Result<Shape> {
     match args.args.first() {
         Some(GenericArgument::Type(Type::Infer(_))) => Ok(Shape::EmptyDeque),
         Some(GenericArgument::Type(t)) if integer(t) => Ok(Shape::Deque),
+        Some(GenericArgument::Type(Type::Tuple(t))) if (2..=4).contains(&t.elems.len()) && t.elems.iter().any(|ty|matches!(ty,Type::Path(p) if p.path.is_ident("String")||p.path.is_ident("char")||p.path.is_ident("f64")))=>Ok(Shape::EmptyDeque),
         Some(GenericArgument::Type(Type::Tuple(t)))
             if (2..=4).contains(&t.elems.len()) && t.elems.iter().all(integer) =>
         {
@@ -66,6 +67,11 @@ impl Machine<'_> {
     ) -> Result<()> {
         self.writable(&name, s)?;
         let (value, kind) = self.initializer(expr)?;
+        if matches!(&value,Value::Composite(c) if c.form==Form::Tuple)
+            && self.variable(&name, s)?.shape == Shape::EmptyDeque
+        {
+            return self.start_composite(&name, Form::Queue, vec![value], s);
+        }
         let var = self.writable(&name, s)?;
         let Value::Array(data) = &mut var.value else {
             unreachable!()
@@ -214,7 +220,11 @@ impl Machine<'_> {
         self.tuple_body(pat, values, body, None, TupleItem::Owned)
     }
 
-    fn start_item<'p>(&mut self, pat: &'p Pat, ordinal: Option<usize>) -> Result<&'p Pat> {
+    pub(super) fn start_item<'p>(
+        &mut self,
+        pat: &'p Pat,
+        ordinal: Option<usize>,
+    ) -> Result<&'p Pat> {
         self.sequence += 1;
         self.frames.push(Frame {
             id: self.sequence,

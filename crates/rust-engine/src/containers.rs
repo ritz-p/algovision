@@ -4,6 +4,7 @@ use algovision_trace::ViewHint;
 pub(super) enum Shape {
     #[default]
     Plain,
+    Composite,
     Words(input::Cursor, Option<String>),
     Reader,
     Lines,
@@ -265,11 +266,7 @@ impl Machine<'_> {
             if t.elems.is_empty() || t.elems.len() > 64 {
                 return Err(err(s, "タプルは整数 1 ～ 64 要素です"));
             }
-            let value = self.list(t.elems.iter(), s)?;
-            if !matches!(value, Value::Array(_)) {
-                return Err(err(s, "整数タプルが必要です"));
-            }
-            return Ok((value, Shape::Tuple(t.elems.len())));
+            return self.tuple_value(t);
         }
         if let Expr::Struct(st) = e {
             let n = st
@@ -478,8 +475,16 @@ impl Machine<'_> {
                 return Ok(Some(Value::Int((self.array(&name, s)?.len() / 2) as i128)));
             }
             if op == "insert" && args.len() == 2 && !unwrap {
-                let k = self.integer(&args[0])?;
-                let v = self.integer(&args[1])?;
+                let key = self.typed_value(&args[0])?;
+                let value = self.typed_value(&args[1])?;
+                let (Value::Int(k), Value::Int(v)) = (&key, &value) else {
+                    if shape != Shape::Map {
+                        return Err(bad());
+                    }
+                    self.start_composite(&name, Form::Map, vec![key, value], s)?;
+                    return Ok(None);
+                };
+                let (k, v) = (*k, *v);
                 self.put_map(name, k, v, s)?;
                 return Ok(None);
             }

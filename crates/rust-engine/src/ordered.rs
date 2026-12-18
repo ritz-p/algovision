@@ -61,16 +61,35 @@ impl Machine<'_> {
         let name = ident(&entry.receiver)?;
         if !matches!(
             self.writable(&name, s)?.shape,
-            Shape::Map | Shape::OrderedMap
+            Shape::Map | Shape::OrderedMap | Shape::Composite
         ) {
             return Err(bad());
         }
-        let key = self.integer(&entry.args[0])?;
+        let key = self.typed_value(&entry.args[0])?;
         let init = match (m.method.to_string().as_str(), m.args.len()) {
             ("or_insert", 1) => self.integer(&m.args[0])?,
             ("or_default", 0) => 0,
             _ => return Err(bad()),
         };
+        if self.is_composite(&name, s) || !matches!(key, Value::Int(_)) {
+            if !self.is_composite(&name, s) {
+                if self.variable(&name, s)?.shape != Shape::Map {
+                    return Err(bad());
+                }
+                self.start_composite(&name, Form::Map, vec![], s)?;
+            }
+            let c = self.composite_mut(&name, s)?;
+            if c.form != Form::Map {
+                return Err(bad());
+            }
+            let len = c.items.len();
+            let i = composite_ops::put(&mut c.items, key, Value::Int(init), false, s)?;
+            if len != c.items.len() {
+                self.commit_composite(&name, s)?;
+            }
+            return Ok((name, i));
+        }
+        let key = eval::int(key, s)?;
         let index = match self.map_index(&name, key, s)? {
             Some(i) => i,
             None => self.put_map(name.clone(), key, init, s)?,

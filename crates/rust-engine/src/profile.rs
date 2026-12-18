@@ -276,6 +276,7 @@ impl Recorder {
 }
 fn scalar(v: &Value) -> String {
     match v {
+        Value::Composite(c) => c.display(),
         Value::Text(t) => format!("{} B", t.len()),
         Value::Array(a) | Value::Matrix { data: a, .. } => format!("{} 要素", a.len()),
         Value::Int(x) => x.to_string(),

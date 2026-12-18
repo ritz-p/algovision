@@ -162,6 +162,67 @@ impl Machine<'_> {
         Ok(values)
     }
 
+    fn typed_from_iter(
+        &mut self,
+        kind: &str,
+        source: &Expr,
+        s: Span,
+    ) -> Result<Option<(Value, Shape)>> {
+        let form = match kind.strip_prefix("std::collections::").unwrap_or(kind) {
+            "HashSet" => Form::Set,
+            "VecDeque" => Form::Queue,
+            _ => return Ok(None),
+        };
+        let mut cur = source;
+        while let Expr::MethodCall(m) = cur {
+            if !matches!(
+                m.method.to_string().as_str(),
+                "iter" | "into_iter" | "cloned" | "copied"
+            ) || !m.args.is_empty()
+            {
+                return Ok(None);
+            }
+            cur = &m.receiver;
+        }
+        let Ok(n) = ident(cur) else { return Ok(None) };
+        let mut items = vec![];
+        match &self.variable(&n, s)?.shape {
+            Shape::Chars => {
+                for i in self.iteration(source, true)?.indices {
+                    items.push(eval::character(self.iter_read(&n, i, s)?, s)?);
+                }
+            }
+            Shape::Segments(RowKind::Text, offsets) => {
+                for i in 0..offsets.len() - 1 {
+                    items.push(self.read_segment(&n, i, s)?);
+                }
+            }
+            Shape::Tuples | Shape::Pairs => {
+                for i in self.iteration(source, true)?.indices {
+                    items.push(composite::group(
+                        Form::Tuple,
+                        self.tuple_row(&n, i, s)?
+                            .into_iter()
+                            .map(Value::Int)
+                            .collect(),
+                    ));
+                }
+            }
+            _ => return Ok(None),
+        }
+        if form == Form::Set {
+            let mut seen = std::collections::HashSet::new();
+            items.retain(|v| {
+                seen.insert(match v {
+                    Value::Character(c) => c.to_string(),
+                    Value::Text(s) => s.clone(),
+                    Value::Composite(c) => c.display(),
+                    _ => unreachable!(),
+                })
+            });
+        }
+        Ok(Some((composite::group(form, items), Shape::Composite)))
+    }
     pub(super) fn builtin_call(
         &mut self,
         path: &str,
@@ -196,6 +257,9 @@ impl Machine<'_> {
             return Err(err(s, "from_iter には引数を1つ指定してください"));
         }
         let source = &c.args[0];
+        if let Some(v) = self.typed_from_iter(kind, source, s)? {
+            return Ok(Some(v));
+        }
         let data = if let Some(range) = self.integer_range(source)? {
             self.bounded_range(range, s)?
         } else if matches!(source, Expr::Array(_) | Expr::Macro(_) | Expr::Repeat(_)) {

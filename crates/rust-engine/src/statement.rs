@@ -316,7 +316,7 @@ impl Machine<'_> {
                 let (pat, call) = super::containers::queue_loop(w).ok_or_else(|| {
                     err(
                         s,
-                        "while let は Some(x) = queue.pop_front() / pop_back() / heap.pop() / lines.next() に対応しています",
+                        "while let は Some(x) = queue.pop_front() / pop_back() / heap.pop() / lines.next() / map.get(&key) / map.remove(&key) に対応しています",
                     )
                 })?;
                 if call.method == "next" {
@@ -328,6 +328,12 @@ impl Machine<'_> {
                 }
                 let name = ident(&call.receiver)?;
                 if self.is_composite(&name, s) {
+                    if (call.method == "get" || call.method == "remove")
+                        && !matches!(&self.variable(&name,s)?.value,Value::Composite(c) if c.form==Form::Map)
+                    {
+                        return Err(err(s, "while let の get / remove にはマップが必要です"));
+                    }
+                    let borrowed = call.method == "get";
                     self.emit(s, Action::LoopStarted { depth: 1 })?;
                     loop {
                         let v = self
@@ -344,7 +350,7 @@ impl Machine<'_> {
                         self.emit(s, Action::LoopIteration)?;
                         self.note(&name, None);
                         self.start_item(pat, None)?;
-                        self.bind_composite(pat, c.items.remove(0), false, false)?;
+                        self.bind_composite(pat, c.items.remove(0), borrowed, false)?;
                         self.block(&w.body, false)?;
                         self.leave_binding(w.body.brace_token.span.close())?;
                         if self.end_iteration() {

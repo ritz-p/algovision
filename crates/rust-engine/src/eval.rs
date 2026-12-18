@@ -23,23 +23,25 @@ pub(super) fn character(value: i128, s: Span) -> Result<Value> {
         .map(Value::Character)
         .ok_or_else(|| err(s, "文字コードが不正です"))
 }
-pub(super) fn char_vec_type(ty: &syn::Type) -> bool {
-    use syn::{GenericArgument, PathArguments, Type};
-    let Type::Path(path) = ty else {
-        return matches!(ty, Type::Infer(_));
+pub(super) fn vec_element(path: &syn::Path) -> Option<&syn::Type> {
+    let segment = path.segments.iter().find(|seg| seg.ident == "Vec")?;
+    let syn::PathArguments::AngleBracketed(args) = &segment.arguments else {
+        return None;
     };
-    let Some(segment) = path.path.segments.last() else {
-        return false;
-    };
-    let PathArguments::AngleBracketed(args) = &segment.arguments else {
-        return false;
-    };
-    if segment.ident != "Vec" || args.args.len() != 1 {
-        return false;
-    }
     match args.args.first() {
-        Some(GenericArgument::Type(Type::Infer(_))) => true,
-        Some(GenericArgument::Type(Type::Path(t))) => t.path.is_ident("char"),
+        Some(syn::GenericArgument::Type(t)) if args.args.len() == 1 => Some(t),
+        _ => None,
+    }
+}
+pub(super) fn explicit_char_vec(path: &syn::Path) -> bool {
+    matches!(vec_element(path), Some(syn::Type::Path(t)) if t.path.is_ident("char"))
+}
+pub(super) fn char_vec_type(ty: &syn::Type) -> bool {
+    match ty {
+        syn::Type::Infer(_) => true,
+        syn::Type::Path(p) => {
+            explicit_char_vec(&p.path) || matches!(vec_element(&p.path), Some(syn::Type::Infer(_)))
+        }
         _ => false,
     }
 }
@@ -922,6 +924,11 @@ impl Machine<'_> {
                 if c.args.is_empty()
                     && matches!(&*c.func,Expr::Path(p) if p.path.segments.len()==2 && p.path.segments[0].ident=="Vec" && p.path.segments[1].ident=="new") =>
             {
+                if let (Some(out), Expr::Path(p)) = (shape, &*c.func) {
+                    if explicit_char_vec(&p.path) {
+                        *out = Shape::Chars;
+                    }
+                }
                 Ok(Value::Array(vec![]))
             }
             Expr::Call(c) => self.call_value(c, shape),

@@ -285,3 +285,39 @@ fn cloning_character_options_preserves_present_and_missing_values() {
     )
     .is_err());
 }
+
+#[test]
+fn empty_char_annotations_drive_string_collection_before_push() {
+    check(
+        r#"fn main(){
+        let v:Vec<char>=vec![];let w:Vec<char>=Vec::new();let z=Vec::<char>::new();
+        let a=v.iter().collect::<String>();let b=w.iter().collect::<String>();
+        let c=z.iter().collect::<String>();
+        println!("{:?} {:?} {:?}",a,b,c);
+        let mut numbers:Vec<_>=vec![];numbers.push(42);println!("{}",numbers[0]);
+    }"#,
+        "",
+        "\"\" \"\" \"\"\n42\n",
+    );
+    assert!(execute("fn main(){let mut v:Vec<char>=vec![];v.push(1);}").is_err());
+}
+
+#[test]
+fn custom_sort_binds_characters_and_leaves_the_slice_source_unchanged() {
+    check(
+        r#"fn main(){
+        let s=vec!['猫','b','a'];let mut v=s[..].to_vec();
+        v.sort_by_key(|c|*c as u32);
+        println!("{}{}{} {}",v[0],v[1],v[2],s[0]);
+        v.sort_by(|a,b|b.cmp(a));println!("{}{}",v[0],v[2]);
+        v.sort_unstable_by_key(|&c|c);println!("{}{}",v[0],v[2]);
+        v.sort_unstable_by(|&a,&b|b.cmp(&a));println!("{}{}",v[0],v[2]);
+    }"#,
+        "",
+        "ab猫 猫\n猫a\na猫\n猫a\n",
+    );
+    assert!(
+        execute("fn main(){let s=vec!['b','a'];let mut p=&s[..];p.sort_by_key(|c|*c);}").is_err()
+    );
+    assert!(execute("fn main(){let mut v=vec!['a'];v.sort_by_key(|c|*c+1);}").is_err());
+}

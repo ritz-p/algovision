@@ -290,7 +290,7 @@ impl Machine<'_> {
         if !(allow_non_numeric
             && (kind.tuple_width().is_some()
                 || typed_cells
-                || matches!(&source.value,Value::Composite(c) if c.form==Form::Vector))
+                || matches!(&source.value,Value::Composite(c) if matches!(c.form, Form::Vector | Form::Queue)))
             || matches!(
                 kind,
                 Shape::Plain

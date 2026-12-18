@@ -10,15 +10,30 @@ fn value_arg(p: &Pat) -> Result<(String, bool)> {
 impl Machine<'_> {
     // A missing payload must not execute the closure, even to find its result type.
     // Only inspect syntax and binding metadata, never evaluate a receiver or an index.
-    fn returns_char(&self, expr: &Expr, param: Option<&syn::Ident>, char_input: bool) -> bool {
-        let is_char = |e: &Expr| self.returns_char(e, param, char_input);
-        let tail =
-            |b: &syn::Block| matches!(b.stmts.last(),Some(syn::Stmt::Expr(e,None)) if is_char(e));
+    fn returns_char(&self, expr: &Expr, locals: &HashMap<String, bool>) -> bool {
+        let is_char = |e: &Expr| self.returns_char(e, locals);
+        let tail = |b: &syn::Block| {
+            let Some((syn::Stmt::Expr(value, None), prefix)) = b.stmts.split_last() else {
+                return false;
+            };
+            // A let initializer sees the previous binding. The new binding only
+            // shadows it for subsequent statements in this branch.
+            let mut scope = locals.clone();
+            for stmt in prefix {
+                if let syn::Stmt::Local(local) = stmt {
+                    let init = local.init.as_ref().map(|i| &*i.expr);
+                    let mut bindings = Vec::new();
+                    self.infer_char_binding(&local.pat, init, &scope, &mut bindings);
+                    scope.extend(bindings);
+                }
+            }
+            self.returns_char(value, &scope)
+        };
         match expr {
             Expr::Lit(l) => matches!(l.lit, syn::Lit::Char(_)),
             Expr::Path(p) => p.path.get_ident().is_some_and(|id| {
-                if Some(id) == param {
-                    return char_input;
+                if let Some(&ch) = locals.get(&id.to_string()) {
+                    return ch;
                 }
                 self.variable(&id.to_string(), expr.span()).is_ok_and(|v| {
                     v.shape == Shape::CharOption || matches!(v.value, Value::Character(_))
@@ -32,8 +47,10 @@ impl Machine<'_> {
             }
             Expr::Cast(c) => matches!(&*c.ty,syn::Type::Path(t) if t.path.is_ident("char")),
             Expr::Index(i) => ident(&i.expr).is_ok_and(|n| {
-                self.variable(&n, expr.span())
-                    .is_ok_and(|v| v.shape == Shape::Chars)
+                !locals.contains_key(&n)
+                    && self
+                        .variable(&n, expr.span())
+                        .is_ok_and(|v| v.shape == Shape::Chars)
             }),
             Expr::Call(call) => {
                 let Ok(name) = ident(&call.func) else {
@@ -56,6 +73,33 @@ impl Machine<'_> {
                 is_char(&m.receiver)
             }
             _ => false,
+        }
+    }
+
+    fn infer_char_binding(
+        &self,
+        pat: &Pat,
+        init: Option<&Expr>,
+        scope: &HashMap<String, bool>,
+        bindings: &mut Vec<(String, bool)>,
+    ) {
+        match pat {
+            Pat::Ident(p) => {
+                let ch = init.is_some_and(|e| self.returns_char(e, scope));
+                bindings.push((p.ident.to_string(), ch));
+            }
+            Pat::Type(t) => self.infer_char_binding(&t.pat, init, scope, bindings),
+            Pat::Reference(r) => self.infer_char_binding(&r.pat, init, scope, bindings),
+            Pat::Tuple(t) => {
+                for (i, p) in t.elems.iter().enumerate() {
+                    let field = match init {
+                        Some(Expr::Tuple(v)) => v.elems.get(i),
+                        _ => None,
+                    };
+                    self.infer_char_binding(p, field, scope, bindings);
+                }
+            }
+            _ => (),
         }
     }
 
@@ -155,7 +199,11 @@ impl Machine<'_> {
                     _ => None,
                 };
                 if let Some(dest) = dest {
-                    if self.returns_char(&c.body, param, kind.char_option()) {
+                    let mut scope = HashMap::new();
+                    if let Some(name) = param {
+                        scope.insert(name.to_string(), kind.char_option());
+                    }
+                    if self.returns_char(&c.body, &scope) {
                         *dest = Shape::CharOption;
                     }
                 }

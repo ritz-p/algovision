@@ -884,8 +884,9 @@ impl Machine<'_> {
             self.remove(m)?;
             return Ok(());
         }
-        let typed_swap = matches!(shape, Shape::Chars | Shape::Bools) && m.method == "swap";
-        if !matches!(shape, Shape::Plain | Shape::Reference) && !typed_swap && !tuple_push {
+        let typed_op = matches!(shape, Shape::Chars | Shape::Bools) && m.method == "swap"
+            || *shape == Shape::Chars && m.method == "pop";
+        if !matches!(shape, Shape::Plain | Shape::Reference) && !typed_op && !tuple_push {
             self.container_method(m, false)?;
             return Ok(());
         }

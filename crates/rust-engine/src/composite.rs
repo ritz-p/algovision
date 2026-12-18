@@ -52,9 +52,24 @@ pub(super) fn same_kind(a: &Value, b: &Value) -> bool {
 }
 pub(super) fn replacement(current: &Value, next: Value, shape: Shape, s: Span) -> Result<Value> {
     let mismatch = || err(s, "複合コレクションの種類または要素型が一致しません");
+    // A missing entry has no payload from which to recover the element type.
+    if matches!(current, Value::Optional(None)) {
+        return match (&next, shape) {
+            (Value::Optional(_), Shape::Plain) => Ok(next),
+            (Value::Optional(None), Shape::Composite) => Ok(next),
+            (Value::Composite(c), Shape::Composite) if c.form == Form::Some => Ok(next),
+            _ => Err(mismatch()),
+        };
+    }
     let Value::Composite(old) = current else {
         return Err(mismatch());
     };
+    if old.form == Form::Some
+        && matches!(next, Value::Optional(None))
+        && matches!(shape, Shape::Plain | Shape::Composite)
+    {
+        return Ok(next);
+    }
     // Empty constructors have no element tags yet. Preserve the collection form.
     if matches!(&next,Value::Array(a) if a.is_empty())
         && matches!(

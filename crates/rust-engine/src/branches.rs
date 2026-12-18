@@ -21,7 +21,7 @@ impl Machine<'_> {
             return Err(err(s, "引数が正しくありません"));
         }
         let (v, kind) = self.eval_shaped(&m.receiver)?;
-        if let (Shape::CharOption, Value::Optional(ch)) = (&kind, &v) {
+        if let (Shape::CharOption | Shape::RefCharOption, Value::Optional(ch)) = (&kind, &v) {
             let fallback = match op.as_str() {
                 "unwrap_or" => match self.eval(&m.args[0])? {
                     Value::Character(c) => Some(c),
@@ -31,6 +31,11 @@ impl Machine<'_> {
                 _ => None,
             };
             if op == "unwrap" || fallback.is_some() {
+                if kind.borrowed_option() {
+                    if let Some(out) = dest {
+                        *out = Shape::Reference;
+                    }
+                }
                 return match ch {
                     Some(x) => eval::character(*x, s),
                     None => fallback
@@ -231,20 +236,25 @@ impl Machine<'_> {
                     match (value, &t.elems[0]) {
                         (None, _) => false,
                         (Some(_), Pat::Wild(_)) => true,
-                        (Some(x), Pat::Reference(r)) if subject_kind == Shape::RefOption => {
+                        (Some(x), Pat::Reference(r))
+                            if subject_kind.char_option()
+                                && subject_kind.borrowed_option()
+                                && matches!(&*r.pat, Pat::Lit(_) | Pat::Range(_) | Pat::Or(_)) =>
+                        {
+                            self.scalar_pattern(&r.pat, x, true)?
+                        }
+                        (Some(x), Pat::Reference(r)) if subject_kind.borrowed_option() => {
                             if !matches!(*r.pat, Pat::Wild(_)) {
                                 bind.push((binding(&r.pat)?, x));
                             }
                             true
                         }
                         (Some(x), p @ Pat::Ident(_)) => {
-                            ref_binding = subject_kind == Shape::RefOption;
+                            ref_binding = subject_kind.borrowed_option();
                             bind.push((binding(p)?, x));
                             true
                         }
-                        (Some(x), p) => {
-                            self.scalar_pattern(p, x, subject_kind == Shape::CharOption)?
-                        }
+                        (Some(x), p) => self.scalar_pattern(p, x, subject_kind.char_option())?,
                     }
                 }
                 _ => return Err(err(s, "未対応の match パターンです")),
@@ -282,7 +292,7 @@ impl Machine<'_> {
                 self.declare(
                     name,
                     Variable {
-                        value: if subject_kind == Shape::CharOption {
+                        value: if subject_kind.char_option() {
                             eval::character(x, s)?
                         } else {
                             Value::Int(x)

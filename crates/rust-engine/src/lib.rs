@@ -94,6 +94,12 @@ fn binding(p: &Pat) -> Result<(String, bool)> {
     }
 }
 
+fn trace_char_option(code: Option<i128>) -> Value {
+    Value::CharOptional(
+        code.and_then(|x| u32::try_from(x).ok())
+            .and_then(char::from_u32),
+    )
+}
 struct Variable {
     shape: Shape,
     value: Value,
@@ -159,7 +165,7 @@ impl Machine<'_> {
     fn emit_event(
         &mut self,
         s: Span,
-        a: Action,
+        mut a: Action,
         address: Option<Inputs>,
         inline: bool,
     ) -> Result<()> {
@@ -170,6 +176,24 @@ impl Machine<'_> {
                 s,
                 "実行上限（60,000 ステップまたは 2 秒）に達しました。ループ条件を確認してください",
             ));
+        }
+        // Keep integer-backed options in the interpreter and expose their actual
+        // Rust payload in the trace. None needs a layout tag as well.
+        let mut option_layout = None;
+        if let Action::VariableDeclared { name, value } | Action::VariableChanged { name, value } =
+            &mut a
+        {
+            if let Value::Optional(code) = value {
+                let kind = &self.variable(name, s)?.shape;
+                if kind.char_option() {
+                    *value = trace_char_option(*code);
+                    option_layout = Some(if kind.borrowed_option() {
+                        "refCharOption"
+                    } else {
+                        "charOption"
+                    });
+                }
+            }
         }
         let cost = match &a {
             Action::VariableDeclared {
@@ -256,6 +280,7 @@ impl Machine<'_> {
             .ok_or_else(|| err(s, "メモリ使用量の上限に達しました"))?;
         self.events.push(Event {
             layout: match &a {
+                _ if option_layout.is_some() => option_layout.map(String::from),
                 _ if inline => Some("inline".into()),
                 Action::ArrayRead { name, .. } | Action::ArrayWrite { name, .. }
                     if self.variable(name, s)?.shape == Shape::Bools =>

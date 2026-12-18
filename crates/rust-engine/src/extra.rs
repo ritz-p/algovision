@@ -331,6 +331,19 @@ impl Machine<'_> {
             }
         }
         let (source, indexed) = Self::split_enumerate(&f.expr);
+        if let Some(range) = self.integer_range(source)? {
+            let inputs = self.pending.clone();
+            self.emit(f.span(), Action::LoopStarted { depth: 1 })?;
+            for (j, x) in range.enumerate() {
+                self.pending = inputs.clone();
+                self.emit(f.span(), Action::LoopIteration)?;
+                self.scalar_body(f, Value::Int(x), indexed.then_some(j), false)?;
+                if self.end_iteration() {
+                    break;
+                }
+            }
+            return Ok(());
+        }
         if let Some(items) = self.ordered_items(source)? {
             let mode = if !items.borrowed {
                 TupleItem::Owned

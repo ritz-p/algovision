@@ -148,7 +148,10 @@ fn checked(kind: Kind, mut v: Value, actual: &Shape, s: Span) -> Result<(Value, 
 pub fn definitions(file: &syn::File) -> Result<HashMap<String, &ItemFn>> {
     let mut defs = HashMap::new();
     for item in &file.items {
-        if matches!(item, syn::Item::Use(_) | syn::Item::Struct(_)) {
+        if matches!(
+            item,
+            syn::Item::Use(_) | syn::Item::Struct(_) | syn::Item::Const(_)
+        ) {
             continue;
         }
         let syn::Item::Fn(f) = item else {
@@ -312,6 +315,17 @@ impl Machine<'_> {
 
     pub fn call(&mut self, c: &syn::ExprCall) -> Result<Option<(Value, Shape)>> {
         let s = c.span();
+        if let Expr::Path(p) = &*c.func {
+            let path = input::path(&p.path);
+            if path.contains("::")
+                || (!self.functions.contains_key(&path)
+                    && self.local_functions.resolve(&path, c.func.span()).is_none())
+            {
+                if let Some(result) = self.builtin_call(&path, c)? {
+                    return Ok(Some(result));
+                }
+            }
+        }
         let function = ident(&c.func)?;
         let f = self
             .local_functions

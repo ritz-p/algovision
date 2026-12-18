@@ -96,6 +96,28 @@ pub fn allowed(tree: &UseTree) -> bool {
                 format!("{base}{}", n.ident).as_str(),
                 "std::io"
                     | "std::io::self"
+                    | "std::cmp"
+                    | "std::cmp::Reverse"
+                    | "std::cmp::min"
+                    | "std::cmp::max"
+                    | "std::iter::FromIterator"
+                    | "std::iter::Iterator"
+                    | "std::usize"
+                    | "std::isize"
+                    | "std::vec"
+                    | "std::f64::consts::PI"
+                    | "core::f64"
+                    | "std::convert::TryInto"
+                    | "std::mem::swap"
+                    | "std::char::from_digit"
+                    | "std::collections::HashSet"
+                    | "std::collections::BTreeSet"
+                    | "std::collections::HashMap"
+                    | "std::collections::BTreeMap"
+                    | "std::collections::BinaryHeap"
+                    | "std::collections::VecDeque"
+                    | "itertools::Itertools"
+                    | "proconio::marker"
                     | "std::io::stdin"
                     | "std::io::Read"
                     | "std::io::BufRead"
@@ -105,7 +127,14 @@ pub fn allowed(tree: &UseTree) -> bool {
                     | "proconio::marker::Usize1"
                     | "proconio::marker::Isize1"
             ),
-            UseTree::Glob(_) => matches!(base, "std::io::" | "proconio::marker::"),
+            UseTree::Glob(_) => matches!(
+                base,
+                "std::io::"
+                    | "proconio::marker::"
+                    | "proconio::"
+                    | "std::cmp::"
+                    | "std::collections::"
+            ),
             _ => false,
         }
     }
@@ -121,7 +150,10 @@ pub fn scalar(word: &str, ty: &str, s: Span) -> Result<Value> {
             ),
         )
     };
-    let ty = ty.strip_prefix("proconio::marker::").unwrap_or(ty);
+    let ty = ty
+        .strip_prefix("proconio::marker::")
+        .or_else(|| ty.strip_prefix("marker::"))
+        .unwrap_or(ty);
     match ty {
         "String" => return Ok(Value::Text(word.to_string())),
         "char" => return word.parse().map(Value::Character).map_err(|_| failure()),
@@ -302,7 +334,7 @@ impl Machine<'_> {
                     Type::Path(p)
                         if matches!(
                             path(&p.path).as_str(),
-                            "Chars" | "proconio::marker::Chars"
+                            "Chars" | "marker::Chars" | "proconio::marker::Chars"
                         ) =>
                     {
                         RowKind::Chars
@@ -363,7 +395,7 @@ impl Machine<'_> {
             Type::Slice(a) => &*a.elem,
             _ => t,
         };
-        let shape = if matches!(element,Type::Path(p) if matches!(path(&p.path).as_str(),"Chars"|"proconio::marker::Chars"))
+        let shape = if matches!(element,Type::Path(p) if matches!(path(&p.path).as_str(),"Chars"|"marker::Chars"|"proconio::marker::Chars"))
         {
             Shape::Chars
         } else {

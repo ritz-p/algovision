@@ -318,6 +318,9 @@ impl Machine<'_> {
             if let Some(call) = self.record_call(m) {
                 return self.call_value(&call, shape);
             }
+            if let Some(value) = self.range_method(m, hint, shape.as_deref_mut())? {
+                return Ok(value);
+            }
             if let Some(value) = self.character_method(m, hint, shape.as_deref_mut())? {
                 return Ok(value);
             }
@@ -457,7 +460,10 @@ impl Machine<'_> {
         let s = e.span();
         match e {
             Expr::If(branch) => self.if_value(branch, hint, shape),
-            Expr::Path(p) if p.path.segments.len() == 2 && numeric::constant(&p.path).is_some() => {
+            Expr::Path(p) if self.constant(&p.path).is_some() => {
+                Ok(self.constant(&p.path).unwrap())
+            }
+            Expr::Path(p) if numeric::constant(&p.path).is_some() => {
                 Ok(Value::Int(numeric::constant(&p.path).unwrap()))
             }
             Expr::Cast(c) if matches!(&*c.ty,syn::Type::Path(p) if p.path.is_ident("f64")) => {

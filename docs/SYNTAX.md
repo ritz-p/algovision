@@ -371,3 +371,7 @@ fn main() {
 ### 文字の部分列と再結合
 
 文字配列の `let part = &s[l..r];` は文字の型を保ちます。`part.iter().rev().collect::<String>()` は文字列、`part.iter().copied().collect::<Vec<char>>()` は文字配列を作ります。文字列には `chars().nth(i)`、文字には `as u32` や `to_digit(10)` が使えます。文字の Vec には `push('猫')` で追加できます。文字配列の添字は文字単位、String の範囲は UTF-8 のバイト単位です。
+
+### 宣言と範囲
+
+標準コレクション、`std::cmp::{min,max,Reverse}`、`std::iter::FromIterator`、`proconio::*` と marker をグループで import できます。外部コードのロードは行いません。ファイル直下のスカラー定数は定数式で初期化できます。整数範囲は `(0..n).rev()`、`(1..=n).collect::<Vec<_>>()`、`(1..n).sum::<usize>()` などに対応します。集計・収集には配列の要素数上限が適用されます。整数列から Vec、VecDeque、HashSet、BTreeSet を from_iter で作れます。

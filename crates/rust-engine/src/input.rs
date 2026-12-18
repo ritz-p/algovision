@@ -300,12 +300,10 @@ impl Machine<'_> {
                 }
                 let mut values = vec![];
                 for ty in &tuple.elems {
-                    let (Value::Int(n), _) = self.input_field(ty, level + 1, budget)? else {
-                        return Err(err(s, "整数タプルが必要です"));
-                    };
-                    values.push(n)
+                    let (v, _) = self.input_field(ty, level + 1, budget)?;
+                    values.push(v);
                 }
-                return Ok((Value::Array(values), Shape::Tuple(tuple.elems.len())));
+                return composite::tuple(values, s);
             }
             Type::Array(_) | Type::Slice(_) => {
                 if level >= 2 {
@@ -328,6 +326,25 @@ impl Machine<'_> {
                         s,
                         format!("配列の長さは {} 以内にしてください", self.array_limit()),
                     ));
+                }
+                let mixed = matches!(ty, Type::Tuple(t) if t.elems.iter().any(|ty|matches!(ty,Type::Path(p) if matches!(path(&p.path).as_str(),"String"|"char"|"f64"|"bool"))));
+                if mixed || matches!(ty,Type::Path(p) if p.path.is_ident("f64")) {
+                    let mut items = vec![];
+                    for _ in 0..count {
+                        items.push(self.input_field(ty, level + 1, budget)?.0);
+                    }
+                    return Ok((composite::group(Form::Vector, items), Shape::Composite));
+                }
+                if matches!(ty,Type::Path(p) if p.path.is_ident("char")) {
+                    let mut chars = vec![];
+                    for _ in 0..count {
+                        let (Value::Character(c), _) = self.input_field(ty, level + 1, budget)?
+                        else {
+                            unreachable!()
+                        };
+                        chars.push(c as i128);
+                    }
+                    return Ok((Value::Array(chars), Shape::Chars));
                 }
                 let kind = match ty {
                     Type::Path(p) if path(&p.path) == "String" => RowKind::Text,

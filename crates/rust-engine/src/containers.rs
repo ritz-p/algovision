@@ -4,6 +4,9 @@ use algovision_trace::ViewHint;
 pub(super) enum Shape {
     #[default]
     Plain,
+    Composite,
+    // Payload default for an empty typed collection or its missing option.
+    Vacant(Box<Value>),
     Words(input::Cursor, Option<String>),
     Reader,
     Lines,
@@ -289,11 +292,7 @@ impl Machine<'_> {
             if t.elems.is_empty() || t.elems.len() > 64 {
                 return Err(err(s, "タプルは整数 1 ～ 64 要素です"));
             }
-            let value = self.list(t.elems.iter(), s)?;
-            if !matches!(value, Value::Array(_)) {
-                return Err(err(s, "整数タプルが必要です"));
-            }
-            return Ok((value, Shape::Tuple(t.elems.len())));
+            return self.tuple_value(t);
         }
         if let Expr::Struct(st) = e {
             let n = st
@@ -508,13 +507,39 @@ impl Machine<'_> {
                 return Ok(Some(Value::Int((self.array(&name, s)?.len() / 2) as i128)));
             }
             if op == "insert" && args.len() == 2 && !unwrap {
-                let k = self.integer(&args[0])?;
-                let v = self.integer(&args[1])?;
+                let key = self.typed_value(&args[0])?;
+                let value = self.typed_value(&args[1])?;
+                let (Value::Int(k), Value::Int(v)) = (&key, &value) else {
+                    if shape != Shape::Map {
+                        return Err(bad());
+                    }
+                    self.start_composite(&name, Form::Map, vec![key, value], s)?;
+                    return Ok(Some(Value::Optional(None)));
+                };
+                let (k, v) = (*k, *v);
                 self.put_map(name, k, v, s)?;
                 return Ok(None);
             }
             if args.len() != 1 {
                 return Err(bad());
+            }
+            if shape == Shape::Map
+                && self.array(&name, s)?.is_empty()
+                && !unwrap
+                && matches!(op.as_str(), "contains_key" | "get" | "remove")
+            {
+                let Expr::Reference(r) = &args[0] else {
+                    return Err(err(s, "キーを &key の形で指定してください"));
+                };
+                if op == "remove" {
+                    self.writable(&name, s)?;
+                }
+                self.typed_value(&r.expr)?;
+                return Ok(Some(if op == "get" || op == "remove" {
+                    Value::Optional(None)
+                } else {
+                    Value::Bool(false)
+                }));
             }
             let (key, address) = self.address_inputs(|vm| vm.map_key(&args[0]))?;
             let i = self.map_index(&name, key, s)?;
@@ -612,16 +637,14 @@ pub(super) fn queue_loop(w: &syn::ExprWhile) -> Option<(&syn::Pat, &syn::ExprMet
     let Expr::MethodCall(call) = &*cond.expr else {
         return None;
     };
-    if pat.path.is_ident("Some")
-        && pat.elems.len() == 1
-        && call.args.is_empty()
-        && (call.method == "pop_front"
-            || call.method == "pop_back"
-            || call.method == "pop_first"
-            || call.method == "pop_last"
-            || call.method == "pop"
-            || call.method == "next")
-    {
+    let supported = match call.method.to_string().as_str() {
+        "pop_front" | "pop_back" | "pop_first" | "pop_last" | "pop" | "next" => {
+            call.args.is_empty()
+        }
+        "get" | "remove" => call.args.len() == 1 && matches!(&call.args[0], Expr::Reference(_)),
+        _ => false,
+    };
+    if pat.path.is_ident("Some") && pat.elems.len() == 1 && supported {
         return Some((&pat.elems[0], call));
     }
     None

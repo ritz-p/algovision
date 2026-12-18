@@ -19,6 +19,15 @@ pub(super) fn kind(path: &syn::Path) -> Result<Shape> {
         return Ok(Shape::EmptyDeque);
     };
     let integer = |ty: &Type| calls::integer_type(ty) || matches!(ty, Type::Infer(_));
+    let scalar = |ty: &Type| {
+        integer(ty)
+            || match ty {
+                Type::Path(p) => ["String", "char", "f64", "bool"]
+                    .iter()
+                    .any(|name| p.path.is_ident(*name)),
+                _ => false,
+            }
+    };
     match args.args.first() {
         Some(GenericArgument::Type(Type::Infer(_))) => Ok(Shape::EmptyDeque),
         Some(GenericArgument::Type(t)) if integer(t) => Ok(Shape::Deque),
@@ -27,9 +36,10 @@ pub(super) fn kind(path: &syn::Path) -> Result<Shape> {
         {
             Ok(Shape::TupleDeque(t.elems.len()))
         }
+        Some(GenericArgument::Type(Type::Tuple(t))) if (2..=4).contains(&t.elems.len()) && t.elems.iter().all(scalar) => Ok(Shape::EmptyDeque),
         _ => Err(err(
             seg.span(),
-            "VecDeque は整数または整数2～4個のタプルに対応しています",
+            "VecDeque は整数または2～4個の整数・文字・文字列・真偽値・f64 を含むタプルに対応しています",
         )),
     }
 }
@@ -66,6 +76,11 @@ impl Machine<'_> {
     ) -> Result<()> {
         self.writable(&name, s)?;
         let (value, kind) = self.initializer(expr)?;
+        if matches!(&value,Value::Composite(c) if c.form==Form::Tuple)
+            && self.variable(&name, s)?.shape == Shape::EmptyDeque
+        {
+            return self.start_composite(&name, Form::Queue, vec![value], s);
+        }
         let var = self.writable(&name, s)?;
         let Value::Array(data) = &mut var.value else {
             unreachable!()
@@ -214,7 +229,11 @@ impl Machine<'_> {
         self.tuple_body(pat, values, body, None, TupleItem::Owned)
     }
 
-    fn start_item<'p>(&mut self, pat: &'p Pat, ordinal: Option<usize>) -> Result<&'p Pat> {
+    pub(super) fn start_item<'p>(
+        &mut self,
+        pat: &'p Pat,
+        ordinal: Option<usize>,
+    ) -> Result<&'p Pat> {
         self.sequence += 1;
         self.frames.push(Frame {
             id: self.sequence,

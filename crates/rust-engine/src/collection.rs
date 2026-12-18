@@ -87,11 +87,19 @@ impl Machine<'_> {
             return Ok(self.initializer(expr)?.0);
         }
         if let Expr::Tuple(t) = expr {
-            *shape = Shape::Tuples;
-            return self.list(t.elems.iter(), expr.span());
+            let (value, kind) = self.tuple_value(t)?;
+            *shape = if kind == Shape::Composite {
+                kind
+            } else {
+                Shape::Tuples
+            };
+            return Ok(value);
         }
         let before = self.events.len();
         let (value, kind) = self.eval_shaped(expr)?;
+        if kind == Shape::CharOption {
+            return composite::stored_char_option(value, expr.span());
+        }
         if let Value::Bool(b) = value {
             *shape = Shape::Bools;
             return Ok(Value::Int(b.into()));
@@ -135,6 +143,8 @@ impl Machine<'_> {
         s: Span,
         shape: Option<&mut Shape>,
     ) -> Result<Value> {
+        let mut typed = vec![];
+        let mut total = 0;
         let mut element_kind = None;
         let mut values = vec![];
         let mut width = None;
@@ -143,15 +153,34 @@ impl Machine<'_> {
             let outer = std::mem::take(&mut self.pending);
             let mut kind = Shape::Plain;
             let value = self.eval_element(expr, &mut kind)?;
+            if matches!(
+                value,
+                Value::Text(_) | Value::Optional(_) | Value::Float(_) | Value::Composite(_)
+            ) {
+                kind = Shape::Composite;
+            }
             if matches!(kind, Shape::Chars | Shape::Bools) && shape.is_none() {
                 return Err(err(s, "整数が必要です"));
             }
             if element_kind.as_ref().is_some_and(|prev| prev != &kind) {
                 return Err(err(s, "整数・真偽値・文字は混在できません"));
             }
+            let is_typed = kind == Shape::Composite;
             element_kind = Some(kind);
             let inputs = std::mem::replace(&mut self.pending, outer);
             self.merge_inputs(&inputs);
+            if is_typed {
+                total += composite::cells(&value);
+                if total > self.array_limit()
+                    || typed
+                        .first()
+                        .is_some_and(|v| !composite::same_kind(v, &value))
+                {
+                    return Err(err(s, "複合配列の上限または要素型を確認してください"));
+                }
+                typed.push(value);
+                continue;
+            }
             match value {
                 Value::Int(n) if width.is_none() => {
                     values.push(n);
@@ -188,12 +217,28 @@ impl Machine<'_> {
         if let (Some(dest), Some(kind)) = (shape, element_kind) {
             *dest = kind;
         }
+        if !typed.is_empty() {
+            return Ok(composite::group(Form::Vector, typed));
+        }
         Ok(match width {
             Some(cols) => Value::Matrix { data: values, cols },
             None => Value::Array(values),
         })
     }
     pub fn repeat(&mut self, r: &syn::ExprRepeat, shape: Option<&mut Shape>) -> Result<Value> {
+        if matches!(&*r.expr,Expr::Path(p) if p.path.is_ident("None"))
+            || matches!(&*r.expr,Expr::Call(c) if matches!(&*c.func,Expr::Path(p) if matches!(input::path(&p.path).as_str(),"HashSet::new"|"std::collections::HashSet::new"|"Some")))
+        {
+            let v = self.typed_value(&r.expr)?;
+            let n = self.index(&r.len)?;
+            if n > self.array_limit() / composite::cells(&v) {
+                return Err(err(r.span(), "配列の上限を超えました"));
+            }
+            if let Some(out) = shape {
+                *out = Shape::Composite;
+            }
+            return Ok(composite::group(Form::Vector, vec![v; n]));
+        }
         let mut kind = Shape::Plain;
         let v = self.eval_element(&r.expr, &mut kind)?;
         if let Some(dest) = shape {

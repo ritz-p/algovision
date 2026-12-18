@@ -21,6 +21,63 @@ impl Machine<'_> {
             return Err(err(s, "引数が正しくありません"));
         }
         let (v, kind) = self.eval_shaped(&m.receiver)?;
+        if op == "unwrap_or_default" && matches!(v, Value::Optional(None)) {
+            if let Shape::Vacant(default) = kind {
+                if let Some(out) = dest {
+                    *out = composite::item_kind(&default);
+                }
+                return Ok(*default);
+            }
+        }
+        // Composite containers return the same None value as integer options.
+        // Keep the shape of an explicit fallback, including borrowed lookups.
+        if op == "unwrap_or"
+            && matches!(v, Value::Optional(None))
+            && matches!(kind, Shape::Composite | Shape::Vacant(_) | Shape::RefOption)
+        {
+            let borrowed = kind == Shape::RefOption;
+            let arg = if borrowed {
+                composite::inner(&m.args[0])
+            } else {
+                &m.args[0]
+            };
+            let (fallback, layout) = self.initializer(arg)?;
+            if let Some(out) = dest {
+                *out = if borrowed { Shape::Reference } else { layout };
+            }
+            return Ok(fallback);
+        }
+        if let Value::Composite(c) = &v {
+            if c.form == Form::Some {
+                return match op.as_str() {
+                    "is_none" => Ok(Value::Bool(false)),
+                    "is_some" => Ok(Value::Bool(true)),
+                    "unwrap" | "unwrap_or_default" | "unwrap_or" => {
+                        let value = c.items[0].clone();
+                        if op == "unwrap_or" {
+                            let arg = if kind == Shape::RefOption {
+                                composite::inner(&m.args[0])
+                            } else {
+                                &m.args[0]
+                            };
+                            let fallback = self.typed_value(arg)?;
+                            if !composite::same_kind(&value, &fallback) {
+                                return Err(err(s, "Option の要素型が異なります"));
+                            }
+                        }
+                        if let Some(out) = dest {
+                            *out = if kind == Shape::RefOption {
+                                Shape::Reference
+                            } else {
+                                composite::item_kind(&value)
+                            };
+                        }
+                        Ok(value)
+                    }
+                    _ => Err(err(s, "Option の操作を確認してください")),
+                };
+            }
+        }
         if let (
             Shape::CharOption | Shape::RefCharOption | Shape::BoolOption | Shape::RefBoolOption,
             Value::Optional(x),
@@ -128,6 +185,39 @@ impl Machine<'_> {
             .ok_or_else(|| err(s, "None / Err を unwrap できません"))
     }
 
+    // Test the whole payload before creating any bindings. A literal in a
+    // tuple can disqualify the arm even after earlier fields have matched.
+    fn payload_matches<'p>(
+        &mut self,
+        pat: &'p Pat,
+        value: &Value,
+        borrowed: bool,
+        bindings: &mut Vec<(&'p Pat, Value, bool)>,
+    ) -> Result<bool> {
+        match (pat, value) {
+            (Pat::Wild(_), _) => Ok(true),
+            (Pat::Ident(_), _) => {
+                bindings.push((pat, value.clone(), borrowed));
+                Ok(true)
+            }
+            (Pat::Reference(r), v) => self.payload_matches(&r.pat, v, false, bindings),
+            (Pat::Tuple(t), Value::Composite(c))
+                if c.form == Form::Tuple && c.items.len() == t.elems.len() =>
+            {
+                for (p, v) in t.elems.iter().zip(&c.items) {
+                    if !self.payload_matches(p, v, borrowed, bindings)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            (_, Value::Int(n)) => self.integer_pattern(pat, *n),
+            (_, Value::Character(ch)) => self.scalar_pattern(pat, *ch as i128, true),
+            (Pat::Lit(l), v) => Ok(self.eval(&Expr::Lit(l.clone()))? == *v),
+            _ => Err(err(pat.span(), "未対応の Option パターンです")),
+        }
+    }
+
     fn integer_pattern(&mut self, pat: &Pat, value: i128) -> Result<bool> {
         self.scalar_pattern(pat, value, false)
     }
@@ -184,8 +274,24 @@ impl Machine<'_> {
             let mut bind = Vec::new();
             let mut tuple_bind = None;
             let mut ref_binding = false;
+            let mut composite_bind = vec![];
             let result = match (&arm.pat, &subject) {
                 (Pat::Wild(_), _) => true,
+                (Pat::Ident(id), Value::Composite(c))
+                    if id.ident == "None" && c.form == Form::Some =>
+                {
+                    false
+                }
+                (Pat::TupleStruct(t), Value::Composite(c))
+                    if t.path.is_ident("Some") && t.elems.len() == 1 && c.form == Form::Some =>
+                {
+                    self.payload_matches(
+                        &t.elems[0],
+                        &c.items[0],
+                        subject_kind == Shape::RefOption,
+                        &mut composite_bind,
+                    )?
+                }
                 (Pat::Tuple(t), Value::Array(items)) if tuple && t.elems.len() == items.len() => {
                     ref_binding = matches!(subject_kind, Shape::RefTuple(_));
                     let mut yes = true;
@@ -287,7 +393,10 @@ impl Machine<'_> {
                 id,
                 ..Default::default()
             });
-            let bound = !bind.is_empty() || tuple_bind.is_some();
+            let bound = !bind.is_empty() || tuple_bind.is_some() || !composite_bind.is_empty();
+            for (pat, value, borrowed) in composite_bind {
+                self.bind_composite(pat, value, borrowed, false)?;
+            }
             if let Some(((name, mutable), row)) = tuple_bind {
                 self.declare(
                     name,

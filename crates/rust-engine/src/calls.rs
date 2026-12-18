@@ -5,6 +5,7 @@ const MAX_DEPTH: usize = 32;
 
 pub fn cost(v: &Value) -> usize {
     match v {
+        Value::Composite(c) => 32 + c.items.iter().map(cost).sum::<usize>(),
         Value::Text(t) => t.len() * 6 + 8,
         Value::Array(a) => 16 * a.len(),
         Value::Matrix { data, .. } => 16 * data.len(),
@@ -277,7 +278,6 @@ impl Machine<'_> {
             | (Shape::EmptyDeque, Shape::Deque | Shape::TupleDeque(_)) => shape.clone(),
             _ => layout,
         };
-        let (value, layout) = checked(Kind::Container(target), value, &shape, s)?;
         // A call on the right may have consumed the old binding (s = update(s)).
         if let Some(frame) = self.frames[self.base..]
             .iter_mut()
@@ -286,6 +286,27 @@ impl Machine<'_> {
         {
             frame.moved.remove(&name);
         }
+        if matches!(target, Shape::Composite | Shape::Vacant(_)) {
+            let dst = self.writable(&name, s)?;
+            if dst.fixed {
+                return Err(err(s, "固定長配列は置換できません"));
+            }
+            let next = composite::replacement(&dst.value, value, shape.clone(), s)?;
+            dst.shape = if matches!(next, Value::Optional(None))
+                || matches!(&next,Value::Composite(c) if c.items.is_empty())
+            {
+                if matches!(shape, Shape::Vacant(_)) {
+                    shape
+                } else {
+                    composite::vacant_shape(&dst.value, &dst.shape)
+                }
+            } else {
+                composite::item_kind(&next)
+            };
+            dst.value = next;
+            return self.commit_composite(&name, s);
+        }
+        let (value, layout) = checked(Kind::Container(target), value, &shape, s)?;
         let dst = self.writable(&name, s)?;
         dst.shape = layout;
         dst.value = value.clone();

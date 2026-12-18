@@ -89,13 +89,22 @@ fn reject_mixed_invalid_and_empty_values() {
         "let mut q=VecDeque::<(usize,usize)>::new(); q.push_back(1);",
         "let mut q=VecDeque::new(); q.push_back((1,2,3,4,5));",
         "let mut q=VecDeque::new(); q.push_back([1,2]);",
-        "let mut q=VecDeque::new(); q.push_back((1,false));",
+        "let mut q=VecDeque::new(); q.push_back((1,false));q.push_back((2,3));",
         "let mut q=VecDeque::new(); q.push_back((1,2));let x=q[1];",
         "let mut q=VecDeque::new(); q.push_back((1,2));q.pop_back();let x=q.pop_front().unwrap();",
         "let q=VecDeque::new(); q.push_back((1,2));",
     ] {
         assert!(execute(&source(body)).is_err(), "{body}")
     }
+}
+#[test]
+fn mixed_scalar_tuple_roundtrip() {
+    assert_eq!(
+        output(
+            r#"let mut q=VecDeque::new();q.push_back((1,false));let (x,b)=q.pop_front().unwrap();println!("{x} {b}");"#
+        ),
+        ["1 false"]
+    );
 }
 #[test]
 fn scalar_queue_still_handles_integer_expressions() {

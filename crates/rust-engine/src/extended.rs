@@ -157,7 +157,10 @@ impl Machine<'_> {
             if indexed {
                 return Err(err(s, "添字付き反復は未対応です"));
             }
-            if !row_cells && !matches!(&self.variable(&name, s)?.value, Value::Array(_))
+            let compound = self.is_composite(&name, s) && op != "find";
+            if !compound
+                && !row_cells
+                && !matches!(&self.variable(&name, s)?.value, Value::Array(_))
                 || self.variable(&name, s)?.shape.tuple_width().is_some()
             {
                 return Err(err(s, "一次元配列が必要です"));
@@ -179,9 +182,15 @@ impl Machine<'_> {
                 };
             }
             for i in indices {
-                let x = self.iter_read(&name, i, s)?;
-                let value = self.item_value(&name, x, s)?;
-                self.closure_item(&c.inputs[0], value, borrowed, op == "find")?;
+                let x = if compound {
+                    self.bind_composite_item(&name, i, &c.inputs[0], borrowed, false, s)?;
+                    0
+                } else {
+                    let x = self.iter_read(&name, i, s)?;
+                    let value = self.item_value(&name, x, s)?;
+                    self.closure_item(&c.inputs[0], value, borrowed, op == "find")?;
+                    x
+                };
                 let result = self.eval(&c.body)?;
                 self.leave_binding(c.body.span())?;
                 let Value::Bool(test) = result else {
@@ -253,6 +262,35 @@ impl Machine<'_> {
             _ => Err(err(s, "クロージャの戻り値を確認してください")),
         }
     }
+    fn bind_composite_item(
+        &mut self,
+        name: &str,
+        i: usize,
+        pat: &Pat,
+        borrowed: bool,
+        predicate: bool,
+        s: Span,
+    ) -> Result<()> {
+        let Value::Composite(c) = &self.variable(name, s)?.value else {
+            return Err(err(s, "複合値の配列が必要です"));
+        };
+        let item = c
+            .items
+            .get(i)
+            .ok_or_else(|| err(s, "反復中に長さが変わりました"))?
+            .clone();
+        self.note(name, None);
+        let (pat, kind) = Self::closure_pattern(pat, borrowed, predicate)?;
+        if matches!(pat, Pat::Ident(_)) && kind != Shape::Plain {
+            return self.push_shaped_item(pat, item, kind);
+        }
+        self.sequence += 1;
+        self.frames.push(Frame {
+            id: self.sequence,
+            ..Default::default()
+        });
+        self.bind_composite(pat, item, kind != Shape::Plain, false)
+    }
     fn item_value(&self, name: &str, x: i128, s: Span) -> Result<Value> {
         Ok(match self.variable(name, s)?.shape {
             Shape::Chars | Shape::Segments(RowKind::Chars, _) => eval::character(x, s)?,
@@ -260,13 +298,7 @@ impl Machine<'_> {
             _ => Value::Int(x),
         })
     }
-    fn closure_item(
-        &mut self,
-        mut p: &Pat,
-        value: Value,
-        borrowed: bool,
-        predicate: bool,
-    ) -> Result<()> {
+    fn closure_pattern(mut p: &Pat, borrowed: bool, predicate: bool) -> Result<(&Pat, Shape)> {
         let mut refs = usize::from(borrowed) + usize::from(predicate);
         while let Pat::Reference(r) = p {
             refs = refs
@@ -279,6 +311,16 @@ impl Machine<'_> {
             1 => Shape::Reference,
             _ => Shape::DoubleRef,
         };
+        Ok((p, kind))
+    }
+    fn closure_item(
+        &mut self,
+        p: &Pat,
+        value: Value,
+        borrowed: bool,
+        predicate: bool,
+    ) -> Result<()> {
+        let (p, kind) = Self::closure_pattern(p, borrowed, predicate)?;
         self.push_shaped_item(p, value, kind)
     }
     pub(super) fn push_binding(&mut self, p: &Pat, value: Value) -> Result<()> {
@@ -616,6 +658,7 @@ impl Machine<'_> {
             (it.name, it.indices, it.borrowed)
         };
         let ordinary = pairs.is_none() && !flatten_rows;
+        let compound = ordinary && self.is_composite(&name, s);
         let tuple = ordinary
             && matches!(
                 self.variable(&name, s)?.shape,
@@ -631,7 +674,10 @@ impl Machine<'_> {
             .any(|(op, ..)| matches!(op.as_str(), "map" | "filter_map"));
         let char_terminal =
             chars && matches!(m.method.to_string().as_str(), "min" | "max" | "collect");
-        if typed && !converts && (flat.is_some() || (m.method != "count" && !char_terminal)) {
+        if (compound || typed)
+            && !converts
+            && (flat.is_some() || (m.method != "count" && !char_terminal))
+        {
             return Err(err(s, "整数への変換が必要です"));
         }
         // Infer the output even when take(0), a predicate, or None skips every value.
@@ -679,7 +725,8 @@ impl Machine<'_> {
                 None
             };
             let mut typed_item = typed;
-            let mut x = if pair.is_some() || tuple {
+            let mut compound_item = compound;
+            let mut x = if pair.is_some() || tuple || compound {
                 0
             } else if let Value::Matrix { data, .. } = &self.variable(&name, s)?.value {
                 let value = data[i];
@@ -711,7 +758,10 @@ impl Machine<'_> {
                 if *skipped {
                     continue;
                 }
-                if let Some(values) = pair.take() {
+                let predicate = matches!(op.as_str(), "filter" | "take_while" | "skip_while");
+                if compound_item {
+                    self.bind_composite_item(&name, i, &c.inputs[0], borrowed, predicate, s)?;
+                } else if let Some(values) = pair.take() {
                     self.push_pair(&c.inputs[0], values)?;
                 } else if let Some(values) = row.take() {
                     self.bind_elements(&c.inputs[0], &values, true, borrowed)?;
@@ -721,12 +771,7 @@ impl Machine<'_> {
                     } else {
                         Value::Int(x)
                     };
-                    self.closure_item(
-                        &c.inputs[0],
-                        value,
-                        borrowed,
-                        matches!(op.as_str(), "filter" | "take_while" | "skip_while"),
-                    )?;
+                    self.closure_item(&c.inputs[0], value, borrowed, predicate)?;
                 }
                 let (value, result_kind) = if chars && matches!(op.as_str(), "map" | "filter_map") {
                     self.eval_shaped(&c.body)?
@@ -735,6 +780,7 @@ impl Machine<'_> {
                 };
                 self.leave_binding(c.body.span())?;
                 if op == "map" || op == "filter_map" {
+                    compound_item = false;
                     if op == "map" && matches!(value, Value::Character(_)) {
                         typed_item = true;
                         borrowed = result_kind == Shape::Reference;

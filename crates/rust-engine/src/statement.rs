@@ -52,7 +52,9 @@ impl Machine<'_> {
             {
                 false
             }
-            Expr::MethodCall(m) if m.method == "clone" => {
+            Expr::MethodCall(m)
+                if m.method == "clone" && ident(clone_source(&m.receiver)).is_ok() =>
+            {
                 self.variable(&ident(clone_source(&m.receiver))?, s)?.fixed
             }
             Expr::Path(_) => self.variable(&ident(expr)?, s)?.fixed,
@@ -199,8 +201,18 @@ impl Machine<'_> {
                     }
                     if let Pat::Tuple(pattern) = &l.pat {
                         self.pending = flow::expression(&init.expr);
+                        let init_value = self.initializer(&init.expr)?;
+                        if let (Value::Composite(_), _) = &init_value {
+                            self.bind_composite(
+                                &l.pat,
+                                init_value.0,
+                                init_value.1 == Shape::Reference,
+                                true,
+                            )?;
+                            continue;
+                        }
                         let (Value::Array(values), kind @ (Shape::Tuple(_) | Shape::RefTuple(_))) =
-                            self.initializer(&init.expr)?
+                            init_value
                         else {
                             return Err(err(s, "タプルが必要です"));
                         };
@@ -342,7 +354,7 @@ impl Machine<'_> {
                 let (pat, call) = super::containers::queue_loop(w).ok_or_else(|| {
                     err(
                         s,
-                        "while let は Some(x) = queue.pop_front() / pop_back() / heap.pop() / lines.next() に対応しています",
+                        "while let は Some(x) = queue.pop_front() / pop_back() / heap.pop() / lines.next() / map.get(&key) / map.remove(&key) に対応しています",
                     )
                 })?;
                 if call.method == "next" {
@@ -353,6 +365,38 @@ impl Machine<'_> {
                     return self.lines_loop(pat, &w.body, s, false);
                 }
                 let name = ident(&call.receiver)?;
+                if self.is_composite(&name, s) {
+                    if (call.method == "get" || call.method == "remove")
+                        && !matches!(&self.variable(&name,s)?.value,Value::Composite(c) if c.form==Form::Map)
+                    {
+                        return Err(err(s, "while let の get / remove にはマップが必要です"));
+                    }
+                    let borrowed = call.method == "get";
+                    self.emit(s, Action::LoopStarted { depth: 1 })?;
+                    loop {
+                        let v = self
+                            .composite_method(call)?
+                            .ok_or_else(|| err(s, "取り出し操作が必要です"))?;
+                        let result = matches!(&v,Value::Composite(c) if c.form==Form::Some);
+                        self.emit(w.cond.span(), Action::ConditionEvaluated { result })?;
+                        let Value::Composite(mut c) = v else {
+                            break;
+                        };
+                        if !result || c.items.len() != 1 {
+                            return Err(err(s, "Option が必要です"));
+                        }
+                        self.emit(s, Action::LoopIteration)?;
+                        self.note(&name, None);
+                        self.start_item(pat, None)?;
+                        self.bind_composite(pat, c.items.remove(0), borrowed, false)?;
+                        self.block(&w.body, false)?;
+                        self.leave_binding(w.body.brace_token.span.close())?;
+                        if self.end_iteration() {
+                            break;
+                        }
+                    }
+                    return Ok(());
+                }
                 let shape = &self.writable(&name, s)?.shape;
                 let pair = matches!(pat,Pat::TupleStruct(t) if t.path.segments.last().is_some_and(|n|n.ident=="Reverse"));
                 if pair && call.method == "pop" && matches!(shape, Shape::Heap | Shape::MinPairs) {
@@ -476,6 +520,8 @@ impl Machine<'_> {
                     && matches!(
                         self.variable(&n, s)?.shape,
                         Shape::Map
+                            | Shape::Composite
+                            | Shape::Vacant(_)
                             | Shape::OrderedMap
                             | Shape::OrderedSet(_)
                             | Shape::Set
@@ -505,6 +551,15 @@ impl Machine<'_> {
         if let Expr::Unary(u) = left {
             if let (syn::UnOp::Deref(_), Expr::MethodCall(m)) = (&u.op, &*u.expr) {
                 let (name, index) = self.entry_slot(m)?;
+                if self.is_composite(&name, s) {
+                    let mut v = int(value, s)?;
+                    if let Some(op) = op {
+                        let old = int(self.composite_read(&name, index, s)?, s)?;
+                        v = math(op, old, v, s)?;
+                    }
+                    self.composite_mut(&name, s)?.items[index] = Value::Int(v);
+                    return self.commit_composite(&name, s);
+                }
                 let mut v = int(value, s)?;
                 if let Some(op) = op {
                     let old = self.iter_read(&name, index, s)?;
@@ -523,6 +578,25 @@ impl Machine<'_> {
                         value: Some(v),
                     },
                 );
+            }
+        }
+        if let Expr::Index(i) = left {
+            if let Ok(n) = ident(&i.expr) {
+                if self.is_composite(&n, s) {
+                    let k = self.composite_index(&n, &i.index, s)?;
+                    let c = self.composite_mut(&n, s)?;
+                    if op.is_some()
+                        || c.form != Form::Vector
+                        || !c
+                            .items
+                            .get(k)
+                            .is_some_and(|old| composite::same_kind(old, &value))
+                    {
+                        return Err(err(s, "要素型または添字が不正です"));
+                    }
+                    c.items[k] = value;
+                    return self.commit_composite(&n, s);
+                }
             }
         }
         if matches!(left, Expr::Index(_) | Expr::Field(_)) {
@@ -656,6 +730,14 @@ impl Machine<'_> {
                 }
                 _ => (),
             }
+            // None must not erase an established integer payload type.
+            if var.shape == Shape::Plain
+                && matches!(var.value, Value::Optional(Some(_)))
+                && rhs_shape == Shape::Plain
+                && matches!(value, Value::Optional(None))
+            {
+                var.shape = Shape::Vacant(Box::new(Value::Int(0)));
+            }
             if var.shape.char_option()
                 || var.shape.bool_option()
                 || rhs_shape.char_option()
@@ -729,6 +811,9 @@ impl Machine<'_> {
         }
     }
     fn method(&mut self, m: &syn::ExprMethodCall) -> Result<()> {
+        if self.composite_method(m)?.is_some() {
+            return Ok(());
+        }
         if let Some(call) = self.record_call(m) {
             self.call(&call)?;
             return Ok(());
@@ -858,6 +943,13 @@ impl Machine<'_> {
                 let (v, kind) = self.initializer(arg)?;
                 if let (Value::Array(row), Shape::Tuple(_)) = (&v, kind) {
                     return self.push_tuple(name, row.clone(), false, s);
+                }
+                if matches!(
+                    v,
+                    Value::Composite(_) | Value::Text(_) | Value::Optional(_) | Value::Float(_)
+                ) && self.variable(&name, s)?.shape == Shape::Plain
+                {
+                    return self.start_composite(&name, Form::Vector, vec![v], s);
                 }
                 if let Value::Character(ch) = v {
                     let var = self.writable(&name, s)?;
@@ -1002,6 +1094,7 @@ impl Machine<'_> {
                 };
                 let (value, shape) = self.eval_shaped(arg)?;
                 text.push_str(&match value {
+                    Value::Composite(c) => c.display(),
                     Value::Text(t) if spec == "?" => format!("{t:?}"),
                     Value::Character(c) if spec == "?" => format!("{c:?}"),
                     Value::Text(t) => t,

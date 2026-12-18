@@ -42,8 +42,31 @@ impl Machine<'_> {
             return Ok(Some(Value::Int(value)));
         }
         let arg = match (op.as_str(), m.args.len(), unwrap) {
+            ("insert", 1, false) if shape == Shape::Set => {
+                let key = self.typed_value(&m.args[0])?;
+                if let Value::Int(k) = key {
+                    k
+                } else {
+                    self.start_composite(n, Form::Set, vec![key], s)?;
+                    return Ok(Some(Value::Bool(true)));
+                }
+            }
             ("push" | "insert", 1, false) => self.integer(&m.args[0])?,
-            ("contains" | "remove", 1, false) => self.map_key(&m.args[0])?,
+            ("contains" | "remove", 1, false) if shape == Shape::Set => {
+                let Expr::Reference(r) = &m.args[0] else {
+                    return Err(err(s, "キーを &key の形で指定してください"));
+                };
+                match self.typed_value(&r.expr)? {
+                    Value::Int(k) => k,
+                    _ if self.array(n, s)?.is_empty() => {
+                        if op == "remove" {
+                            self.writable(n, s)?;
+                        }
+                        return Ok(Some(Value::Bool(false)));
+                    }
+                    _ => return Err(invalid()),
+                }
+            }
             ("pop", 0, _) => 0,
             _ => return Err(invalid()),
         };
@@ -264,7 +287,10 @@ impl Machine<'_> {
             (&source.shape, &source.value),
             (Shape::Chars | Shape::Bools, Value::Array(_))
         );
-        if !(allow_non_numeric && (kind.tuple_width().is_some() || typed_cells)
+        if !(allow_non_numeric
+            && (kind.tuple_width().is_some()
+                || typed_cells
+                || matches!(&source.value,Value::Composite(c) if matches!(c.form, Form::Vector | Form::Queue)))
             || matches!(
                 kind,
                 Shape::Plain
@@ -279,6 +305,7 @@ impl Machine<'_> {
             return Err(err(e.span(), "配列またはキューが必要です"));
         }
         let len = match &source.value {
+            Value::Composite(c) => c.items.len(),
             Value::Array(data) if kind.tuple_width().is_some() => {
                 data.len() / kind.tuple_width().unwrap_or(1)
             }
@@ -347,6 +374,9 @@ impl Machine<'_> {
             }
         }
         let (source, indexed) = Self::split_enumerate(&f.expr);
+        if self.composite_loop(f, source, indexed)? {
+            return Ok(());
+        }
         if let Some(range) = self.integer_range(source)? {
             let inputs = self.pending.clone();
             self.emit(f.span(), Action::LoopStarted { depth: 1 })?;

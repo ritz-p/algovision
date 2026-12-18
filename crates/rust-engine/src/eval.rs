@@ -95,8 +95,14 @@ impl Machine<'_> {
         self.pending = Inputs::default();
         Ok(result)
     }
-    fn operand(&mut self, e: &Expr) -> Result<(Value, Option<Access>)> {
-        let v = self.eval(e)?;
+    fn operand(&mut self, e: &Expr, comparison: bool) -> Result<(Value, Option<Access>)> {
+        let (value, kind) = self.eval_shaped(e)?;
+        // Tuple literals and collection entries must compare in the same representation.
+        let v = if comparison || kind == Shape::Set {
+            composite::normalize_item(value, kind)
+        } else {
+            value
+        };
         let at = match self.events.last().map(|ev| &ev.action) {
             Some(Action::ArrayRead { name, index, .. }) if matches!(e, Expr::Index(_)) => {
                 Some(Access {
@@ -120,7 +126,7 @@ impl Machine<'_> {
             B::Gt(_) | B::Lt(_) | B::Ge(_) | B::Le(_) | B::Eq(_) | B::Ne(_)
         );
         let outer = comparison.then(|| std::mem::take(&mut self.pending));
-        let (lhs, left) = self.operand(&b.left)?;
+        let (lhs, left) = self.operand(&b.left, comparison)?;
         // Fenwick's low bit is independent of the width of the unsigned type.
         // Do not approximate wrapping_neg() for arbitrary expressions.
         if let (B::BitAnd(_), Expr::Path(p), Expr::MethodCall(m)) = (&b.op, &*b.left, &*b.right) {
@@ -145,7 +151,7 @@ impl Machine<'_> {
             }
             _ => (),
         }
-        let (rhs, right) = self.operand(&b.right)?;
+        let (rhs, right) = self.operand(&b.right, comparison)?;
         if let (Value::Float(a), Value::Float(c)) = (&lhs, &rhs) {
             if !comparison {
                 return numeric::float_math(&b.op, *a, *c, s);
@@ -157,6 +163,31 @@ impl Machine<'_> {
                 a.partial_cmp(c).ok_or_else(|| err(s, "比較できません"))? as i128,
                 0,
             ),
+            (Value::Composite(a), Value::Composite(c)) if matches!(b.op, B::Eq(_) | B::Ne(_)) => {
+                (i128::from(a != c), 0)
+            }
+            (Value::Composite(a), Value::Composite(c))
+                if comparison
+                    && a.form == Form::Tuple
+                    && c.form == Form::Tuple
+                    && a.items.len() == c.items.len() =>
+            {
+                let mut order = std::cmp::Ordering::Equal;
+                for (x, y) in a.items.iter().zip(&c.items) {
+                    let (Value::Int(x), Value::Int(y)) = (x, y) else {
+                        return Err(err(s, "順序比較には整数タプルが必要です"));
+                    };
+                    order = order.then(x.cmp(y));
+                }
+                (order as i128, 0)
+            }
+            (Value::Composite(c), Value::Optional(n))
+            | (Value::Optional(n), Value::Composite(c))
+                if c.form == Form::Some && matches!(b.op, B::Eq(_) | B::Ne(_)) =>
+            {
+                let equal = matches!((c.items.as_slice(),n),([Value::Int(x)],Some(y)) if x==y);
+                (i128::from(!equal), 0)
+            }
             (Value::Optional(a), Value::Optional(c)) if comparison => (a.cmp(c) as i128, 0),
             (Value::Character(a), Value::Character(c)) if comparison => (*a as i128, *c as i128),
             (Value::Text(a), Value::Text(c)) if comparison => (a.cmp(c) as i128, 0),
@@ -316,6 +347,44 @@ impl Machine<'_> {
         mut shape: Option<&mut Shape>,
     ) -> Result<Value> {
         if let Expr::MethodCall(m) = e {
+            if let Some(value) = self.composite_method(m)? {
+                // Owned map options use the same scalar representation
+                // as Some(n) and None. A lookup instead carries a borrowed payload.
+                if m.method == "remove" || m.method == "insert" {
+                    if let Value::Composite(c) = &value {
+                        match (c.form, c.items.as_slice()) {
+                            (Form::Some, [Value::Int(n)]) => return Ok(Value::Optional(Some(*n))),
+                            (Form::Some, [Value::Character(ch)]) => {
+                                if let Some(out) = shape {
+                                    *out = Shape::CharOption;
+                                }
+                                return Ok(Value::Optional(Some(*ch as i128)));
+                            }
+                            _ => (),
+                        }
+                    }
+                }
+                if let Some(out) = shape {
+                    *out = match m.method.to_string().as_str() {
+                        "get" => Shape::RefOption,
+                        "clone" if matches!(&*m.receiver, Expr::Path(_)) => {
+                            match &self.variable(&ident(&m.receiver)?, m.span())?.shape {
+                                kind @ (Shape::RefOption | Shape::Vacant(_)) => kind.clone(),
+                                _ => composite::item_kind(&value),
+                            }
+                        }
+                        "remove" | "insert" | "pop" | "pop_front" | "pop_back"
+                            if matches!(value, Value::Optional(None)) =>
+                        {
+                            let var = self.variable(&ident(&m.receiver)?, m.span())?;
+                            composite::missing_option(var)
+                        }
+                        _ if matches!(value, Value::Optional(None)) => Shape::Composite,
+                        _ => composite::item_kind(&value),
+                    };
+                }
+                return Ok(value);
+            }
             if let Some(call) = self.record_call(m) {
                 return self.call_value(&call, shape);
             }
@@ -423,6 +492,9 @@ impl Machine<'_> {
                 }
                 "or_insert" | "or_default" => {
                     let (name, index) = self.entry_slot(m)?;
+                    if self.is_composite(&name, m.span()) {
+                        return self.composite_read(&name, index, m.span());
+                    }
                     return self.iter_read(&name, index, m.span()).map(Value::Int);
                 }
                 "binary_search"
@@ -721,6 +793,9 @@ impl Machine<'_> {
                     // Vec fields are passed to methods by reference. A slice
                     // is fixed and must not become an owned Vec via clone().
                     Shape::Reference => !source.fixed && matches!(source.value, Value::Array(_)),
+                    Shape::RefOption | Shape::Composite | Shape::Vacant(_) => {
+                        matches!(source.value, Value::Optional(None))
+                    }
                     Shape::Plain
                     | Shape::Chars
                     | Shape::Pairs
@@ -834,7 +909,7 @@ impl Machine<'_> {
                     {
                         let value = self.eval_into(&u.expr, None, shape.as_deref_mut())?;
                         if let Some(dest @ Shape::Reference) = shape {
-                            *dest = Shape::Plain;
+                            *dest = composite::item_kind(&value);
                         }
                         Ok(value)
                     }
@@ -866,11 +941,12 @@ impl Machine<'_> {
                 _ => Err(err(s, "未対応の単項演算です")),
             },
             Expr::Binary(b) => self.binary(b),
-            Expr::Tuple(t) if !t.elems.is_empty() && t.elems.len() <= 64 => {
-                if let Some(dest) = shape {
-                    *dest = Shape::Tuple(t.elems.len());
+            Expr::Tuple(t) => {
+                let (value, kind) = self.tuple_value(t)?;
+                if let Some(out) = shape {
+                    *out = kind;
                 }
-                self.list(t.elems.iter(), s)
+                Ok(value)
             }
             Expr::Match(m) => self
                 .choose(m, None, hint, shape)?
@@ -895,6 +971,17 @@ impl Machine<'_> {
                         return Ok(Value::SomeTuple(row));
                     }
                 }
+                if ident(&c.func)? == "Some"
+                    && matches!(
+                        value,
+                        Value::Bool(_) | Value::Text(_) | Value::Float(_) | Value::Composite(_)
+                    )
+                {
+                    if let Some(out) = shape {
+                        *out = Shape::Composite;
+                    }
+                    return Ok(composite::group(Form::Some, vec![value]));
+                }
                 let v = int(value, s)?;
                 Ok(match ident(&c.func)?.as_str() {
                     "Some" => Value::Optional(Some(v)),
@@ -917,7 +1004,7 @@ impl Machine<'_> {
                         | "err"
                         | "unwrap_err"
                 ) && !(m.method == "unwrap"
-                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"nth"|"to_digit"|"map"|"map_err"|"and_then"|"find"|"reduce"|"ok"|"ok_or"|"err"|"min"|"max"|"first"|"last"|"next"|"next_back"|"first_key_value"|"last_key_value"|"binary_search"|"binary_search_by"|"binary_search_by_key"))) =>
+                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"unwrap"|"unwrap_or"|"unwrap_or_default"|"clone"|"nth"|"to_digit"|"map"|"map_err"|"and_then"|"find"|"reduce"|"ok"|"ok_or"|"err"|"min"|"max"|"first"|"last"|"next"|"next_back"|"first_key_value"|"last_key_value"|"binary_search"|"binary_search_by"|"binary_search_by_key"))) =>
             {
                 let value = self.variant_method(m, shape.as_deref_mut())?;
                 if let (Value::Array(row), Some(out)) = (&value, shape) {
@@ -935,7 +1022,7 @@ impl Machine<'_> {
                     if self.is_shared_slice(&name) {
                         *dest = Shape::SharedChars;
                     } else if !matches!(var.shape, Shape::Reference | Shape::DoubleRef)
-                        || matches!(var.value, Value::Character(_))
+                        || matches!(var.value, Value::Composite(_) | Value::Character(_))
                     {
                         *dest = var.shape.clone();
                     }
@@ -968,21 +1055,39 @@ impl Machine<'_> {
             }
             Expr::Repeat(r) => self.repeat(r, shape),
             Expr::Field(f) => {
+                if let syn::Member::Unnamed(k) = &f.member {
+                    let base = if let Expr::Index(row) = &*f.base {
+                        &*row.expr
+                    } else {
+                        &*f.base
+                    };
+                    if ident(base).is_ok_and(|n| self.is_composite(&n, s)) {
+                        let Value::Composite(c) = self.eval(&f.base)? else {
+                            return Err(err(s, "タプルが必要です"));
+                        };
+                        return c
+                            .items
+                            .get(k.index as usize)
+                            .cloned()
+                            .ok_or_else(|| err(s, "タプルの範囲外です"));
+                    }
+                }
                 if let Some(v) = self.tree_field(f)? {
                     return Ok(v);
                 }
                 if let syn::Member::Unnamed(field) = &f.member {
                     if matches!(&*f.base, Expr::Call(_) | Expr::MethodCall(_)) {
-                        let (Value::Array(pair), Shape::Tuple(_) | Shape::RefTuple(_)) =
-                            self.eval_shaped(&f.base)?
-                        else {
-                            return Err(err(s, "整数ペアが必要です"));
-                        };
-                        return pair
-                            .get(field.index as usize)
-                            .copied()
-                            .map(Value::Int)
-                            .ok_or_else(|| err(s, "タプルのフィールドが範囲外です"));
+                        let index = field.index as usize;
+                        return match self.eval_shaped(&f.base)? {
+                            (Value::Array(pair), Shape::Tuple(_) | Shape::RefTuple(_)) => {
+                                pair.get(index).copied().map(Value::Int)
+                            }
+                            (Value::Composite(c), _) if c.form == Form::Tuple => {
+                                c.items.into_iter().nth(index)
+                            }
+                            _ => return Err(err(s, "タプルが必要です")),
+                        }
+                        .ok_or_else(|| err(s, "タプルのフィールドが範囲外です"));
                     }
                 }
                 if let Expr::Index(row) = &*f.base {
@@ -1007,7 +1112,29 @@ impl Machine<'_> {
                 Ok(Value::Int(value))
             }
             Expr::Index(i) => {
+                if let Expr::Index(row) = &*i.expr {
+                    if ident(&row.expr).is_ok_and(|n| self.is_composite(&n, s)) {
+                        let row = self.eval(&i.expr)?;
+                        let index = self.index(&i.index)?;
+                        return match row {
+                            Value::Array(a) => a.get(index).copied().map(Value::Int),
+                            Value::Composite(c) if c.form == Form::Vector => {
+                                c.items.get(index).cloned()
+                            }
+                            _ => None,
+                        }
+                        .ok_or_else(|| err(s, "コレクションの添字が不正です"));
+                    }
+                }
                 if let Ok(name) = ident(&i.expr) {
+                    if self.is_composite(&name, s) {
+                        let index = self.composite_index(&name, &i.index, s)?;
+                        let v = self.composite_read(&name, index, s)?;
+                        if let Some(out) = shape {
+                            *out = composite::item_kind(&v);
+                        }
+                        return Ok(v);
+                    }
                     if let Some(width) = self.variable(&name, s)?.shape.tuple_width() {
                         let row = self.index(&i.index)?;
                         if let Some(dest) = shape {
@@ -1084,6 +1211,26 @@ impl Machine<'_> {
                 let Expr::MethodCall(inner) = &*m.receiver else {
                     return Err(err(s, "未対応の unwrap です"));
                 };
+                if ident(&inner.receiver).is_ok_and(|n| self.is_composite(&n, s)) {
+                    let value = self
+                        .composite_method(inner)?
+                        .ok_or_else(|| err(s, "取り出す値がありません"))?;
+                    let Value::Composite(mut c) = value else {
+                        return Err(err(s, "取り出す値がありません"));
+                    };
+                    if c.form != Form::Some || c.items.len() != 1 {
+                        return Err(err(s, "Option が必要です"));
+                    }
+                    let v = c.items.remove(0);
+                    if let Some(out) = shape {
+                        *out = if inner.method == "get" {
+                            Shape::Reference
+                        } else {
+                            composite::item_kind(&v)
+                        };
+                    }
+                    return Ok(v);
+                }
                 let value = self
                     .container_method(inner, true)?
                     .ok_or_else(|| err(s, "値がありません"))?;
@@ -1110,8 +1257,19 @@ impl Machine<'_> {
                     || m.method == "contains_key"
                     || matches!(&*m.receiver,Expr::Path(_) if matches!(self.variable(&ident(&m.receiver)?,s)?.shape,Shape::OrderedMap|Shape::OrderedSet(_)|Shape::Map|Shape::Heap|Shape::MinPairs|Shape::Set|Shape::Record(_))) =>
             {
-                self.container_method(m, false)?
-                    .ok_or_else(|| err(s, "値を返す操作が必要です"))
+                let result = self
+                    .container_method(m, false)?
+                    .ok_or_else(|| err(s, "値を返す操作が必要です"))?;
+                // An unpromoted map can also return None before the first insertion.
+                if (m.method == "insert" || m.method == "remove")
+                    && matches!(result, Value::Optional(None))
+                {
+                    if let Some(out) = shape {
+                        let var = self.variable(&ident(&m.receiver)?, s)?;
+                        *out = composite::missing_option(var);
+                    }
+                }
+                Ok(result)
             }
             Expr::MethodCall(m) if m.method == "len" && m.args.is_empty() => {
                 self.length(&m.receiver)

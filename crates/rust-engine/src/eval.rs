@@ -76,6 +76,15 @@ impl Machine<'_> {
     pub fn integer(&mut self, e: &Expr) -> Result<i128> {
         int(self.eval(e)?, e.span())
     }
+    pub(super) fn scalar_code(&mut self, expr: &Expr, chars: bool) -> Result<i128> {
+        if !chars {
+            return self.integer(expr);
+        }
+        match self.eval(expr)? {
+            Value::Character(ch) => Ok(ch as i128),
+            _ => Err(err(expr.span(), "文字が必要です")),
+        }
+    }
     pub fn index(&mut self, e: &Expr) -> Result<usize> {
         usize::try_from(self.integer(e)?).map_err(|_| err(e.span(), "負の添字は使用できません"))
     }
@@ -777,6 +786,14 @@ impl Machine<'_> {
                     return Err(err(s, "整数の引数が必要です"));
                 }
                 let (value, kind) = self.initializer(&c.args[0])?;
+                if ident(&c.func)? == "Some" {
+                    if let Value::Character(ch) = value {
+                        if let Some(out) = shape {
+                            *out = Shape::CharOption;
+                        }
+                        return Ok(Value::Optional(Some(ch as i128)));
+                    }
+                }
                 if ident(&c.func)? == "Some" && matches!(kind, Shape::Tuple(_)) {
                     if let Value::Array(row) = value {
                         return Ok(Value::SomeTuple(row));

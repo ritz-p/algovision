@@ -7,6 +7,8 @@ pub(super) struct Iteration {
     pub indices: Vec<usize>,
     pub indexed: bool,
     pub borrowed: bool,
+    // Indices are absolute cell positions inside one row, not row ordinals.
+    pub row_cells: bool,
 }
 
 impl Machine<'_> {
@@ -241,6 +243,7 @@ impl Machine<'_> {
                         indices,
                         indexed,
                         borrowed: borrowed && !copied,
+                        row_cells: true,
                     });
                 }
             }
@@ -285,6 +288,7 @@ impl Machine<'_> {
             indices,
             indexed,
             borrowed: (borrowed || *kind == Shape::RefItems) && !copied,
+            row_cells: false,
         })
     }
     pub(super) fn iter_read(&mut self, n: &str, index: usize, s: Span) -> Result<i128> {
@@ -414,8 +418,9 @@ impl Machine<'_> {
             indices,
             indexed,
             borrowed,
+            row_cells,
         } = self.iteration(&f.expr, true)?;
-        let chars = self.variable(&name, f.span())?.shape == Shape::Chars;
+        let chars = row_cells || self.variable(&name, f.span())?.shape == Shape::Chars;
         let s = f.span();
         let mode = if borrowed {
             TupleItem::Borrowed
@@ -429,7 +434,7 @@ impl Machine<'_> {
             if self.variable(&name, s)?.shape.tuple_width().is_some() {
                 let values = self.sequence_tuple(&name, i, s)?;
                 self.tuple_body(&f.pat, values, &f.body, indexed.then_some(j), mode)?;
-            } else if matches!(self.variable(&name, s)?.value, Value::Matrix { .. }) {
+            } else if !row_cells && matches!(self.variable(&name, s)?.value, Value::Matrix { .. }) {
                 let values = self.tuple_row(&name, i, s)?;
                 self.tuple_body(&f.pat, values, &f.body, indexed.then_some(j), mode)?;
             } else {

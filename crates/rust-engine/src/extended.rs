@@ -34,18 +34,19 @@ impl Machine<'_> {
                 indices,
                 indexed,
                 borrowed,
+                row_cells,
             } = self.iteration(&m.receiver, true)?;
             if indexed {
                 return Err(err(s, "添字付き反復は未対応です"));
             }
-            if !matches!(&self.variable(&name, s)?.value, Value::Array(_))
+            if !row_cells && !matches!(&self.variable(&name, s)?.value, Value::Array(_))
                 || self.variable(&name, s)?.shape.tuple_width().is_some()
             {
                 return Err(err(s, "一次元配列が必要です"));
             }
             if let (Some(out), "find") = (dest, op.as_str()) {
                 *out = match self.variable(&name, s)?.shape {
-                    Shape::Chars => {
+                    Shape::Chars | Shape::Segments(RowKind::Chars, _) => {
                         if borrowed {
                             Shape::RefCharOption
                         } else {
@@ -106,7 +107,7 @@ impl Machine<'_> {
     }
     fn item_value(&self, name: &str, x: i128, s: Span) -> Result<Value> {
         Ok(match self.variable(name, s)?.shape {
-            Shape::Chars => eval::character(x, s)?,
+            Shape::Chars | Shape::Segments(RowKind::Chars, _) => eval::character(x, s)?,
             Shape::Bools => Value::Bool(x != 0),
             _ => Value::Int(x),
         })
@@ -434,6 +435,7 @@ impl Machine<'_> {
         }
         let flatten_rows = matrix.is_some();
         let pairs = self.pairs(source)?;
+        let mut row_cells = false;
         let (name, indices, source_borrowed) = if let Some(p) = &pairs {
             if stages.is_empty() {
                 if m.method == "collect" {
@@ -458,6 +460,7 @@ impl Machine<'_> {
             rows
         } else {
             let it = self.iteration(source, true)?;
+            row_cells = it.row_cells;
             (it.name, it.indices, it.borrowed)
         };
         let ordinary = pairs.is_none() && !flatten_rows;
@@ -466,15 +469,24 @@ impl Machine<'_> {
                 self.variable(&name, s)?.shape,
                 Shape::TupleVec(_) | Shape::Pairs | Shape::Tuples
             );
-        let typed =
-            ordinary && matches!(self.variable(&name, s)?.shape, Shape::Chars | Shape::Bools);
+        let typed = row_cells
+            || ordinary && matches!(self.variable(&name, s)?.shape, Shape::Chars | Shape::Bools);
         if tuple && !matches!(stages.last(),Some((op,..)) if op=="map") {
             return Err(err(s, "タプル列には map で変換を指定してください"));
         }
-        if typed && !stages.iter().any(|(op, ..)| op == "map") && m.method != "count" {
+        if typed
+            && !stages
+                .iter()
+                .any(|(op, ..)| matches!(op.as_str(), "map" | "filter_map"))
+            && m.method != "count"
+        {
             return Err(err(s, "整数への変換が必要です"));
         }
-        if ordinary && !tuple && matches!(self.variable(&name, s)?.value, Value::Matrix { .. }) {
+        if ordinary
+            && !tuple
+            && !row_cells
+            && matches!(self.variable(&name, s)?.value, Value::Matrix { .. })
+        {
             return Err(err(s, "行列には flat_map が必要です"));
         }
         let mut data = Vec::new();

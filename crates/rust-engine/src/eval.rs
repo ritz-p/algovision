@@ -85,7 +85,8 @@ impl Machine<'_> {
         Ok(result)
     }
     fn operand(&mut self, e: &Expr) -> Result<(Value, Option<Access>)> {
-        let v = self.eval(e)?;
+        let (value, kind) = self.eval_shaped(e)?;
+        let v = composite::normalize_set(value, kind);
         let at = match self.events.last().map(|ev| &ev.action) {
             Some(Action::ArrayRead { name, index, .. }) if matches!(e, Expr::Index(_)) => {
                 Some(Access {
@@ -338,12 +339,17 @@ impl Machine<'_> {
                                         | Shape::Reference
                                         | Shape::Chars
                                         | Shape::Bools
+                                        | Shape::Tuples
+                                        | Shape::Pairs
                                         | Shape::TupleVec(_)
                                 )
                             })
                         }) =>
                 {
                     let n = ident(&m.receiver)?;
+                    let result = self
+                        .vec_pop(n.clone(), false, m.span())?
+                        .unwrap_or(Value::Optional(None));
                     if let Some(out) = shape {
                         match self.variable(&n, m.span())?.shape {
                             Shape::Chars => *out = Shape::CharOption,
@@ -352,9 +358,7 @@ impl Machine<'_> {
                             _ => (),
                         }
                     }
-                    return Ok(self
-                        .vec_pop(n, false, m.span())?
-                        .unwrap_or(Value::Optional(None)));
+                    return Ok(result);
                 }
                 "pop_first" | "pop_last"
                     if m.args.is_empty()

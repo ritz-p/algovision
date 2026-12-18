@@ -68,6 +68,13 @@ pub(super) fn inner(e: &Expr) -> &Expr {
     }
 }
 
+pub(super) fn normalize_set(value: Value, kind: Shape) -> Value {
+    match (value, kind) {
+        (Value::Array(a), Shape::Set) => group(Form::Set, a.into_iter().map(Value::Int).collect()),
+        (v, _) => v,
+    }
+}
+
 impl Machine<'_> {
     pub(super) fn typed_value(&mut self, e: &Expr) -> Result<Value> {
         let (value, kind) = self.initializer(e)?;
@@ -75,10 +82,7 @@ impl Machine<'_> {
             (Value::Array(a), Shape::Tuple(_) | Shape::RefTuple(_)) => {
                 group(Form::Tuple, a.into_iter().map(Value::Int).collect())
             }
-            (Value::Array(a), Shape::Set) => {
-                group(Form::Set, a.into_iter().map(Value::Int).collect())
-            }
-            (v, _) => v,
+            (v, kind) => normalize_set(v, kind),
         })
     }
     pub(super) fn tuple_value(&mut self, t: &syn::ExprTuple) -> Result<(Value, Shape)> {

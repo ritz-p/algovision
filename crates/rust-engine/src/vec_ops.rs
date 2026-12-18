@@ -5,6 +5,15 @@ impl Machine<'_> {
         if v.fixed {
             return Err(err(s, "pop は Vec 専用です"));
         }
+        // Tuple literals start in a matrix. Switch to the flat tuple layout
+        // before the first pop so reads, subsequent pushes and replay use
+        // the same code as a vector constructed with push.
+        if let (Shape::Tuples | Shape::Pairs, Value::Matrix { data, cols }) =
+            (&v.shape, &mut v.value)
+        {
+            v.shape = Shape::TupleVec(*cols);
+            v.value = Value::Array(std::mem::take(data));
+        }
         if matches!(v.shape, Shape::TupleVec(_)) {
             if !unwrap && matches!(&v.value,Value::Array(a) if a.is_empty()) {
                 return Ok(None);

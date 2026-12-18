@@ -206,3 +206,36 @@ fn main(){
         "true\ntrue true true true\ntrue\n",
     );
 }
+
+#[test]
+fn composite_predicates_borrow_the_iterator_item() {
+    check(
+        r#"fn main(){
+        let v=vec![1.0,2.0,3.0];
+        let a=v.iter().filter(|x| **x>1.0).map(|_|1).sum::<usize>();
+        let b=v.iter().skip_while(|x| **x<2.0).take_while(|&x| *x<3.0).map(|_|1).sum::<usize>();
+        let c=v.into_iter().filter(|x| *x>2.0).map(|_|1).sum::<usize>();
+        println!("{a} {b} {c}");
+    }"#,
+        "",
+        "2 1 1\n",
+    );
+}
+
+#[test]
+fn integer_sets_compare_across_storage_formats() {
+    check(
+        r#"use std::collections::HashSet;fn main(){
+        let mut g=vec![HashSet::<usize>::new();1];
+        let mut s=HashSet::new();
+        println!("{}",g[0]==s);
+        g[0].insert(7);g[0].insert(3);
+        s.insert(3);s.insert(7);
+        println!("{} {}",g[0]==s,s==g[0]);
+        s.insert(9);
+        println!("{}",g[0]!=s);
+    }"#,
+        "",
+        "true\ntrue true\ntrue\n",
+    );
+}

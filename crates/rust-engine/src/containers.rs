@@ -437,7 +437,13 @@ impl Machine<'_> {
             && args.is_empty()
             && matches!(
                 shape,
-                Shape::Plain | Shape::Reference | Shape::Chars | Shape::Bools | Shape::TupleVec(_)
+                Shape::Plain
+                    | Shape::Reference
+                    | Shape::Chars
+                    | Shape::Bools
+                    | Shape::TupleVec(_)
+                    | Shape::Tuples
+                    | Shape::Pairs
             )
         {
             return self.vec_pop(name, unwrap, s);

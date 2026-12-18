@@ -24,6 +24,7 @@ impl Machine<'_> {
                     v.shape == Shape::CharOption || matches!(v.value, Value::Character(_))
                 })
             }),
+            Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => is_char(&u.expr),
             Expr::Paren(p) => is_char(&p.expr),
             Expr::Block(b) => tail(&b.block),
             Expr::If(b) => {
@@ -136,12 +137,16 @@ impl Machine<'_> {
             (Value::Optional(Some(x)) | Value::Outcome(Ok(x)), "map" | "and_then")
             | (Value::Outcome(Err(x)), "map_err") => *x,
             (Value::Optional(None), "map" | "and_then") => {
-                let param = match &c.inputs[0] {
+                let pattern = match &c.inputs[0] {
+                    Pat::Reference(r) => &*r.pat,
+                    p => p,
+                };
+                let param = match pattern {
                     Pat::Ident(p) => Some(&p.ident),
                     _ => None,
                 };
                 if let Some(dest) = dest {
-                    if self.returns_char(&c.body, param, kind == Shape::CharOption) {
+                    if self.returns_char(&c.body, param, kind.char_option()) {
                         *dest = Shape::CharOption;
                     }
                 }

@@ -221,3 +221,17 @@ fn option_closures_preserve_the_reference_from_find() {
         "3\n",
     );
 }
+
+#[test]
+fn skipped_map_can_return_a_character_from_find() {
+    check(
+        r#"fn main(){
+        let v=vec!['a'];
+        let x=v.iter().find(|p|**p=='b').map(|p|*p).unwrap_or('?');
+        let y=v.iter().find(|p|**p=='b').map(|&c|c).unwrap_or('猫');
+        println!("{x} {y}");
+    }"#,
+        "",
+        "? 猫\n",
+    );
+}

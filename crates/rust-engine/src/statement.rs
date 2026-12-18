@@ -489,6 +489,7 @@ impl Machine<'_> {
                         self.variable(&n, s)?.shape,
                         Shape::Map
                             | Shape::Composite
+                            | Shape::Vacant(_)
                             | Shape::OrderedMap
                             | Shape::OrderedSet(_)
                             | Shape::Set

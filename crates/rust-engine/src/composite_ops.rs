@@ -62,7 +62,7 @@ impl Machine<'_> {
                     || call.args.len() != 1
                     || !matches!(
                         self.variable(&name, s)?.shape,
-                        Shape::Map | Shape::Composite
+                        Shape::Map | Shape::Composite | Shape::Vacant(_)
                     )
                 {
                     return Err(bad());
@@ -253,6 +253,16 @@ impl Machine<'_> {
                 }
             }
             _ => return Err(bad()),
+        }
+        if index.is_none() {
+            if items.is_empty() && matches!(&result,Value::Composite(o) if o.form==Form::Some) {
+                self.writable(&name, s)?.shape =
+                    composite::vacant_shape(&result, &Shape::Composite);
+            } else if !items.is_empty()
+                && matches!(self.variable(&name, s)?.shape, Shape::Vacant(_))
+            {
+                self.writable(&name, s)?.shape = Shape::Composite;
+            }
         }
         self.commit_composite(&name, s)?;
         Ok(Some(result))

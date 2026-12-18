@@ -21,11 +21,19 @@ impl Machine<'_> {
             return Err(err(s, "引数が正しくありません"));
         }
         let (v, kind) = self.eval_shaped(&m.receiver)?;
+        if op == "unwrap_or_default" && matches!(v, Value::Optional(None)) {
+            if let Shape::Vacant(default) = kind {
+                if let Some(out) = dest {
+                    *out = composite::item_kind(&default);
+                }
+                return Ok(*default);
+            }
+        }
         // Composite containers return the same None value as integer options.
         // Keep the shape of an explicit fallback, including borrowed lookups.
         if op == "unwrap_or"
             && matches!(v, Value::Optional(None))
-            && matches!(kind, Shape::Composite | Shape::RefOption)
+            && matches!(kind, Shape::Composite | Shape::Vacant(_) | Shape::RefOption)
         {
             let borrowed = kind == Shape::RefOption;
             let arg = if borrowed {

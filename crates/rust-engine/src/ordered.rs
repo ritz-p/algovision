@@ -61,7 +61,7 @@ impl Machine<'_> {
         let name = ident(&entry.receiver)?;
         if !matches!(
             self.writable(&name, s)?.shape,
-            Shape::Map | Shape::OrderedMap | Shape::Composite
+            Shape::Map | Shape::OrderedMap | Shape::Composite | Shape::Vacant(_)
         ) {
             return Err(bad());
         }

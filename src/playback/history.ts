@@ -146,6 +146,7 @@ export function apply(s: State, e: Event) {
         next.movedTo = undefined;
         next.type = sequenceType(e.layout) ?? next.type;
         if (sequenceType(e.layout)) next.cols = undefined;
+        if (e.layout === "chars") next.type = "Vec<char>";
         if (e.layout === "weighted") next.type = weightedRows;
         if (e.layout === "minPairs")
           next.type = "BinaryHeap<Reverse<(int,int)>>";

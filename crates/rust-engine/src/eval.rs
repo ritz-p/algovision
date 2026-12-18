@@ -85,7 +85,8 @@ impl Machine<'_> {
         Ok(result)
     }
     fn operand(&mut self, e: &Expr) -> Result<(Value, Option<Access>)> {
-        let v = self.eval(e)?;
+        let (value, kind) = self.eval_shaped(e)?;
+        let v = composite::normalize_set(value, kind);
         let at = match self.events.last().map(|ev| &ev.action) {
             Some(Action::ArrayRead { name, index, .. }) if matches!(e, Expr::Index(_)) => {
                 Some(Access {

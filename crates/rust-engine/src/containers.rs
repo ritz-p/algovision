@@ -52,6 +52,13 @@ impl Shape {
             Self::RefOption | Self::RefCharOption | Self::RefBoolOption
         )
     }
+    pub(super) fn character_payload(borrowed: bool) -> Self {
+        if borrowed {
+            Self::RefCharOption
+        } else {
+            Self::CharOption
+        }
+    }
     pub(super) fn char_option(&self) -> bool {
         matches!(self, Self::CharOption | Self::RefCharOption)
     }

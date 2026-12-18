@@ -97,6 +97,9 @@ impl Machine<'_> {
         }
         let before = self.events.len();
         let (value, kind) = self.eval_shaped(expr)?;
+        if kind == Shape::CharOption {
+            return composite::stored_char_option(value, expr.span());
+        }
         if let Value::Bool(b) = value {
             *shape = Shape::Bools;
             return Ok(Value::Int(b.into()));

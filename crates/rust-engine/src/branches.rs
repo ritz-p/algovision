@@ -212,30 +212,33 @@ impl Machine<'_> {
                 Ok(true)
             }
             (_, Value::Int(n)) => self.integer_pattern(pat, *n),
+            (_, Value::Character(ch)) => self.scalar_pattern(pat, *ch as i128, true),
             (Pat::Lit(l), v) => Ok(self.eval(&Expr::Lit(l.clone()))? == *v),
             _ => Err(err(pat.span(), "未対応の Option パターンです")),
         }
     }
 
-    // None denotes a value context. Statement arms inherit the function's tail position.
     fn integer_pattern(&mut self, pat: &Pat, value: i128) -> Result<bool> {
+        self.scalar_pattern(pat, value, false)
+    }
+    fn scalar_pattern(&mut self, pat: &Pat, value: i128, chars: bool) -> Result<bool> {
         match pat {
-            Pat::Lit(l) => Ok(self.integer(&Expr::Lit(l.clone()))? == value),
+            Pat::Lit(l) => Ok(self.scalar_code(&Expr::Lit(l.clone()), chars)? == value),
             Pat::Or(o) => {
                 let mut matched = false;
                 for p in &o.cases {
-                    matched |= self.integer_pattern(p, value)?;
+                    matched |= self.scalar_pattern(p, value, chars)?;
                 }
                 Ok(matched)
             }
             Pat::Range(r) => {
                 if let Some(lo) = &r.start {
-                    if value < self.integer(lo)? {
+                    if value < self.scalar_code(lo, chars)? {
                         return Ok(false);
                     }
                 }
                 if let Some(hi) = &r.end {
-                    let bound = self.integer(hi)?;
+                    let bound = self.scalar_code(hi, chars)?;
                     return Ok(if matches!(r.limits, syn::RangeLimits::Closed(_)) {
                         value <= bound
                     } else {
@@ -244,9 +247,10 @@ impl Machine<'_> {
                 }
                 Ok(true)
             }
-            _ => Err(err(pat.span(), "整数または範囲が必要です")),
+            _ => Err(err(pat.span(), "整数、文字または範囲が必要です")),
         }
     }
+    // None denotes a value context. Statement arms inherit the function's tail position.
     pub(super) fn choose(
         &mut self,
         m: &syn::ExprMatch,
@@ -347,6 +351,13 @@ impl Machine<'_> {
                     match (value, &t.elems[0]) {
                         (None, _) => false,
                         (Some(_), Pat::Wild(_)) => true,
+                        (Some(x), Pat::Reference(r))
+                            if subject_kind.char_option()
+                                && subject_kind.borrowed_option()
+                                && matches!(&*r.pat, Pat::Lit(_) | Pat::Range(_) | Pat::Or(_)) =>
+                        {
+                            self.scalar_pattern(&r.pat, x, true)?
+                        }
                         (Some(x), Pat::Reference(r)) if subject_kind.borrowed_option() => {
                             if !matches!(*r.pat, Pat::Wild(_)) {
                                 bind.push((binding(&r.pat)?, x));
@@ -358,7 +369,7 @@ impl Machine<'_> {
                             bind.push((binding(p)?, x));
                             true
                         }
-                        (Some(x), p) => self.integer_pattern(p, x)?,
+                        (Some(x), p) => self.scalar_pattern(p, x, subject_kind.char_option())?,
                     }
                 }
                 _ => return Err(err(s, "未対応の match パターンです")),

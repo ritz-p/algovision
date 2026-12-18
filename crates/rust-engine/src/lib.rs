@@ -48,6 +48,7 @@ const MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_INT: i128 = u64::MAX as i128;
 const MIN_INT: i128 = i64::MIN as i128;
 mod btree;
+mod builtins;
 mod numeric;
 type Result<T> = std::result::Result<T, Diagnostic>;
 fn location(s: Span) -> Location {
@@ -111,6 +112,7 @@ struct Frame {
     vars: HashMap<String, Variable>,
 }
 struct Machine<'a> {
+    constants: HashMap<String, Value>,
     change: Option<Change>,
     profile: Option<profile::Recorder>,
     stdin: input::Cursor,
@@ -464,6 +466,7 @@ fn run(
         p.locate(&file)?;
     }
     let mut vm = Machine {
+        constants: HashMap::new(),
         change,
         budget: if profile.is_some() {
             64 * 1024 * 1024
@@ -489,6 +492,7 @@ fn run(
         start: Instant::now(),
     };
     let result = (|| {
+        vm.load_constants(&file)?;
         vm.block(&main.block, false)?;
         vm.check_control(main.span())?;
         if vm.change.is_some() {

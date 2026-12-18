@@ -7,7 +7,11 @@ impl Machine<'_> {
         let (name, mutable) = binding(pat)?;
         let fixed = match expr {
             Expr::Array(_) | Expr::Repeat(_) => true,
-            Expr::Path(p) if p.path.is_ident("None") || numeric::constant(&p.path).is_some() => {
+            Expr::Path(p)
+                if p.path.is_ident("None")
+                    || self.constant(&p.path).is_some()
+                    || numeric::constant(&p.path).is_some() =>
+            {
                 false
             }
             Expr::MethodCall(m) if m.method == "clone" => {
@@ -84,7 +88,9 @@ impl Machine<'_> {
     }
     pub(super) fn statements(&mut self, stmts: &[Stmt], tail: bool) -> Result<()> {
         for (index, stmt) in stmts.iter().enumerate() {
-            if matches!(stmt, Stmt::Item(syn::Item::Fn(_))) {
+            if matches!(stmt, Stmt::Item(syn::Item::Fn(_)))
+                || matches!(stmt,Stmt::Item(syn::Item::Use(u)) if input::allowed(&u.tree))
+            {
                 continue;
             }
             let s = stmt.span();

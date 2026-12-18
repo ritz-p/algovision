@@ -2,10 +2,11 @@ use super::*;
 use syn::BinOp as B;
 
 pub(super) fn constant(p: &syn::Path) -> Option<i128> {
-    if p.segments.len() != 2 {
+    let offset = usize::from(p.segments.len() == 3 && p.segments[0].ident == "std");
+    if p.segments.len() != 2 + offset {
         return None;
     }
-    let (lo, hi) = match p.segments[0].ident.to_string().as_str() {
+    let (lo, hi) = match p.segments[offset].ident.to_string().as_str() {
         "usize" | "u64" => (0, MAX_INT),
         "isize" | "i64" => (MIN_INT, i64::MAX as i128),
         "u32" => (0, u32::MAX as i128),
@@ -16,7 +17,7 @@ pub(super) fn constant(p: &syn::Path) -> Option<i128> {
         "i8" => (i8::MIN as i128, i8::MAX as i128),
         _ => return None,
     };
-    match p.segments[1].ident.to_string().as_str() {
+    match p.segments[offset + 1].ident.to_string().as_str() {
         "MIN" => Some(lo),
         "MAX" => Some(hi),
         _ => None,

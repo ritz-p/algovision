@@ -166,10 +166,15 @@ impl Machine<'_> {
         Ok(Some(Value::Int(total)))
     }
 
-    fn bounded_range(&self, it: impl Iterator<Item = i128>, s: Span) -> Result<Vec<i128>> {
-        let values = it.take(self.array_limit() + 1).collect::<Vec<_>>();
-        if values.len() > self.array_limit() {
-            return Err(err(s, "配列の上限を超えました"));
+    fn bounded_range(&mut self, it: impl Iterator<Item = i128>, s: Span) -> Result<Vec<i128>> {
+        let mut values = Vec::new();
+        self.emit(s, Action::LoopStarted { depth: 1 })?;
+        for value in it {
+            if values.len() >= self.array_limit() {
+                return Err(err(s, "配列の上限を超えました"));
+            }
+            self.emit(s, Action::LoopIteration)?;
+            values.push(value);
         }
         Ok(values)
     }

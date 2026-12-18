@@ -313,3 +313,22 @@ fn promoted_collections_accept_compatible_replacement_snapshots() {
         assert!(execute(&src).is_err(), "{src}");
     }
 }
+
+#[test]
+fn while_let_borrows_map_lookups_and_owns_removals() {
+    check(
+        r#"use std::collections::{HashMap,VecDeque};fn main(){
+        let mut m=HashMap::new();m.insert('a',1);
+        while let Some(n)=m.get(&'a'){println!("{}",*n);break;}
+        while let Some(n)=m.remove(&'a'){println!("{n}");}
+        while let Some(n)=m.get(&'a'){println!("unexpected");break;}
+        let mut t=HashMap::new();t.insert('x',('猫',2));
+        while let Some((ch,n))=t.get(&'x'){println!("{} {}",*ch,*n);break;}
+        let mut q=VecDeque::new();q.push_back(('a',3));
+        while let Some((ch,n))=q.pop_front(){println!("{ch} {n}");}
+    }"#,
+        "",
+        "1\n1\n猫 2\na 3\n",
+    );
+    assert!(execute("use std::collections::HashMap;fn main(){let mut m=HashMap::new();m.insert('a',1);while let Some(x)=m.remove(&'a'){let y=*x;}}").is_err());
+}

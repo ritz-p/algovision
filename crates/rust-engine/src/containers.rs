@@ -625,16 +625,14 @@ pub(super) fn queue_loop(w: &syn::ExprWhile) -> Option<(&syn::Pat, &syn::ExprMet
     let Expr::MethodCall(call) = &*cond.expr else {
         return None;
     };
-    if pat.path.is_ident("Some")
-        && pat.elems.len() == 1
-        && call.args.is_empty()
-        && (call.method == "pop_front"
-            || call.method == "pop_back"
-            || call.method == "pop_first"
-            || call.method == "pop_last"
-            || call.method == "pop"
-            || call.method == "next")
-    {
+    let supported = match call.method.to_string().as_str() {
+        "pop_front" | "pop_back" | "pop_first" | "pop_last" | "pop" | "next" => {
+            call.args.is_empty()
+        }
+        "get" | "remove" => call.args.len() == 1 && matches!(&call.args[0], Expr::Reference(_)),
+        _ => false,
+    };
+    if pat.path.is_ident("Some") && pat.elems.len() == 1 && supported {
         return Some((&pat.elems[0], call));
     }
     None

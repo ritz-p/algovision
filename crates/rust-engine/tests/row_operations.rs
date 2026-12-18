@@ -71,3 +71,29 @@ fn vectors_and_map_endpoints() {
         assert!(execute(&format!("fn main(){{{code}}}")).is_err());
     }
 }
+
+#[test]
+fn typed_find_pop_and_single_field_tuple() {
+    check(
+        r#"fn main(){
+        let c=vec!['a','猫']; let x=c.into_iter().find(|&x|x=='猫');println!("{x:?} {}",x.unwrap());
+        let mut b=vec![true,false];let y=b.iter().find(|&&x|x);println!("{}",*y.unwrap());
+        println!("{} {}",b.pop().unwrap(),b.pop().unwrap());
+        let t=vec![(3,), (1,)];let v=t.iter().map(|p|p.0).collect::<Vec<_>>();println!("{v:?}");
+    }"#,
+        "",
+        "Some('猫') 猫\ntrue\nfalse true\n[3, 1]\n",
+    );
+}
+#[test]
+fn row_adapters_keep_their_order() {
+    check(
+        r#"fn main(){
+ let a=[['a','b','c']];println!("{}",a[0].iter().skip(1).take(1).collect::<String>());
+ input!{g:[Chars;2]}
+ println!("{}",g[1].iter().rev().step_by(2).take(2).collect::<String>());
+}"#,
+        "ab 猫犬鳥海",
+        "b\n海犬\n",
+    );
+}

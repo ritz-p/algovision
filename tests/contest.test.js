@@ -439,3 +439,13 @@ it("関数の引数でもタプル集合の型、参照元、移動先が分か�
   expect(s.movedTo).toBe("u");
   expect(variableText(s)).toBe("[(2, 3), (4, 5)]");
 });
+
+it("空の Vec に文字を追加した時点で文字表示へ切り替える", () => {
+  const events = trace("fn main(){let mut v=vec![];v.push('猫');}");
+  const step = events.find((e) => e.kind === "ArrayWrite").step;
+  const history = new History(events);
+  const after = history.at(step).vars.find((v) => v.name === "v");
+  expect(after.type).toBe("Vec<char>");
+  expect(variableText(after)).toContain("猫");
+  expect(history.at(step - 1).vars.find((v) => v.name === "v").value).toEqual([]);
+});

@@ -128,3 +128,43 @@ fn main(){
     );
     assert!(execute("fn edges(g:Vec<Vec<(usize,usize)>>){} fn main(){let mut g=vec![vec![];3];g[0].push(1);edges(g);}").is_err());
 }
+
+#[test]
+fn typed_child_vectors_preserve_their_elements() {
+    check(
+        r#"use std::collections::HashMap;
+fn chars(m:HashMap<char,Vec<char>>)->HashMap<char,Vec<char>>{m}
+fn flags(m:&HashMap<char,Vec<bool>>)->bool{m[&'x'][1]}
+fn main(){
+    let mut m=HashMap::new();
+    m.insert('x',vec!['猫']);m.insert('y',vec![]);
+    let c=chars(m);
+    let mut b=HashMap::new();
+    let v=vec![false,true];
+    b.insert('x',v);
+    println!("{} {} {}",c.len(),c[&'x'][0],flags(&b));
+}"#,
+        "",
+        "2 猫 true\n",
+    );
+}
+
+#[test]
+fn child_vector_mismatches_are_rejected() {
+    for (ty, value) in [
+        ("char", "true"),
+        ("bool", "'a'"),
+        ("bool", "1"),
+        ("char", "97"),
+        ("usize", "'a'"),
+    ] {
+        let src=format!("use std::collections::HashMap;fn f(m:HashMap<char,Vec<{ty}>>){{}}fn main(){{let mut m=HashMap::new();m.insert('x',vec![{value}]);f(m);}}");
+        assert!(
+            execute(&src)
+                .unwrap_err()
+                .message
+                .contains("関数で指定した型"),
+            "{src}"
+        );
+    }
+}

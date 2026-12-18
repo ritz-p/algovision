@@ -158,6 +158,13 @@ impl Kind {
                         .zip(kinds.iter().cycle())
                         .all(|(v, k)| k.accepts(v))
             }
+            (Self::Container(Shape::Chars | Shape::Bools), Value::Array(a)) => a.is_empty(),
+            (Self::Container(Shape::Chars), Value::Composite(c)) => {
+                c.form == Form::Vector && c.items.iter().all(|v| matches!(v, Value::Character(_)))
+            }
+            (Self::Container(Shape::Bools), Value::Composite(c)) => {
+                c.form == Form::Vector && c.items.iter().all(|v| matches!(v, Value::Bool(_)))
+            }
             (Self::Container(Shape::Set), Value::Composite(c)) => {
                 c.form == Form::Set && c.items.iter().all(|v| matches!(v, Value::Int(_)))
             }

@@ -37,6 +37,11 @@ pub(super) fn tuple(items: Vec<Value>, s: Span) -> Result<(Value, Shape)> {
 }
 pub(super) fn same_kind(a: &Value, b: &Value) -> bool {
     match (a, b) {
+        (Value::Array(a), Value::Composite(c)) | (Value::Composite(c), Value::Array(a))
+            if a.is_empty() && c.form == Form::Vector =>
+        {
+            true
+        }
         (Value::Composite(a), Value::Composite(b)) => {
             a.form == b.form
                 && (a.form != Form::Tuple || a.items.len() == b.items.len())
@@ -82,6 +87,17 @@ impl Machine<'_> {
             (Value::Array(a), Shape::Tuple(_) | Shape::RefTuple(_)) => {
                 group(Form::Tuple, a.into_iter().map(Value::Int).collect())
             }
+            // Nested values have no separate Shape field, so preserve their scalar tags here.
+            (Value::Array(a), Shape::Chars) => group(
+                Form::Vector,
+                a.into_iter()
+                    .map(|x| eval::character(x, e.span()))
+                    .collect::<Result<_>>()?,
+            ),
+            (Value::Array(a), Shape::Bools) => group(
+                Form::Vector,
+                a.into_iter().map(|x| Value::Bool(x != 0)).collect(),
+            ),
             (v, kind) => normalize_set(v, kind),
         })
     }

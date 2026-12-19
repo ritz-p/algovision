@@ -170,6 +170,14 @@ impl Machine<'_> {
             let pat = Pat::Type(syn::parse_quote_spanned!(c.span()=>#id:#ty));
             let (name, value) = self.prepare_local(&pat, &c.expr, c.span())?;
             self.declare(name.clone(), value, c.span())?;
+            // A nested fn sees block items but cannot capture the caller's locals.
+            let scope =
+                stmts[0].span().byte_range().start..stmts.last().unwrap().span().byte_range().end;
+            self.frames
+                .last_mut()
+                .unwrap()
+                .constant_scopes
+                .insert(name.clone(), scope);
             if let Some(kind) = scalars::declared_integer(ty) {
                 self.frames
                     .last_mut()
@@ -770,8 +778,14 @@ impl Machine<'_> {
             }
         }
         if matches!(op, Some(BinOp::AddAssign(_))) {
-            if let Ok(name) = ident(left) {
-                if matches!(self.variable(&name, s)?.value, Value::Text(_)) {
+            let (target, deref) = match left {
+                Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => (&*u.expr, true),
+                _ => (left, false),
+            };
+            if let Ok(name) = ident(target) {
+                if deref == self.reference_param(&name)
+                    && matches!(self.variable(&name, s)?.value, Value::Text(_))
+                {
                     let rhs = if let Expr::Reference(r) = right {
                         &*r.expr
                     } else {
@@ -784,7 +798,12 @@ impl Machine<'_> {
                     };
                     t.push_str(&suffix);
                     let value = self.checked_text(t, s)?;
-                    self.writable_binding(&name, s)?.value = value.clone();
+                    let dst = if deref {
+                        self.writable(&name, s)?
+                    } else {
+                        self.writable_binding(&name, s)?
+                    };
+                    dst.value = value.clone();
                     return self.emit(s, Action::VariableChanged { name, value });
                 }
             }

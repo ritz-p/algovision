@@ -237,6 +237,25 @@ pub(super) fn lower(file: &mut syn::File) -> Result<()> {
             }
         }
     }
+    // All names must be known first, including those from later impl blocks.
+    for item in &mut file.items {
+        let Item::Impl(imp) = item else { continue };
+        let Type::Path(t) = &*imp.self_ty else {
+            continue;
+        };
+        let Some(owner) = t.path.get_ident() else {
+            continue;
+        };
+        if imp.trait_.is_some() || !imp.generics.params.is_empty() {
+            continue;
+        }
+        let mut rewrite = StaticCalls(&calls.functions, owner);
+        for item in &mut imp.items {
+            if let syn::ImplItem::Fn(f) = item {
+                rewrite.visit_block_mut(&mut f.block);
+            }
+        }
+    }
     for (owner, mut f) in functions {
         StaticCalls(&calls.functions, &owner).visit_block_mut(&mut f.block);
         file.items.push(Item::Fn(f));

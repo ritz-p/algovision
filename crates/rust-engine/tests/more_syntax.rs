@@ -221,3 +221,49 @@ fn block_origin() {
     assert_eq!(c[0].len(), 1);
     assert_ne!(c[0], c[1]);
 }
+
+#[test]
+fn nested_constant_scope() {
+    check(
+        r#"const N:usize=9;fn outside()->usize{N} fn main(){const N:usize=3;fn f()->usize{N}println!("{} {}",f(),outside());}"#,
+        "3 9",
+    );
+    check(
+        r#"fn main(){const N:usize=3;fn f()->usize{N} {const N:usize=7;println!("{}",f());}}"#,
+        "3",
+    );
+}
+#[test]
+fn receiver_calls_static() {
+    check(
+        r#"struct S{x:usize}impl S{fn double(n:usize)->usize{n*2}fn run(&self)->usize{Self::double(self.x)}}fn main(){let s=S{x:3};println!("{}",s.run());}"#,
+        "6",
+    );
+}
+#[test]
+fn stepped_range_order() {
+    check(
+        r#"fn main(){for i in (0..6).step_by(2).rev(){println!("{}",i);}}"#,
+        "420",
+    );
+    check(
+        r#"fn main(){for i in ((0..6).rev().step_by(2)){println!("{}",i);}}"#,
+        "531",
+    );
+    check(
+        r#"fn main(){let a=(2..=8).step_by(2).rev().step_by(2).collect::<Vec<_>>();println!("{:?}",a);}"#,
+        "[8, 4]",
+    );
+    assert!(execute("fn main(){for i in (0..0).step_by(0).rev(){} }").is_err());
+}
+#[test]
+fn append_through_ref() {
+    check(
+        r#"fn append(s:&mut String){*s+="!";}fn main(){let mut s=String::from("a");append(&mut s);println!("{}",s);}"#,
+        "a!",
+    );
+    assert!(execute(
+        r#"fn append(s:&String){*s+="!";}fn main(){let s=String::from("a");append(&s);}"#
+    )
+    .is_err());
+}

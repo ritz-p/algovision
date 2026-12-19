@@ -16,6 +16,14 @@ fn ready(e: &Expr, vm: &Machine<'_>, declared_pi: bool) -> Result<bool> {
 }
 
 impl Machine<'_> {
+    pub(super) fn enclosing_constant(&self, name: &str, at: Span) -> Option<&Frame> {
+        let pos = at.byte_range().start;
+        self.frames[..self.base].iter().rev().find(|f| {
+            f.constant_scopes
+                .get(name)
+                .is_some_and(|scope| scope.contains(&pos))
+        })
+    }
     pub(super) fn constant(&self, p: &syn::Path) -> Option<Value> {
         if let Some(id) = p.get_ident() {
             let name = id.to_string();
@@ -24,6 +32,9 @@ impl Machine<'_> {
                 .any(|f| f.vars.contains_key(&name))
             {
                 return None;
+            }
+            if let Some(f) = self.enclosing_constant(&name, id.span()) {
+                return Some(f.vars.get(&name)?.value.clone());
             }
             if let Some(value) = self.constants.get(&name) {
                 return Some(value.clone());
@@ -90,50 +101,59 @@ impl Machine<'_> {
         &mut self,
         e: &Expr,
     ) -> Result<Option<Box<dyn Iterator<Item = i128>>>> {
-        if let Expr::MethodCall(m) = e {
-            if m.method == "step_by" && m.args.len() == 1 {
-                let Some(it) = self.integer_range(&m.receiver)? else {
-                    return Ok(None);
-                };
-                let step = self.index(&m.args[0])?;
-                if step == 0 {
-                    return Err(err(m.span(), "刻み幅は正数です"));
-                }
-                return Ok(Some(Box::new(it.step_by(step))));
-            }
-        }
-        let mut rev = false;
+        let mut adapters = Vec::new();
         let mut cur = e;
         loop {
             match cur {
                 Expr::Paren(p) => cur = &p.expr,
                 Expr::MethodCall(m)
-                    if m.args.is_empty()
-                        && matches!(m.method.to_string().as_str(), "rev" | "into_iter") =>
+                    if (m.args.is_empty() && (m.method == "rev" || m.method == "into_iter"))
+                        || (m.method == "step_by" && m.args.len() == 1) =>
                 {
-                    rev ^= m.method == "rev";
+                    adapters.push(m);
                     cur = &m.receiver;
                 }
                 _ => break,
             }
         }
         let Expr::Range(r) = cur else { return Ok(None) };
-        if let (Some(start), None) = (&r.start, &r.end) {
-            if rev {
-                return Err(err(r.span(), "上限のない範囲を反転できません"));
-            }
-            return Ok(Some(Box::new(self.integer(start)?..=MAX_INT)));
-        }
-        let (Some(start), Some(end)) = (&r.start, &r.end) else {
+        let Some(start) = &r.start else {
             return Err(err(e.span(), "範囲の始点と終点が必要です"));
         };
-        let bounds = self.integer(start)?
-            ..self.integer(end)? + i128::from(matches!(r.limits, syn::RangeLimits::Closed(_)));
-        Ok(Some(if rev {
-            Box::new(bounds.rev())
-        } else {
-            Box::new(bounds)
-        }))
+        let mut first = self.integer(start)?;
+        let end = match &r.end {
+            Some(end) => {
+                self.integer(end)? + i128::from(matches!(r.limits, syn::RangeLimits::Closed(_)))
+            }
+            None => MAX_INT + 1,
+        };
+        let mut count = (end - first).max(0);
+        let mut stride = 1;
+        // Apply adapters inside out. Only scale a stride when two points remain,
+        // so it never exceeds the original range even for repeated large steps.
+        for m in adapters.into_iter().rev() {
+            if m.method == "rev" {
+                if r.end.is_none() {
+                    return Err(err(r.span(), "上限のない範囲を反転できません"));
+                }
+                if count > 0 {
+                    first += (count - 1) * stride;
+                }
+                stride = -stride;
+            } else if m.method == "step_by" {
+                let step = self.index(&m.args[0])? as i128;
+                if step == 0 {
+                    return Err(err(m.span(), "刻み幅は正数です"));
+                }
+                if count > 0 {
+                    count = 1 + (count - 1) / step;
+                }
+                if count > 1 {
+                    stride *= step;
+                }
+            }
+        }
+        Ok(Some(Box::new((0..count).map(move |i| first + i * stride))))
     }
     pub(super) fn range_method(
         &mut self,

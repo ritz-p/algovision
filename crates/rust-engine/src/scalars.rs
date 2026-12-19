@@ -272,7 +272,10 @@ impl Machine<'_> {
                         .find(|f| f.vars.contains_key(&name))
                     {
                         Some(f) => f.integer_types.get(&name).copied(),
-                        None => self.constant_types.get(&name).copied(),
+                        None => match self.enclosing_constant(&name, id.span()) {
+                            Some(f) => f.integer_types.get(&name).copied(),
+                            None => self.constant_types.get(&name).copied(),
+                        },
                     }
                 } else {
                     IntType::named(&p.path.segments.iter().rev().nth(1)?.ident.to_string())

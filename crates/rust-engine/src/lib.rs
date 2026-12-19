@@ -122,6 +122,7 @@ struct Variable {
 }
 #[derive(Default)]
 struct Frame {
+    constant_scopes: HashMap<String, std::ops::Range<usize>>,
     fixed_rows: std::collections::HashSet<String>,
     tuple_types: HashMap<String, Vec<Option<scalars::IntType>>>,
     integer_types: HashMap<String, scalars::IntType>,

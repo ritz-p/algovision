@@ -129,7 +129,10 @@ impl Machine<'_> {
             }
             None => MAX_INT + 1,
         };
-        let mut count = (end - first).max(0);
+        let mut count = end
+            .checked_sub(first)
+            .ok_or_else(|| err(r.span(), "整数の実行範囲を超えました"))?
+            .max(0);
         let mut stride = 1;
         // Apply adapters inside out. Only scale a stride when two points remain,
         // so it never exceeds the original range even for repeated large steps.

@@ -321,3 +321,31 @@ fn cube_equality_respects_inner_dimensions() {
         "false true true",
     );
 }
+
+#[test]
+fn static_method_can_construct_self_literal() {
+    check(
+        r#"struct S{x:usize}impl S{fn value()->usize{let s=Self{x:3};s.x}}fn main(){println!("{}",S::value());}"#,
+        "3",
+    );
+}
+#[test]
+fn radix_conversion_checks_runtime_bounds() {
+    for (ty, number) in [
+        ("i128", "-170141183460469231731687303715884105728"),
+        ("u128", "18446744073709551616"),
+        ("u128", "340282366920938463463374607431768211455"),
+    ] {
+        let src = format!(
+            r#"fn main(){{let n={ty}::from_str_radix("{number}",10).unwrap();for _ in n..0{{break;}}}}"#
+        );
+        assert!(execute(&src)
+            .unwrap_err()
+            .message
+            .contains("整数の実行範囲"));
+    }
+    check(
+        r#"fn main(){println!("{}",u128::from_str_radix("ffffffffffffffff",16).unwrap());}"#,
+        "18446744073709551615",
+    );
+}

@@ -140,6 +140,12 @@ impl Calls {
 }
 struct StaticCalls<'a>(&'a HashMap<String, Ident>, &'a Ident);
 impl VisitMut for StaticCalls<'_> {
+    fn visit_expr_struct_mut(&mut self, e: &mut syn::ExprStruct) {
+        if e.path.is_ident("Self") {
+            e.path = self.1.clone().into();
+        }
+        visit_mut::visit_expr_struct_mut(self, e);
+    }
     fn visit_macro_mut(&mut self, m: &mut syn::Macro) {
         syntax_ext::visit_macro_args(self, m)
     }

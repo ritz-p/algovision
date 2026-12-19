@@ -258,6 +258,7 @@ impl Machine<'_> {
         if let syn::ReturnType::Type(_, ty) = &expr.output {
             frame.return_type = scalars::declared_integer(ty);
             frame.return_error = scalars::error_hint(ty);
+            frame.return_tuple = scalars::tuple_annotation(ty);
         }
         for n in closure.closures.keys() {
             frame
@@ -275,8 +276,12 @@ impl Machine<'_> {
                 None
             };
             let hint = declared.and_then(scalars::binding_hint);
-            let (value, shape) =
-                self.typed_initializer(a, hint.as_deref(), declared.and_then(scalars::error_hint))?;
+            let fields = declared.and_then(scalars::tuple_annotation);
+            let (value, shape) = if let Some(types) = &fields {
+                self.local_tuple(a, Some(types))?
+            } else {
+                self.typed_initializer(a, hint.as_deref(), declared.and_then(scalars::error_hint))?
+            };
             if let Some(ty) = declared
                 .and_then(scalars::declared_integer)
                 .or_else(|| self.number_type(a))
@@ -289,10 +294,7 @@ impl Machine<'_> {
             {
                 frame.error_types.insert(name.clone(), ty);
             }
-            if let Some(fields) = declared
-                .and_then(scalars::tuple_annotation)
-                .or_else(|| self.tuple_widths(a))
-            {
+            if let Some(fields) = fields.or_else(|| self.tuple_widths(a)) {
                 frame.tuple_types.insert(name.clone(), fields);
             }
             let (value, shape) = if let Pat::Type(t) = p {

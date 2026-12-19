@@ -698,8 +698,11 @@ impl Machine<'_> {
                     .get(&name)
                     .copied()
                     .map(scalars::IntType::name);
-                let (v, source) =
-                    self.typed_initializer(e, expected.as_deref(), scalars::error_hint(declared))?;
+                let (v, source) = if let Some(fields) = frame.tuple_types.get(&name) {
+                    self.local_tuple(e, Some(fields))?
+                } else {
+                    self.typed_initializer(e, expected.as_deref(), scalars::error_hint(declared))?
+                };
                 let (v, layout) = checked(kind(&p.ty)?, v, &source, e.span())?;
                 // Plain arrays in existing lessons use copy-on-call semantics.
                 if !matches!(layout, Shape::Plain | Shape::Tuple(_)) {
@@ -761,6 +764,7 @@ impl Machine<'_> {
         let caller_base = self.base;
         self.base = self.frames.len();
         if let ReturnType::Type(_, t) = &f.sig.output {
+            frame.return_tuple = scalars::tuple_annotation(t);
             frame.return_error = scalars::error_hint(t);
             frame.return_type = scalars::binding_hint(t)
                 .as_deref()

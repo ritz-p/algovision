@@ -406,3 +406,20 @@ fn captures_retain_error_and_tuple_widths_after_shadowing() {
         "8 8 8\n16 255\n",
     );
 }
+
+#[test]
+fn tuple_return_and_argument_hints_reach_each_element() {
+    check(
+        r#"fn value()->(u8,){("256".parse().unwrap_or_default(),)}
+    fn pair()->(i8,u16){return ("128".parse().unwrap_or(-1),"256".parse().unwrap_or_default());}
+    fn first(p:(u8,))->u8{p.0}
+    fn main(){
+        let (v,)=value();let (a,b)=pair();
+        let x=first(("256".parse().unwrap_or_default(),));
+        let f=||->(u8,){("256".parse().unwrap_or_default(),)};
+        let (y,)=f();
+        println!("{} {} {} {} {}",v,a.count_ones(),b,x,y);
+    }"#,
+        "0 8 256 0 0\n",
+    );
+}

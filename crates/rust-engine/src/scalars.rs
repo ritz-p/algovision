@@ -152,6 +152,14 @@ impl Machine<'_> {
             _ => None,
         }
     }
+    pub(super) fn return_value(&mut self, e: &Expr) -> Result<(Value, Shape)> {
+        let frame = &self.frames[self.base];
+        if let Some(types) = frame.return_tuple.clone() {
+            return self.local_tuple(e, Some(&types));
+        }
+        let hint = frame.return_type.map(IntType::name);
+        self.typed_initializer(e, hint.as_deref(), frame.return_error)
+    }
     pub(super) fn typed_initializer(
         &mut self,
         e: &Expr,

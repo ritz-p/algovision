@@ -132,6 +132,7 @@ struct Frame {
     return_error: Option<scalars::IntType>,
     expected_error: Option<scalars::IntType>,
     return_type: Option<scalars::IntType>,
+    return_tuple: Option<Vec<Option<scalars::IntType>>>,
     branch_types: HashMap<std::ops::Range<usize>, scalars::IntType>,
     versions: HashMap<String, flow::Writers>,
     // A hidden &mut parameter still owns the value to copy back on return.

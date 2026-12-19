@@ -244,7 +244,7 @@ impl Machine<'_> {
         hint: Option<&str>,
     ) -> Result<Value> {
         if matches!(&*r.expr,Expr::Path(p) if p.path.is_ident("None"))
-            || matches!(&*r.expr,Expr::Call(c) if matches!(&*c.func,Expr::Path(p) if matches!(input::path(&p.path).as_str(),"HashSet::new"|"std::collections::HashSet::new"|"Some")))
+            || matches!(&*r.expr,Expr::Call(c) if matches!(&*c.func,Expr::Path(p) if matches!(input::path(&p.path).as_str(),"HashSet::new"|"std::collections::HashSet::new"|"HashMap::new"|"std::collections::HashMap::new"|"BTreeSet::new"|"std::collections::BTreeSet::new"|"Some")))
         {
             let v = self.typed_value(&r.expr)?;
             let n = self.index(&r.len)?;

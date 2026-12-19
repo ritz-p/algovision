@@ -619,6 +619,45 @@ impl Machine<'_> {
         let s = left.span();
         if op.is_none() {
             self.pending = flow::expression(right);
+            if let Expr::Tuple(t) = left {
+                let types = t
+                    .elems
+                    .iter()
+                    .map(|e| self.number_type(e))
+                    .collect::<Vec<_>>();
+                let (v, kind) = self.local_tuple(right, Some(&types))?;
+                let Value::Array(items) = v else {
+                    return Err(err(s, "整数タプルが必要です"));
+                };
+                if !matches!(kind, Shape::Tuple(_)) || items.len() != t.elems.len() {
+                    return Err(err(s, "タプルの要素数を確認してください"));
+                }
+                let inputs = self.pending.clone();
+                for (i, (dst, x)) in t.elems.iter().zip(items).enumerate() {
+                    if matches!(dst, Expr::Infer(_)) {
+                        continue;
+                    }
+                    let name = ident(dst)?;
+                    let var = self.writable(&name, dst.span())?;
+                    if !matches!(var.value, Value::Int(_)) || var.shape != Shape::Plain {
+                        return Err(err(dst.span(), "整数変数が必要です"));
+                    }
+                    var.value = Value::Int(x);
+                    self.pending = inputs.clone();
+                    if let Some(origins) = inputs.cells.get(i) {
+                        self.pending.inputs.clone_from(origins)
+                    }
+                    self.pending.cells.clear();
+                    self.emit(
+                        dst.span(),
+                        Action::VariableChanged {
+                            name,
+                            value: Value::Int(x),
+                        },
+                    )?;
+                }
+                return Ok(());
+            }
             if let Ok(n) = ident(left) {
                 if !self.reference_param(&n)
                     && matches!(
@@ -965,6 +1004,27 @@ impl Machine<'_> {
         }
     }
     fn method(&mut self, m: &syn::ExprMethodCall) -> Result<()> {
+        if m.method == "for_each" && m.args.len() == 1 {
+            if let (Expr::MethodCall(it), Expr::Closure(c)) = (&*m.receiver, &m.args[0]) {
+                if it.method == "iter_mut" && it.args.is_empty() && c.inputs.len() == 1 {
+                    if c.capture.is_some() || c.asyncness.is_some() {
+                        return Err(err(
+                            c.span(),
+                            "for_each は move と async に対応していません",
+                        ));
+                    }
+                    let body = match &*c.body {
+                        Expr::Block(b) => b.block.clone(),
+                        other => syn::parse_quote!({ #other; }),
+                    };
+                    return self.mutable_items(&it.receiver, &c.inputs[0], &body, false, true);
+                }
+            }
+        }
+        if m.method == "split_off" {
+            self.eval(&Expr::MethodCall(m.clone()))?;
+            return Ok(());
+        }
         if self.window_method(m)?.is_some() || self.composite_method(m)?.is_some() {
             return Ok(());
         }

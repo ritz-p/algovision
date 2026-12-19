@@ -55,6 +55,7 @@ const MAX_INT: i128 = u64::MAX as i128;
 const MIN_INT: i128 = i64::MIN as i128;
 mod btree;
 mod builtins;
+mod mutable_items;
 mod numeric;
 mod scalars;
 type Result<T> = std::result::Result<T, Diagnostic>;

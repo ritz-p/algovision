@@ -262,3 +262,44 @@ fn borrowed_characters_match_literal_payloads() {
         "1 2\n",
     );
 }
+
+#[test]
+fn row_values_use_the_element_width() {
+    check(
+        r#"fn main(){
+let mut rows=vec![vec![0u32]];
+rows[0].insert(0,!0);
+println!("{}",rows[0][0]);
+println!("{}",rows[0].contains(&!0));
+let mut a:Vec<Vec<u8>>=vec![vec![];2];
+a[1].insert(0,!0);
+println!("{}",a[1][0]);
+}"#,
+        "",
+        "4294967295\ntrue\n255\n",
+    );
+}
+
+#[test]
+fn appended_rows_keep_unsigned_width() {
+    check(
+        r#"fn main(){let mut rows=vec![];rows.push(vec![0u32]);rows.push(vec![!0]);println!("{}",rows[1][0]);}"#,
+        "",
+        "4294967295\n",
+    );
+}
+#[test]
+fn emptiness_uses_only_row_bounds() {
+    let events =
+        execute("fn main(){let rows=vec![vec![0;8192]];for _ in 0..100{if rows[0].is_empty(){}}}")
+            .unwrap();
+    assert!(!events
+        .iter()
+        .any(|e| matches!(e.action, Action::ArrayRead { .. })));
+    check(
+        r#"fn main(){let mut rows=vec![vec![];2];rows[1].push(3);println!("{} {}",rows[0].is_empty(),rows[1].is_empty());}"#,
+        "",
+        "true false\n",
+    );
+    assert!(execute("fn main(){let rows=vec![vec![2]];let b=rows[1].is_empty();}").is_err());
+}

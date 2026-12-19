@@ -19,14 +19,23 @@ function ArrayView({ a }: { a: Snapshot }) {
   const [row, start] = useState(0),
     [col, left] = useState(0),
     [mode, setMode] = useState("");
-  const width = a.cols || 12,
-    height = a.plane_rows ?? Math.ceil(a.data.length / width);
-  const planes = height ? a.data.length / (height * width) : 0;
+  const offsets = a.row_offsets;
+  const byRow = !!(a.cols || offsets);
+  const width = offsets
+      ? offsets.reduce(
+          (max, end, i) => (i ? Math.max(max, end - offsets[i - 1]) : max),
+          0,
+        )
+      : a.cols || 12,
+    height = offsets
+      ? offsets.length - 1
+      : (a.plane_rows ?? Math.ceil(a.data.length / width));
+  const planes = a.plane_rows && height ? a.data.length / (height * width) : 0;
   const kind = useMemo(() => guess(a), [a]);
   const view = mode || kind;
   const rows = windowed(a, row, col, plane);
-  const maxRow = Math.max(0, (a.cols ? height : a.data.length) - 1);
-  const page = a.cols ? 10 : 120;
+  const maxRow = Math.max(0, (byRow ? height : a.data.length) - 1);
+  const page = byRow ? 10 : 120;
   function move(n: number) {
     start(Math.max(0, Math.min(n, maxRow)));
   }
@@ -56,9 +65,11 @@ function ArrayView({ a }: { a: Snapshot }) {
         )}
         <span>
           {a.plane_rows ? planes + " × " : ""}
-          {a.cols
-            ? height + " × " + width
-            : a.data.length.toLocaleString() + " 要素"}
+          {offsets
+            ? height + " 行 · " + a.data.length.toLocaleString() + " 要素"
+            : a.cols
+              ? height + " × " + width
+              : a.data.length.toLocaleString() + " 要素"}
         </span>
         {a.cols > 0 && (
           <select
@@ -73,7 +84,7 @@ function ArrayView({ a }: { a: Snapshot }) {
           </select>
         )}
         <label>
-          {a.cols ? "先頭行" : "先頭位置"}{" "}
+          {byRow ? "先頭行" : "先頭位置"}{" "}
           <input
             type="number"
             min={0}
@@ -109,31 +120,44 @@ function ArrayView({ a }: { a: Snapshot }) {
         <table className="scale-grid" data-kind={view}>
           <thead>
             <tr>
-              <th>{a.cols ? "行 / 列" : "添字"}</th>
-              {rows[0]?.map(({ index }, i) => (
-                <th key={index}>{a.cols ? col + i : "+" + i}</th>
-              ))}
+              <th>{byRow ? "行 / 列" : "添字"}</th>
+              {Array.from(
+                { length: Math.max(0, ...rows.map((cells) => cells.length)) },
+                (_, i) => (
+                  <th key={i}>{byRow ? col + i : "+" + i}</th>
+                ),
+              )}
             </tr>
           </thead>
           <tbody>
             {rows.map((cells, r) => (
               <tr key={r}>
-                <th>{a.cols ? row + r : row + r * width}</th>
+                <th>{byRow ? row + r : row + r * width}</th>
                 {cells.map(({ index, value }) => {
-                  const display = a.chars ? charText(value) : value;
+                  const display = a.bools
+                    ? String(Boolean(value))
+                    : a.chars
+                      ? charText(value)
+                      : value;
                   return (
                     <td
                       key={index}
                       title={
                         a.name +
                         (a.plane_rows ? "[" + plane + "]" : "") +
-                        (a.cols
+                        (offsets
                           ? "[" +
-                            (Math.floor(index / width) % height) +
+                            (row + r) +
                             "][" +
-                            (index % width) +
+                            (index - offsets[row + r]) +
                             "]"
-                          : "[" + index + "]") +
+                          : a.cols
+                            ? "[" +
+                              (Math.floor(index / width) % height) +
+                              "][" +
+                              (index % width) +
+                              "]"
+                            : "[" + index + "]") +
                         " = " +
                         display
                       }

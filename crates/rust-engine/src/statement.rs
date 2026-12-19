@@ -291,7 +291,7 @@ impl Machine<'_> {
                             if let Pat::Tuple(pattern) = &t.elems[0] {
                                 let (value, kind) = self.initializer(&init.expr)?;
                                 if matches!(value, Value::Composite(_)) {
-                                    let peek = matches!(&*init.expr,Expr::MethodCall(u) if matches!(&*u.receiver,Expr::MethodCall(pop) if pop.method=="peek"));
+                                    let peek = kind == Shape::Reference;
                                     let borrowed = matches!(&*init.expr,Expr::MethodCall(u) if matches!(&*u.receiver,Expr::MethodCall(pop) if ident(&pop.receiver).is_ok_and(|n|self.variable(&n,s).is_ok_and(|v|v.shape==Shape::MinRefChars))));
                                     if (peek || borrowed) && pattern.elems.len() == 2 {
                                         let Value::Composite(c) = value else {
@@ -560,6 +560,7 @@ impl Machine<'_> {
                             },
                         )?;
                         let Some(x) = v else { break };
+                        let outer = self.guard.replace(self.events.len());
                         self.emit(s, Action::LoopIteration)?;
                         let value = match k {
                             Shape::CharOption => eval::character(x, s)?,
@@ -569,6 +570,9 @@ impl Machine<'_> {
                         self.push_binding(pat, value)?;
                         self.block(&w.body, false)?;
                         self.leave_binding(s)?;
+                        if self.returning.is_none() {
+                            self.guard = outer;
+                        }
                         if self.end_iteration() {
                             break;
                         }
@@ -891,6 +895,9 @@ impl Machine<'_> {
                     && self.segment_name(&i.expr).is_some()
                     && matches!(value, Value::Array(_))
                 {
+                    if matches!(&value,Value::Array(a) if !a.is_empty()) {
+                        self.infer_empty_row(&n, &rhs_shape, s)?;
+                    }
                     if self.row_kind(&n, s)? != rhs_shape
                         && !(rhs_shape == Shape::Plain
                             && matches!(&value,Value::Array(a) if a.is_empty()))
@@ -1211,6 +1218,9 @@ impl Machine<'_> {
         }
     }
     fn method(&mut self, m: &syn::ExprMethodCall) -> Result<()> {
+        if self.range_step(m, None)?.is_some() {
+            return Ok(());
+        }
         if m.method == "union" && self.union_method(m)?.is_some() {
             return Ok(());
         }
@@ -1291,11 +1301,12 @@ impl Machine<'_> {
             return self.sort_rows(&name, s);
         }
         if m.method == "push" && m.args.len() == 1 && matches!(shape, Shape::Segments(..)) {
-            let (v, k) = self.initializer(&m.args[0])?;
+            let hint = self.element_hint(&name, &m.args[0]);
+            let (v, k) = self.initializer_with_hint(&m.args[0], hint.as_deref())?;
             let Value::Array(row) = v else {
                 return Err(err(s, "配列の行が必要です"));
             };
-            return self.append_row(&name, row, k, s);
+            return self.append_row(&name, row, k, &m.args[0], s);
         }
         let tuple_push = m.method == "push"
             && m.args.len() == 1
@@ -1398,7 +1409,7 @@ impl Machine<'_> {
                         kind,
                         Shape::Plain | Shape::Chars | Shape::Bools | Shape::Reference
                     ) {
-                        return self.append_row(&name, row, kind, s);
+                        return self.append_row(&name, row, kind, arg, s);
                     }
                     let item = composite::normalize_item(Value::Array(row), &kind);
                     if matches!(item, Value::Composite(_)) {

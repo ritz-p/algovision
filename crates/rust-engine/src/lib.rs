@@ -393,6 +393,8 @@ impl Machine<'_> {
                         kind.sequence_tag().map(String::from)
                     }
                     Shape::MinPairs => Some("minPairs".into()),
+                    Shape::FirstReverse => Some("firstReversePairs".into()),
+                    Shape::MinChars | Shape::MinRefChars => Some("minCharPairs".into()),
                     Shape::Segments(RowKind::Weighted, _) => Some("weighted".into()),
                     Shape::Segments(RowKind::Bools, _) => Some("boolRows".into()),
                     Shape::Segments(RowKind::Chars, _) => Some("charRows".into()),

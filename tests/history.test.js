@@ -309,3 +309,13 @@ it("三次元の真偽値とソートした文字列の型を復元する", () =
   expect(v.type).toBe("Vec<String>");
   expect(variableText(v)).toBe('["a", "b"]');
 });
+
+it("矩形から可変長になっても直前の列数で表示する", () => {
+  const events = execute(
+    "fn main(){let mut rows=vec![vec![1,2],vec![3,4]];rows[0].pop();}",
+  );
+  const h = new History(events);
+  const after = h.at(events.length).vars[0];
+  expect(variableText(after)).toBe("[[1], [3, 4]]");
+  expect(previousText(after)).toBe("[[1, 2], [3, 4]]");
+});

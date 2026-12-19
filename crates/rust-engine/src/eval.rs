@@ -191,7 +191,29 @@ impl Machine<'_> {
                 return numeric::float_math(&b.op, *a, *c, s);
             }
         }
+        let empty_outer = |v: &Value, shape: &Shape| match (v, shape) {
+            (Value::Array(_), Shape::Segments(_, offsets)) => offsets.len() == 1,
+            (Value::Array(data), Shape::Plain) | (Value::Matrix { data, .. }, _) => data.is_empty(),
+            _ => false,
+        };
         let (a, c) = match (&lhs, &rhs) {
+            (Value::Matrix { .. } | Value::Array(_), Value::Matrix { .. } | Value::Array(_))
+                if matches!(b.op, B::Eq(_) | B::Ne(_))
+                    && (empty_outer(&lhs, &lhs_shape) || empty_outer(&rhs, &rhs_shape)) =>
+            {
+                (
+                    i128::from(empty_outer(&lhs, &lhs_shape) != empty_outer(&rhs, &rhs_shape)),
+                    0,
+                )
+            }
+            (Value::Matrix { data: a, .. }, Value::Matrix { data: other, .. })
+                if matches!(b.op, B::Eq(_) | B::Ne(_))
+                    && matches!(lhs_shape, Shape::Cube(..))
+                    && matches!(rhs_shape, Shape::Cube(..)) =>
+            {
+                // A plane's flattened width alone cannot distinguish 1x2 from 2x1.
+                (i128::from(a != other || lhs_shape != rhs_shape), 0)
+            }
             (Value::Matrix { .. }, Value::Matrix { .. })
             | (Value::Matrix { .. }, Value::Array(_))
             | (Value::Array(_), Value::Matrix { .. })
@@ -466,22 +488,29 @@ impl Machine<'_> {
             return Ok(v);
         }
         if let Expr::MethodCall(m) = e {
-            if matches!(m.method.to_string().as_str(), "peek" | "pop")
-                && ident(&m.receiver).is_ok_and(|n| {
-                    self.variable(&n, m.span())
-                        .is_ok_and(|v| v.shape == Shape::MinScalar)
-                })
-            {
-                if let Some(out) = shape {
-                    *out = if m.method == "peek" {
-                        Shape::RefOption
-                    } else {
-                        Shape::Plain
-                    };
+            if m.method == "peek" || m.method == "pop" {
+                let kind = ident(&m.receiver).ok().and_then(|n| {
+                    let v = self.variable(&n, m.span()).ok()?;
+                    match (&v.shape, m.method == "peek") {
+                        (Shape::MinScalar, false) => Some(Shape::Plain),
+                        (Shape::MinPairs | Shape::FirstReverse, true) => {
+                            Some(Shape::RefTupleOption(2))
+                        }
+                        (
+                            Shape::MinScalar | Shape::MinChars | Shape::MinRefChars | Shape::Heap,
+                            true,
+                        ) => Some(Shape::RefOption),
+                        _ => None,
+                    }
+                });
+                if let Some(kind) = kind {
+                    if let Some(out) = shape {
+                        *out = kind;
+                    }
+                    return self
+                        .container_method(m, false)?
+                        .ok_or_else(|| err(m.span(), "値がありません"));
                 }
-                return self
-                    .container_method(m, false)?
-                    .ok_or_else(|| err(m.span(), "値がありません"));
             }
             if let Some(v) = self.case_method(m, hint, shape.as_deref_mut())? {
                 return Ok(v);
@@ -569,7 +598,7 @@ impl Machine<'_> {
 
             if (m.method == "copied" || m.method == "cloned")
                 && m.args.is_empty()
-                && (matches!(&*m.receiver,Expr::MethodCall(c) if self.is_sequence_get(c) || c.method=="first" || c.method=="last" || c.method=="front" || c.method=="back")
+                && (matches!(&*m.receiver,Expr::MethodCall(c) if self.is_sequence_get(c) || c.method=="first" || c.method=="last" || c.method=="front" || c.method=="back" || c.method=="peek")
                     || ident(&m.receiver).is_ok_and(|n| {
                         self.variable(&n, m.span()).is_ok_and(|v| {
                             v.shape.borrowed_option() || matches!(v.shape, Shape::RefTupleOption(_))
@@ -644,7 +673,7 @@ impl Machine<'_> {
                         "clone" if matches!(&*m.receiver, Expr::Path(_)) => {
                             match &self.variable(&ident(&m.receiver)?, m.span())?.shape {
                                 kind @ (Shape::RefOption
-                                | Shape::NestedOrdered
+                                | Shape::NestedOrdered(_)
                                 | Shape::Vacant(_)) => kind.clone(),
                                 _ => composite::item_kind(&value),
                             }
@@ -1028,7 +1057,8 @@ impl Machine<'_> {
             {
                 let inferred = self.number_type(e).map(scalars::IntType::name);
                 let width = hint.or(inferred.as_deref());
-                let left = int(self.eval_with_hint(&m.receiver, width)?, m.receiver.span())?;
+                let (receiver, receiver_shape) = self.eval_shaped_with_hint(&m.receiver, width)?;
+                let left = int(receiver, m.receiver.span())?;
                 let first = self.events.len();
                 let arg = if let Expr::Reference(r) = &m.args[0] {
                     &*r.expr
@@ -1036,10 +1066,7 @@ impl Machine<'_> {
                     &m.args[0]
                 };
                 let right = int(self.eval_with_hint(arg, width)?, arg.span())?;
-                if ident(&m.receiver).is_ok_and(|n| {
-                    self.variable(&n, s)
-                        .is_ok_and(|v| v.shape == Shape::Reference)
-                }) {
+                if receiver_shape == Shape::Reference {
                     if let Some(out) = shape {
                         *out = Shape::Reference
                     }

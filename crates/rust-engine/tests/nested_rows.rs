@@ -206,3 +206,238 @@ fn append_rectangular_and_sort_origins() {
         Some(1)
     );
 }
+
+#[test]
+fn copying_a_row_preserves_only_its_own_cell_origins() {
+    for op in ["clone", "to_vec"] {
+        let events=execute(&format!("fn main(){{let mut rows=vec![];rows.push(vec![8]);rows.push(vec![1,2]);let copy=rows[1].{op}();}}")).unwrap();
+        let copy = events
+            .iter()
+            .find(|e| matches!(&e.action,Action::ArrayCreated{name,..} if name=="copy"))
+            .unwrap();
+        let cells = &copy.flow.as_ref().unwrap().data.cells;
+        assert_eq!(
+            cells
+                .iter()
+                .map(|c| c.iter().map(|v| v.index).collect::<Vec<_>>())
+                .collect::<Vec<_>>(),
+            [vec![Some(1)], vec![Some(2)]],
+            "{op}"
+        );
+    }
+}
+
+#[test]
+fn pop_result_depends_on_removed_cell() {
+    for init in ["vec![vec![1,2]]", "vec![];rows.push(vec![1,2])"] {
+        let events = execute(&format!(
+            "fn main(){{let mut rows={init};let last=rows[0].pop().unwrap();}}"
+        ))
+        .unwrap();
+        let last = events
+            .iter()
+            .find(|e| matches!(&e.action,Action::VariableDeclared{name,..} if name=="last"))
+            .unwrap();
+        let flow = &last.flow.as_ref().unwrap().data;
+        assert_eq!(
+            flow.inputs.iter().map(|v| v.index).collect::<Vec<_>>(),
+            [Some(1)]
+        );
+        assert!(flow.cells.is_empty());
+    }
+}
+#[test]
+fn first_insert_sets_empty_row_type() {
+    check(
+        r#"fn main(){let mut rows=vec![vec![];2];rows[0].insert(0,true);println!("{}",rows[0][0]);let mut a=vec![vec![];2];a[1].insert(0,'猫');println!("{}",a[1][0]);}"#,
+        "true猫",
+    );
+    assert!(
+        execute("fn main(){let mut a=vec![vec![];2];a[0].insert(0,1);a[1].insert(0,true);}")
+            .is_err()
+    );
+}
+
+#[test]
+fn first_nonempty_assignment_sets_row_type() {
+    check(
+        r#"fn main(){let mut rows=vec![vec![];2];rows[0]=vec![true];rows[1].insert(0,false);println!("{} {}",rows[0][0],rows[1][0]);let mut chars=vec![vec![];2];chars[1]=vec!['あ'];chars[0].push('文');println!("{}{}",chars[0][0],chars[1][0]);}"#,
+        "true false文あ",
+    );
+    for src in [
+        "fn main(){let mut v=vec![vec![];2];v[0]=vec![1];v[1]=vec![true];}",
+        "fn main(){let mut v=vec![vec![];2];v[0]=vec![true];v[1]=vec!['x'];}",
+        "fn main(){let mut v:Vec<Vec<u32>>=vec![vec![];2];v[0]=vec![true];}",
+    ] {
+        assert!(execute(src).is_err(), "{src}");
+    }
+}
+
+#[test]
+fn row_contains_records_scalar_dependencies() {
+    for init in ["vec![vec![1,2,3]]", "vec![];rows.push(vec![1,2,3])"] {
+        let events = execute(&format!(
+            "fn main(){{let mut rows={init};let needle=2;let found=rows[0].contains(&needle);}}"
+        ))
+        .unwrap();
+        let found = events
+            .iter()
+            .find(|e| matches!(&e.action, Action::VariableDeclared{name,..} if name=="found"))
+            .unwrap();
+        let flow = &found.flow.as_ref().unwrap().data;
+        let reads: Vec<_> = flow
+            .inputs
+            .iter()
+            .filter_map(|v| {
+                events.iter().find_map(|e| match &e.action {
+                    Action::ArrayRead { name, index, .. } if e.step == v.step && name == "rows" => {
+                        Some(*index)
+                    }
+                    _ => None,
+                })
+            })
+            .collect();
+        assert_eq!(reads, [0, 1]);
+        assert!(flow.cells.is_empty());
+        assert!(flow
+            .inputs
+            .iter()
+            .any(|v| events.iter().any(|e| e.step == v.step
+                && matches!(&e.action,Action::VariableDeclared{name,..} if name=="needle"))));
+    }
+}
+
+#[test]
+fn named_row_append_keeps_separate_origins() {
+    for init in ["vec![]", "vec![vec![];1]"] {
+        let events = execute(&format!(
+            "fn main(){{let mut rows={init};let mut row=vec![1,2];row[1]=3;rows.push(row);}}"
+        ))
+        .unwrap();
+        let original = events
+            .iter()
+            .find(|e| matches!(&e.action,Action::ArrayCreated{name,..} if name=="row"))
+            .unwrap();
+        let write = events
+            .iter()
+            .find(|e| matches!(&e.action,Action::ArrayWrite{name,..} if name=="row"))
+            .unwrap();
+        let change = events
+            .iter()
+            .find(|e| matches!(&e.action,Action::VariableChanged{name,..} if name=="rows"))
+            .unwrap();
+        let cells = &change.flow.as_ref().unwrap().data.cells;
+        assert_eq!(
+            (cells[0][0].step, cells[1][0].step),
+            (original.step, write.step)
+        );
+    }
+}
+#[test]
+fn row_pop_loop_guards_only_its_body() {
+    let events = execute(
+        "fn main(){let mut rows=vec![vec![1]];while let Some(x)=rows[0].pop(){let y=1;}let z=0;}",
+    )
+    .unwrap();
+    let guard = events
+        .iter()
+        .find(|e| matches!(e.action, Action::ConditionEvaluated { result: true }))
+        .unwrap()
+        .step;
+    let dependency = |n: &str| {
+        events
+            .iter()
+            .find(|e| matches!(&e.action,Action::VariableDeclared{name,..} if name==n))
+            .unwrap()
+            .flow
+            .as_ref()
+            .unwrap()
+            .guard
+    };
+    assert_eq!(dependency("y"), Some(guard));
+    assert_eq!(dependency("z"), None);
+}
+#[test]
+fn light_profile_keeps_resized_rows() {
+    let report = rust_engine::run_profile(
+        "fn main(){let mut rows=vec![vec![1,2],vec![3,4]];rows[0].pop();for _ in 0..300{let n=1;}rows[0].pop();}",
+        "",
+        rust_engine::Config {
+            light: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let a = report.arrays.iter().find(|a| a.name == "rows").unwrap();
+    assert_eq!(a.data, [3, 4]);
+    assert_eq!(a.row_offsets.as_deref(), Some(&[0, 0, 2][..]));
+    assert!(report
+        .checkpoints
+        .iter()
+        .flat_map(|c| &c.arrays)
+        .any(|a| a.name == "rows" && a.row_offsets.as_deref() == Some(&[0, 1, 3][..])));
+}
+
+#[test]
+fn light_profile_keeps_char_and_bool_rows() {
+    let report=rust_engine::run_profile("fn main(){let mut flags=vec![vec![];2];flags[0]=vec![true];let mut letters=vec![vec![];2];letters[1].insert(0,'猫');}","",rust_engine::Config{light:true,..Default::default()}).unwrap();
+    let flags = report.arrays.iter().find(|a| a.name == "flags").unwrap();
+    let letters = report.arrays.iter().find(|a| a.name == "letters").unwrap();
+    assert!(flags.bools && letters.chars);
+    assert_eq!(flags.row_offsets.as_deref(), Some(&[0, 1, 1][..]));
+    assert_eq!(letters.row_offsets.as_deref(), Some(&[0, 0, 1][..]));
+}
+
+#[test]
+fn row_count_links_collection_without_reading_cells() {
+    for init in ["vec![vec![1,2]]", "vec![vec![];2]"] {
+        let events = execute(&format!(
+            "fn main(){{let rows={init};let n=rows[0].iter().count();}}"
+        ))
+        .unwrap();
+        let created = events
+            .iter()
+            .find(|e| matches!(&e.action,Action::ArrayCreated{name,..} if name=="rows"))
+            .unwrap();
+        let count = events
+            .iter()
+            .find(|e| matches!(&e.action,Action::VariableDeclared{name,..} if name=="n"))
+            .unwrap();
+        assert!(count
+            .flow
+            .as_ref()
+            .unwrap()
+            .data
+            .inputs
+            .iter()
+            .any(|o| o.step == created.step && o.index.is_none()));
+        assert!(!events
+            .iter()
+            .any(|e| matches!(e.action, Action::ArrayRead { .. })));
+    }
+}
+
+#[test]
+fn inserted_cell_only_depends_on_its_value() {
+    for init in ["vec![vec![0;32]]", "vec![];rows.push(vec![0;32])"] {
+        let events = execute(&format!(
+            "fn main(){{let mut rows={init};let n=99;let pos=1;rows[0].insert(pos,n);}}"
+        ))
+        .unwrap();
+        let n = events
+            .iter()
+            .find(|e| matches!(&e.action,Action::VariableDeclared{name,..} if name=="n"))
+            .unwrap();
+        let change = events
+            .iter()
+            .rev()
+            .find(|e| matches!(&e.action,Action::VariableChanged{name,..} if name=="rows"))
+            .unwrap();
+        let cells = &change.flow.as_ref().unwrap().data.cells;
+        assert_eq!(
+            cells[1].iter().map(|o| o.step).collect::<Vec<_>>(),
+            [n.step]
+        );
+        assert_eq!((cells[0][0].index, cells[2][0].index), (Some(0), Some(1)));
+    }
+}

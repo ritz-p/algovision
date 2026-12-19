@@ -1,4 +1,4 @@
-import { minPairHeap, type Event } from "../playback/types";
+import { minPairHeap, numericPairHeap, type Event } from "../playback/types";
 import type { InputGraph } from "./inputGraph";
 import { reads } from "../explore/explain";
 import { trackBindings } from "./traceMaps";
@@ -80,7 +80,7 @@ export function searchPath(
       }
     }
     if (e.kind === "VariableChanged" && Array.isArray(e.value)) {
-      if (e.layout === "minPairs") {
+      if (numericPairHeap(e.layout)) {
         const old = buffer.get(e.name);
         if (old && old.length > e.value.length) {
           const vertex = old[1] - offset,

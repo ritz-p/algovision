@@ -22,7 +22,8 @@ impl Machine<'_> {
             return Ok(None);
         };
         if !matches!(unparen(start),Expr::Lit(l) if matches!(l.lit,syn::Lit::Char(_)))
-            && !ident(start).is_ok_and(|n| {
+            && !matches!(unparen(start),Expr::Path(p) if matches!(self.constant(&p.path),Some(Value::Character(_))))
+            && !ident(unparen(start)).is_ok_and(|n| {
                 self.variable(&n, start.span())
                     .is_ok_and(|v| matches!(v.value, Value::Character(_)))
             })
@@ -95,11 +96,8 @@ impl Machine<'_> {
         let Value::Text(t) = value else {
             return Err(err(s, "文字列が必要です"));
         };
-        let (lo, hi) = target.unwrap().limits();
-        let n = i128::from_str_radix(&t, radix as u32)
-            .ok()
-            .filter(|x| (lo..=hi).contains(x) && !(lo == 0 && t.starts_with('-')));
-        Ok(Some(Value::Outcome(n.ok_or(0))))
+        let parsed = target.unwrap().parse_radix(&t, radix as u32, s)?;
+        Ok(Some(Value::Outcome(parsed.ok_or(0))))
     }
     pub(super) fn case_method(
         &mut self,

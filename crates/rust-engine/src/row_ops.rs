@@ -32,11 +32,37 @@ impl Machine<'_> {
                 || ident(r).is_ok_and(|n| self.variable(&n, r.span()).is_ok_and(|v| v.fixed))
         })
     }
+    // vec![vec![]; n] starts with numeric storage but no inferred cell type.
+    pub(super) fn infer_empty_row(&mut self, name: &str, shape: &Shape, s: Span) -> Result<()> {
+        let inferred = match shape {
+            Shape::Bools => RowKind::Bools,
+            Shape::Chars => RowKind::Chars,
+            _ => return Ok(()),
+        };
+        if self.frames[self.base..]
+            .iter()
+            .rev()
+            .find(|f| f.vars.contains_key(name))
+            .is_some_and(|f| f.integer_types.contains_key(name))
+        {
+            return Ok(());
+        }
+        let v = self.writable(name, s)?;
+        if let (Shape::Segments(kind @ RowKind::Numbers, _), Value::Array(all)) =
+            (&mut v.shape, &v.value)
+        {
+            if all.is_empty() {
+                *kind = inferred;
+            }
+        }
+        Ok(())
+    }
     pub(super) fn append_row(
         &mut self,
         name: &str,
         row: Vec<i128>,
         shape: Shape,
+        source: &Expr,
         s: Span,
     ) -> Result<()> {
         let mut next = match shape {
@@ -47,6 +73,9 @@ impl Machine<'_> {
         };
         let cap = self.array_limit();
         if self.profile.is_none() {
+            if let Some(path) = flow::binding_source(source) {
+                self.capture_row(&ident(path)?);
+            }
             let mut appended = std::mem::take(&mut self.pending.cells);
             if appended.len() != row.len() {
                 appended = vec![self.pending.inputs.clone(); row.len()]
@@ -54,6 +83,7 @@ impl Machine<'_> {
             self.capture_row(name);
             self.pending.cells.extend(appended);
         }
+        self.infer_empty_row(name, &shape, s)?;
         let v = self.writable(name, s)?;
         if v.fixed {
             return Err(err(s, "固定長配列の行は追加できません"));
@@ -78,9 +108,6 @@ impl Machine<'_> {
         else {
             return Err(err(s, "可変長の行が必要です"));
         };
-        if data.is_empty() && *kind == RowKind::Numbers {
-            *kind = next
-        }
         if row.is_empty()
             && shape == Shape::Plain
             && matches!(*kind, RowKind::Chars | RowKind::Bools)
@@ -214,25 +241,48 @@ impl Machine<'_> {
             return Ok(None);
         }
         let i = self.index(&r.index)?;
-        let kind = self.row_kind(&name, s)?;
-        let Value::Array(mut data) = self.read_segment(&name, i, s)? else {
-            return Ok(None);
-        };
-        if self.profile.is_none()
-            && !matches!(op.as_str(), "clone" | "to_vec" | "is_empty" | "contains")
-        {
-            let (range, _) = self.row_bounds(&name, i, s)?;
-            self.capture_row(&name);
-            if let Some(cells) = self.pending.cells.get(range) {
-                self.pending.cells = cells.to_vec();
-            }
+        if op == "is_empty" && call.args.is_empty() {
+            let empty = self.row_bounds(&name, i, s)?.0.is_empty();
+            self.note(&name, None);
+            return Ok(Some(Value::Bool(empty)));
         }
-        let cell = |v: Value| match (&kind, v) {
+        let mut kind = self.row_kind(&name, s)?;
+        let cell = |kind: &Shape, v: Value| match (kind, v) {
             (Shape::Chars, Value::Character(c)) => Ok(c as i128),
             (Shape::Bools, Value::Bool(b)) => Ok(i128::from(b)),
             (Shape::Plain, Value::Int(x)) => Ok(x),
             _ => Err(err(s, "行の要素型が一致しません")),
         };
+        if op == "contains" && call.args.len() == 1 {
+            // Read only the cells actually searched. The scalar consumes their
+            // origins directly, rather than inheriting a copy's per-cell map.
+            let (range, _) = self.row_bounds(&name, i, s)?;
+            let arg = composite::inner(&call.args[0]);
+            let hint = self.element_hint(&name, arg);
+            let needle = cell(&kind, self.eval_with_hint(arg, hint.as_deref())?)?;
+            if range.is_empty() {
+                self.note(&name, None);
+            }
+            for index in range {
+                if self.iter_read(&name, index, s)? == needle {
+                    return Ok(Some(Value::Bool(true)));
+                }
+            }
+            return Ok(Some(Value::Bool(false)));
+        }
+        // A pop has two outputs: the new row and the removed scalar.
+        let mut popped = (op == "pop").then(|| std::mem::take(&mut self.pending));
+        let Value::Array(mut data) = self.read_segment(&name, i, s)? else {
+            return Ok(None);
+        };
+        // tuple_row already captured rectangular copies. Segmented copies need
+        // just this row's writer indices, even if the aggregate inputs were capped.
+        let rectangular_copy = matches!(op.as_str(), "clone" | "to_vec")
+            && matches!(self.variable(&name, s)?.value, Value::Matrix { .. });
+        if self.profile.is_none() && !rectangular_copy {
+            let (range, _) = self.row_bounds(&name, i, s)?;
+            self.capture_row_range(&name, range);
+        }
         let mut result = Value::Optional(None);
         match (op.as_str(), call.args.len()) {
             ("clone" | "to_vec", 0) => {
@@ -241,15 +291,13 @@ impl Machine<'_> {
                 }
                 return Ok(Some(Value::Array(data)));
             }
-            ("is_empty", 0) => return Ok(Some(Value::Bool(data.is_empty()))),
-            ("contains", 1) => {
-                return Ok(Some(Value::Bool(
-                    data.contains(&cell(self.eval(composite::inner(&call.args[0]))?)?),
-                )))
-            }
             ("pop", 0) => {
                 let value = data.pop();
-                self.pending.cells.pop();
+                if let (Some(out), Some(origins)) = (&mut popped, self.pending.cells.pop()) {
+                    for origin in origins {
+                        flow::add_input(&mut out.inputs, &mut out.partial, origin);
+                    }
+                }
                 if unwrap {
                     let x = value.ok_or_else(|| err(s, "空の行から取り出せません"))?;
                     result = match kind {
@@ -274,9 +322,23 @@ impl Machine<'_> {
                     return Err(err(s, "行の挿入位置が範囲外です"));
                 }
                 let mut cells = std::mem::take(&mut self.pending.cells);
-                data.insert(j, cell(self.eval(&call.args[1])?)?);
+                let hint = self.element_hint(&name, &call.args[1]);
+                // The existing row and the insertion index may already have
+                // exhausted the aggregate input budget. Capture this cell separately.
+                let (item, source) =
+                    self.address_inputs(|vm| vm.eval_with_hint(&call.args[1], hint.as_deref()))?;
+                if kind == Shape::Plain && data.is_empty() {
+                    let inferred = match item {
+                        Value::Bool(_) => Shape::Bools,
+                        Value::Character(_) => Shape::Chars,
+                        _ => Shape::Plain,
+                    };
+                    self.infer_empty_row(&name, &inferred, s)?;
+                    kind = self.row_kind(&name, s)?;
+                }
+                data.insert(j, cell(&kind, item)?);
                 if j <= cells.len() {
-                    cells.insert(j, self.pending.inputs.clone());
+                    cells.insert(j, source.inputs);
                 }
                 self.pending.cells = cells;
             }
@@ -324,6 +386,9 @@ impl Machine<'_> {
             _ => return Err(err(s, "行の操作の引数を確認してください")),
         }
         self.replace_row(&name, i, data, s)?;
+        if let Some(out) = popped {
+            self.pending = out;
+        }
         Ok(Some(result))
     }
     pub(super) fn sort_rows(&mut self, name: &str, s: Span) -> Result<()> {

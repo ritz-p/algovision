@@ -163,6 +163,10 @@ impl Machine<'_> {
                         .as_ref()
                         .filter(|i| i.diverge.is_none())
                         .ok_or_else(|| err(s, "未対応: let には初期値を指定してください"))?;
+                    if matches!(l.pat, Pat::Wild(_)) {
+                        self.initializer(&init.expr)?;
+                        continue;
+                    }
                     if matches!(&*init.expr,Expr::MethodCall(m) if m.method=="windows") {
                         if let Some(w) = self.window_source(&init.expr)? {
                             let (name, _) = binding(&l.pat)?;
@@ -821,7 +825,7 @@ impl Machine<'_> {
         }
     }
     fn method(&mut self, m: &syn::ExprMethodCall) -> Result<()> {
-        if self.composite_method(m)?.is_some() {
+        if self.window_method(m)?.is_some() || self.composite_method(m)?.is_some() {
             return Ok(());
         }
         if let Some(call) = self.record_call(m) {

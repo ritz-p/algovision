@@ -162,3 +162,15 @@ fn named_missing_strings() {
         "0 b\n",
     );
 }
+
+#[test]
+fn discarded_window_results_keep_cursor() {
+    check(
+        r#"fn main(){
+ let a=vec![1,2,3,4];let mut win=a.windows(2);
+ win.any(|w|w[0]==1);let _=win.all(|w|w[0]==1);
+ println!("{}",win.count());
+ }"#,
+        "1\n",
+    );
+}

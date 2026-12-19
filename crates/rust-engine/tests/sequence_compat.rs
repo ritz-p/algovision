@@ -174,3 +174,28 @@ fn discarded_window_results_keep_cursor() {
         "1\n",
     );
 }
+
+#[test]
+fn present_and_missing_borrowed_elements() {
+    check(
+        r#"fn main(){
+ let v=vec![String::from("a")];
+ let mut p=v.get(0);p=v.get(9);
+ println!("{} {}",p.is_none(),p.cloned().unwrap_or_default().len());
+ p=v.first();println!("{}",p.cloned().unwrap());
+ p=None;println!("{}",p.cloned().unwrap_or_default().len());
+}"#,
+        "true 0\na\n0\n",
+    );
+}
+#[test]
+fn window_ignored_parameters() {
+    check(
+        r#"fn main(){
+ let a=vec![1,2,3];let t=a.windows(2).any(|_|true);
+ let n=a.windows(2).map(|_|1).sum::<i32>();
+ println!("{} {}",t,n);
+ }"#,
+        "true 2\n",
+    );
+}

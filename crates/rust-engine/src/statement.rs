@@ -786,12 +786,48 @@ impl Machine<'_> {
             {
                 var.shape = rhs_shape.clone();
             }
+            // Some(&T) is a tagged composite while None uses the scalar option
+            // representation. Keep a default for T even for an explicit None.
+            let mut ref_option = false;
+            if matches!(var.shape, Shape::RefOption | Shape::RefVacant(_)) {
+                let payload = |v: &Value, kind: &Shape| -> Option<Box<Value>> {
+                    if let Shape::RefVacant(default) = kind {
+                        return Some(default.clone());
+                    }
+                    if matches!(v,Value::Composite(c) if c.form==Form::Some) {
+                        if let Shape::Vacant(default) = composite::vacant_shape(v, kind) {
+                            return Some(default);
+                        }
+                    }
+                    None
+                };
+                let prev = payload(&var.value, &var.shape);
+                let next = payload(&value, &rhs_shape);
+                if matches!((&prev,&next),(Some(a),Some(b)) if !composite::same_kind(a,b)) {
+                    return Err(err(s, "Option の要素型が異なります"));
+                }
+                if let Some(default) = next.or(prev) {
+                    if matches!(value, Value::Optional(Some(_)))
+                        || matches!(var.value, Value::Optional(Some(_)))
+                    {
+                        return Err(err(s, "Option の要素型が異なります"));
+                    }
+                    ref_option = true;
+                    var.shape = if matches!(value, Value::Optional(None)) {
+                        Shape::RefVacant(default)
+                    } else {
+                        Shape::RefOption
+                    };
+                }
+            }
             let tuple_option = matches!(
                 (&var.value, &value),
                 (Value::SomeTuple(_), Value::Optional(None))
                     | (Value::Optional(None), Value::SomeTuple(_))
             );
-            if !tuple_option && std::mem::discriminant(&var.value) != std::mem::discriminant(&value)
+            if !tuple_option
+                && !ref_option
+                && std::mem::discriminant(&var.value) != std::mem::discriminant(&value)
             {
                 return Err(err(s, "代入する値の型が異なります"));
             }

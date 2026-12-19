@@ -509,7 +509,9 @@ impl Machine<'_> {
                         .ok_or_else(|| err(m.span(), "キーと値が必要です"));
                 }
                 "len" | "is_empty"
-                    if m.args.is_empty() && matches!(&*m.receiver, Expr::Call(_)) =>
+                    if m.args.is_empty()
+                        && (matches!(&*m.receiver, Expr::Call(_))
+                            || matches!(&*m.receiver,Expr::MethodCall(inner) if matches!(inner.method.to_string().as_str(),"unwrap"|"unwrap_or"|"unwrap_or_default"))) =>
                 {
                     let (value, layout) = self.initializer(&m.receiver)?;
                     let length = match value {

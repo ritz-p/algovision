@@ -335,12 +335,15 @@ impl Machine<'_> {
         self.push_shaped_item(p, value, shape)
     }
     pub(super) fn push_shaped_item(&mut self, p: &Pat, value: Value, shape: Shape) -> Result<()> {
-        let (name, mutable) = value_arg(p)?;
         self.sequence += 1;
         self.frames.push(Frame {
             id: self.sequence,
             ..Default::default()
         });
+        if matches!(p, Pat::Wild(_)) {
+            return Ok(());
+        }
+        let (name, mutable) = value_arg(p)?;
         self.declare(
             name,
             Variable {

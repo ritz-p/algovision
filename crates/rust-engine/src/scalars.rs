@@ -436,6 +436,11 @@ impl Machine<'_> {
                         None
                     }
                 }
+                "val" | "inv" => match self.record_call(m) {
+                    Some(call) => self.number_type(&Expr::Call(call)),
+                    None if m.method == "val" => IntType::named("u32"),
+                    None => None,
+                },
                 "count_ones" | "to_digit" => IntType::named("u32"),
                 "abs_diff" => self
                     .number_type(&m.receiver)
@@ -445,8 +450,8 @@ impl Machine<'_> {
                         t
                     }),
                 "bytes" | "as_bytes" => IntType::named("u8"),
-                "saturating_sub" | "saturating_add" | "saturating_mul" | "div_euclid"
-                | "rem_euclid" => self
+                "wrapping_add" | "wrapping_sub" | "saturating_sub" | "saturating_add"
+                | "saturating_mul" | "div_euclid" | "rem_euclid" => self
                     .number_type(&m.receiver)
                     .or_else(|| self.number_type(m.args.first()?)),
                 "checked_pow" | "abs" | "pow" | "unwrap" | "unwrap_or_default" | "ok"
@@ -497,6 +502,8 @@ impl Machine<'_> {
         let arithmetic = matches!(
             op,
             "saturating_sub"
+                | "wrapping_add"
+                | "wrapping_sub"
                 | "saturating_add"
                 | "saturating_mul"
                 | "checked_pow"
@@ -574,13 +581,18 @@ impl Machine<'_> {
  let expected=if op=="checked_pow"{Some("u32")}else{inferred.as_deref()};
  eval::int(self.eval_with_hint(arg,expected)?,arg.span())?
 }else{0};
-                if op != "checked_pow" && !(lo..=hi).contains(&y) {
+                if !matches!(op,"checked_pow"|"wrapping_add"|"wrapping_sub") && !(lo..=hi).contains(&y) {
                     return Err(err(s, "整数型の範囲外です"));
                 }
                 let n = match op {
                     "is_negative" => return Ok(Some(Value::Bool(x < 0))),
                     "is_positive" => return Ok(Some(Value::Bool(x > 0))),
                     "count_ones" => i128::from(ty.mask(x).count_ones()),
+                    "wrapping_add"|"wrapping_sub"=>{
+ if ty.bits>64{return Err(err(s,"wrapping 演算は64ビットまでです"))}
+ let z=if op=="wrapping_add"{x+y}else{x-y};
+ (z-lo).rem_euclid(hi-lo+1)+lo
+ },
                     "saturating_sub" => x.saturating_sub(y).clamp(lo, hi),
                     "saturating_add" => x.saturating_add(y).clamp(lo, hi),
                     "saturating_mul" => x.saturating_mul(y).clamp(lo, hi),

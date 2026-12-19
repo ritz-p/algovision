@@ -92,6 +92,10 @@ pub fn allowed(tree: &UseTree) -> bool {
         match t {
             UseTree::Path(p) => visit(&p.tree, &format!("{base}{}::", p.ident)),
             UseTree::Group(g) => !g.items.is_empty() && g.items.iter().all(|x| visit(x, base)),
+            UseTree::Rename(r) => {
+                matches!(base, "ac_library::modint::" | "ac_library::")
+                    && r.ident == "ModInt998244353"
+            }
             UseTree::Name(n) => matches!(
                 format!("{base}{}", n.ident).as_str(),
                 "std::io"
@@ -118,6 +122,9 @@ pub fn allowed(tree: &UseTree) -> bool {
                     | "std::collections::VecDeque"
                     | "itertools::Itertools"
                     | "superslice::Ext"
+                    | "ac_library::modint::ModInt998244353"
+                    | "ac_library::ModInt998244353"
+                    | "petgraph::unionfind::UnionFind"
                     | "proconio::marker"
                     | "std::io::stdin"
                     | "std::io::Read"
@@ -137,7 +144,6 @@ pub fn allowed(tree: &UseTree) -> bool {
                     | "std::cmp::"
                     | "std::collections::"
             ),
-            _ => false,
         }
     }
     visit(tree, "")

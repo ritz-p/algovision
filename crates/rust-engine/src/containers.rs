@@ -4,6 +4,8 @@ use algovision_trace::ViewHint;
 pub(super) enum Shape {
     #[default]
     Plain,
+    UnionFind,
+    Mint,
     Composite,
     // Payload default for an empty typed collection or its missing option.
     Vacant(Box<Value>),
@@ -169,6 +171,7 @@ impl Shape {
                 n.as_str(),
                 defs.get(n)?.join(","),
             ),
+            Self::UnionFind => ("grid", "親とランク", "UnionFind", "parent,rank".into()),
             Self::Record(n) => (
                 "record",
                 "構造体のフィールド",

@@ -56,6 +56,7 @@ const MIN_INT: i128 = i64::MIN as i128;
 mod adapters;
 mod btree;
 mod builtins;
+mod contest_libs;
 mod mutable_items;
 mod numeric;
 mod scalars;
@@ -145,6 +146,7 @@ struct Frame {
 struct Machine<'a> {
     constants: HashMap<String, Value>,
     constant_types: HashMap<String, scalars::IntType>,
+    imports: contest_libs::Imports,
     change: Option<Change>,
     profile: Option<profile::Recorder>,
     stdin: input::Cursor,
@@ -592,6 +594,7 @@ fn run(
     let mut vm = Machine {
         constants: HashMap::new(),
         constant_types: HashMap::new(),
+        imports: contest_libs::Imports::read(&file),
         change,
         entry_owner: None,
         budget: if profile.is_some() {

@@ -490,6 +490,7 @@ impl Machine<'_> {
                                 "flatten"
                             },
                         )),
+                        None,
                     )?;
                     return Ok(());
                 }

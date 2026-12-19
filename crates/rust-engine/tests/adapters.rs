@@ -132,3 +132,22 @@ fn lazy() {
         "1",
     );
 }
+
+#[test]
+fn chars_lazy() {
+    check(
+        r#"for c in "猫a猫".chars().unique(){print!("{c}");}for c in "aabb".chars().dedup(){print!("{c}");}"#,
+        "猫aab",
+    )
+}
+#[test]
+fn join_order() {
+    check(
+        r#"fn sep()->String{print!("S");String::from(",")} let a=vec![1,2];let out=a.iter().map(|x|{print!("{x}");*x}).unique().join(sep());println!("{out}");"#,
+        "S121,2",
+    );
+    check(
+        r#"fn sep()->String{print!("S");String::from(",")} let a=vec![1,2];let out=a.iter().map(|x|{print!("{x}");*x}).sorted().join(sep());println!("{out}");"#,
+        "12S1,2",
+    );
+}

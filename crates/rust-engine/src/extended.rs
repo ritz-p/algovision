@@ -547,7 +547,7 @@ impl Machine<'_> {
         hint: Option<&str>,
         shape: Option<&mut Shape>,
     ) -> Result<Value> {
-        self.pipeline_loop(m, hint, shape, None)
+        self.pipeline_loop(m, hint, shape, None, None)
     }
     pub(super) fn pipeline_loop(
         &mut self,
@@ -555,6 +555,7 @@ impl Machine<'_> {
         hint: Option<&str>,
         shape: Option<&mut Shape>,
         consumer: Option<(&syn::ExprForLoop, bool, &str)>,
+        argument: Option<(&Expr, &mut String)>,
     ) -> Result<Value> {
         let s = m.span();
         let mut seen = std::collections::HashSet::new();
@@ -698,7 +699,30 @@ impl Machine<'_> {
                 matrix = Some((name, (0..len).collect(), it.method == "iter" && !copied));
             }
         }
-        let range = if let Some(it) = self.integer_range(source)? {
+        let mut char_source = false;
+        let mut sequence = source;
+        let mut reverse = false;
+        if let Expr::MethodCall(r) = source {
+            if r.method == "rev" && r.args.is_empty() {
+                sequence = &r.receiver;
+                reverse = true
+            }
+        }
+        let range = if matches!(sequence,Expr::MethodCall(c) if c.method=="chars"&&c.args.is_empty())
+        {
+            let Expr::MethodCall(c) = sequence else {
+                unreachable!()
+            };
+            char_source = true;
+            let mut data: Vec<_> = self.chars(c)?.chars().map(|x| x as i128).collect();
+            if data.len() > self.array_limit() {
+                return Err(err(s, "文字列の反復上限を超えました"));
+            }
+            if reverse {
+                data.reverse()
+            }
+            Some((data, self.pending.clone()))
+        } else if let Some(it) = self.integer_range(source)? {
             let data: Vec<_> = it.take(self.array_limit() + 1).collect();
             if data.len() > self.array_limit() {
                 return Err(err(s, "反復範囲の上限を超えました"));
@@ -745,6 +769,9 @@ impl Machine<'_> {
         for (index, arg) in counts.into_iter().rev() {
             stages[index].3 = self.index(arg)?;
         }
+        if let Some((expr, out)) = argument {
+            *out = self.text_value(expr)?;
+        }
         let separator = if m.method == "join" {
             Some(self.text_value(&m.args[0])?)
         } else {
@@ -769,7 +796,8 @@ impl Machine<'_> {
                 self.variable(&name, s)?.shape,
                 Shape::TupleVec(_) | Shape::Pairs | Shape::Tuples
             );
-        let chars = row_cells || ordinary && self.variable(&name, s)?.shape == Shape::Chars;
+        let chars =
+            char_source || row_cells || ordinary && self.variable(&name, s)?.shape == Shape::Chars;
         let typed = chars || ordinary && self.variable(&name, s)?.shape == Shape::Bools;
         if tuple && !matches!(stages.last(),Some((op,..)) if op=="map") {
             return Err(err(s, "タプル列には map で変換を指定してください"));
@@ -888,7 +916,11 @@ impl Machine<'_> {
                     self.bind_elements(&c.inputs[0], &values, true, borrowed)?;
                 } else {
                     let value = if typed_item {
-                        self.item_value(&name, x, s)?
+                        if char_source {
+                            eval::character(x, s)?
+                        } else {
+                            self.item_value(&name, x, s)?
+                        }
                     } else {
                         Value::Int(x)
                     };

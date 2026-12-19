@@ -283,6 +283,7 @@ impl Machine<'_> {
             })?;
             let name = f.name.to_string();
             if name == "_" {
+                self.stdin.take_span();
                 continue;
             }
             self.bind_local(

@@ -174,3 +174,87 @@ fn cursor_loop_guard() {
         Action::ConditionEvaluated { result: true }
     ));
 }
+
+#[test]
+fn discarded_cursor_calls_consume_items() {
+    check(
+        r#"use std::collections::BTreeMap;fn main(){let mut m=BTreeMap::new();m.insert(1,3);m.insert(2,5);m.insert(3,7);let mut it=m.range(..);it.next();it.next_back();println!("{}",it.next().unwrap().1);it.next();}"#,
+        "5",
+    );
+}
+
+#[test]
+fn range_cursor_copies_explicit_tuple_reference_patterns() {
+    check(
+        r#"use std::collections::BTreeSet;fn main(){let mut s=BTreeSet::new();s.insert((1,2));s.insert((3,4));let mut it=s.range(..);while let Some(&(a,b))=it.next(){println!("{} {}",a,b);}let mut it=s.range(..);while let Some(&p)=it.next_back(){println!("{}",p.1);}}"#,
+        "1 23 442",
+    );
+}
+
+#[test]
+fn bound_pair_peek_is_borrowed() {
+    check(
+        r#"use std::collections::BinaryHeap;use std::cmp::Reverse;fn main(){let mut h=BinaryHeap::new();h.push(Reverse((3,2)));let top=h.peek();let Reverse((a,b))=top.unwrap();println!("{} {}",*a,*b);}"#,
+        "3 2",
+    );
+}
+#[test]
+fn vacant_map_retains_ordered_set_default() {
+    check(
+        r#"use std::collections::{HashMap,BTreeSet};fn main(){let mut m=HashMap::new();m.entry(1).or_insert(BTreeSet::new()).insert(1);m.remove(&1);m.entry(2).or_default().insert(5);m.entry(2).or_default().insert(3);for x in &m[&2]{println!("{}",x);}}"#,
+        "35",
+    );
+}
+#[test]
+fn range_cursor_keeps_all_cell_reads() {
+    let events=execute("use std::collections::BTreeMap;fn main(){let mut m=BTreeMap::new();m.insert(1,10);m.insert(2,20);let mut it=m.range(..);it.next();}").unwrap();
+    let cursor = events
+        .iter()
+        .find(|e| matches!(&e.action,Action::ArrayCreated{name,..} if name=="it"))
+        .unwrap();
+    let cells = &cursor.flow.as_ref().unwrap().data.cells;
+    let reads: Vec<_> = cells
+        .iter()
+        .map(|origins| match &events[origins[0].step - 1].action {
+            Action::ArrayRead { value, .. } => *value,
+            _ => panic!("expected read"),
+        })
+        .collect();
+    assert_eq!(reads, [1, 10, 2, 20]);
+}
+
+#[test]
+fn peek_can_be_copied_or_cloned_without_popping() {
+    for adapter in ["copied", "cloned"] {
+        check(
+            &format!(
+                r#"use std::collections::BinaryHeap;use std::cmp::Reverse;fn main(){{let mut h=BinaryHeap::new();h.push(Reverse(3));let Reverse(x)=h.peek().{adapter}().unwrap();println!("{{}} {{}}",x,h.len());let mut p=BinaryHeap::new();p.push(Reverse((1,2)));let Reverse((a,b))=p.peek().{adapter}().unwrap();println!("{{}} {{}}",a,b);}}"#
+            ),
+            "3 11 2",
+        );
+    }
+}
+
+#[test]
+fn plain_and_character_heap_peeks_copy_the_top() {
+    check(
+        r#"use std::collections::BinaryHeap;use std::cmp::Reverse;fn main(){let mut h=BinaryHeap::new();h.push(4);let x=h.peek().copied().unwrap();println!("{}",x);let mut c=BinaryHeap::new();c.push(Reverse(('z',7)));let Reverse((ch,i))=c.peek().cloned().unwrap();println!("{} {}",ch,i);}"#,
+        "4z 7",
+    );
+}
+
+#[test]
+fn stored_character_heap_peek_keeps_borrowed_fields() {
+    check(
+        r#"use std::collections::BinaryHeap;use std::cmp::Reverse;fn main(){let mut h=BinaryHeap::new();h.push(Reverse(('a',1)));let top=h.peek();let Reverse((c,i))=top.unwrap();println!("{} {}",*c,*i);let Reverse((ch,n))=h.peek().unwrap();println!("{} {}",*ch,*n);}"#,
+        "a 1a 1",
+    );
+}
+
+#[test]
+fn empty_btree_retains_ordered_keys_and_set_values() {
+    check(
+        r#"use std::collections::{BTreeMap,BTreeSet};fn main(){let mut m=BTreeMap::new();m.entry(1).or_insert(BTreeSet::new()).insert(1);m.remove(&1);let mut v=m.clone();v.entry(2).or_default().insert(5);v.entry(2).or_default().insert(3);v.entry(1).or_default().insert(7);for (&k,s) in v.range(..){println!("{} {}",k,s.len());}for x in &v[&2]{println!("{}",x);}}"#,
+        "1 12 235",
+    );
+}

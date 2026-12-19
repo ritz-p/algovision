@@ -26,11 +26,13 @@ impl Machine<'_> {
         if op == "len" && m.args.is_empty() && !unwrap {
             return Ok(Some(Value::Int(self.array(n, s)?.len() as i128)));
         }
-        if shape == Shape::Heap && op == "peek" && unwrap && m.args.is_empty() {
-            let value = *self
-                .array(n, s)?
-                .first()
-                .ok_or_else(|| err(s, "空のヒープです"))?;
+        if shape == Shape::Heap && op == "peek" && m.args.is_empty() {
+            let Some(&value) = self.array(n, s)?.first() else {
+                if unwrap {
+                    return Err(err(s, "空のヒープです"));
+                }
+                return Ok(Some(Value::Optional(None)));
+            };
             self.emit(
                 s,
                 Action::ArrayRead {
@@ -39,7 +41,11 @@ impl Machine<'_> {
                     value,
                 },
             )?;
-            return Ok(Some(Value::Int(value)));
+            return Ok(Some(if unwrap {
+                Value::Int(value)
+            } else {
+                Value::Optional(Some(value))
+            }));
         }
         let arg = match (op.as_str(), m.args.len(), unwrap) {
             ("insert", 1, false) if shape == Shape::Set => {
@@ -719,6 +725,9 @@ impl Machine<'_> {
     pub(super) fn reduce(&mut self, m: &syn::ExprMethodCall) -> Result<Value> {
         if let Some((name, row)) = self.row_iterator(&m.receiver)? {
             let range = self.row_bounds(&name, row, m.span())?.0;
+            if m.method == "count" || range.is_empty() {
+                self.note(&name, None);
+            }
             if m.method == "count" {
                 return Ok(Value::Int(
                     (range.len()

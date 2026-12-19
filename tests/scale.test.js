@@ -125,3 +125,25 @@ it("diagnostic markers distinguish element types from storage limits", () => {
   expect(diagnosis("未対応の要素型").large).toBe(false);
   expect(markerMessage("配列は合計 8,192 要素までです")).toContain("250万");
 });
+
+it("可変長の行をまたがず空行とセルの添字を維持する", () => {
+  const a = {
+    name: "rows",
+    cols: 0,
+    row_offsets: [0, 0, 2, 3, 6],
+    data: [1, 2, 3, 4, 5, 6],
+  };
+  expect(guess(a)).toBe("可変長配列");
+  expect(windowed(a, 0, 0).map((cells) => cells.map((c) => c.value))).toEqual([
+    [],
+    [1, 2],
+    [3],
+    [4, 5, 6],
+  ]);
+  expect(windowed(a, 1, 1).map((cells) => cells.map((c) => c.index))).toEqual([
+    [1],
+    [],
+    [4, 5],
+  ]);
+  expect(windowed({ ...a, row_offsets: [0], data: [] }, 0, 0)).toEqual([]);
+});

@@ -47,7 +47,7 @@ pub(super) enum Shape {
     MinPairs,
     MinChars,
     MinRefChars,
-    NestedOrdered,
+    NestedOrdered(Option<Box<Value>>),
     MinScalar,
     FirstReverse,
     RangeCursor(usize),
@@ -114,7 +114,13 @@ impl Shape {
                     .join(","),
             ),
             Self::MinScalar => ("heap", "最小値を根に保持", "BinaryHeap", "".into()),
-            Self::MinChars | Self::MinRefChars | Self::FirstReverse | Self::MinPairs => {
+            Self::MinChars | Self::MinRefChars => (
+                "cells",
+                "文字と整数の最小ヒープ",
+                "ReverseCharPair",
+                "".into(),
+            ),
+            Self::FirstReverse | Self::MinPairs => {
                 ("cells", "距離と頂点の最小ヒープ", "ReversePair", "".into())
             }
             Self::Heap => (

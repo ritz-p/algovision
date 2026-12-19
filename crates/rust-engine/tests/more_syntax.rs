@@ -221,3 +221,146 @@ fn block_origin() {
     assert_eq!(c[0].len(), 1);
     assert_ne!(c[0], c[1]);
 }
+
+#[test]
+fn nested_constant_scope() {
+    check(
+        r#"const N:usize=9;fn outside()->usize{N} fn main(){const N:usize=3;fn f()->usize{N}println!("{} {}",f(),outside());}"#,
+        "3 9",
+    );
+    check(
+        r#"fn main(){const N:usize=3;fn f()->usize{N} {const N:usize=7;println!("{}",f());}}"#,
+        "3",
+    );
+}
+#[test]
+fn receiver_calls_static() {
+    check(
+        r#"struct S{x:usize}impl S{fn double(n:usize)->usize{n*2}fn run(&self)->usize{Self::double(self.x)}}fn main(){let s=S{x:3};println!("{}",s.run());}"#,
+        "6",
+    );
+}
+#[test]
+fn stepped_range_order() {
+    check(
+        r#"fn main(){for i in (0..6).step_by(2).rev(){println!("{}",i);}}"#,
+        "420",
+    );
+    check(
+        r#"fn main(){for i in ((0..6).rev().step_by(2)){println!("{}",i);}}"#,
+        "531",
+    );
+    check(
+        r#"fn main(){let a=(2..=8).step_by(2).rev().step_by(2).collect::<Vec<_>>();println!("{:?}",a);}"#,
+        "[8, 4]",
+    );
+    assert!(execute("fn main(){for i in (0..0).step_by(0).rev(){} }").is_err());
+}
+#[test]
+fn append_through_ref() {
+    check(
+        r#"fn append(s:&mut String){*s+="!";}fn main(){let mut s=String::from("a");append(&mut s);println!("{}",s);}"#,
+        "a!",
+    );
+    assert!(execute(
+        r#"fn append(s:&String){*s+="!";}fn main(){let s=String::from("a");append(&s);}"#
+    )
+    .is_err());
+}
+
+#[test]
+fn constructor_uses_definition_scope() {
+    check(
+        r#"const N:usize=2;struct S{x:usize}impl S{fn new()->Self{Self{x:N}}}fn main(){const N:usize=9;let s=S::new();println!("{} {}",s.x,N);}"#,
+        "2 9",
+    );
+}
+#[test]
+fn min_max_on_reference_expressions() {
+    check(
+        r#"fn main(){let a=vec![3];let n=4;let r=a.first().unwrap().min(&n);println!("{}",*r);let z=a.first().unwrap().max(&n);println!("{}",*z);}"#,
+        "34",
+    );
+}
+#[test]
+fn constants_in_char_ranges() {
+    check(
+        r#"const START:char='a';fn main(){for c in START..='c'{print!("{}",c);}let a=(START..'d').collect::<Vec<char>>();println!("{}",a[1]);}"#,
+        "abcb",
+    );
+}
+#[test]
+fn discarded_fields_do_not_extend_next_span() {
+    let events =
+        rust_engine::execute_with_input("fn main(){input!{_:usize,x:usize,_:usize}}", "99 7 55")
+            .unwrap_or_else(|e| panic!("{:?}", e.error));
+    assert_eq!(
+        events
+            .iter()
+            .filter_map(|e| e.input_span)
+            .collect::<Vec<_>>(),
+        [[3, 4]]
+    );
+}
+
+#[test]
+fn local_constant_shadows_parameter() {
+    check(
+        r#"fn f(n:usize)->usize{const n:usize=3;n}fn main(){println!("{}",f(9));}"#,
+        "3",
+    );
+}
+#[test]
+fn cube_equality_respects_inner_dimensions() {
+    check(
+        r#"fn main(){let a=vec![vec![vec![true;2];1];0];let b=vec![vec![vec![true;1];2];0];println!("{}",a==b);}"#,
+        "true",
+    );
+    check(
+        r#"fn main(){let a=vec![vec![vec![1;2];1];1];let b=vec![vec![vec![1;1];2];1];println!("{} {} {}",a==b,a!=b,a==a);}"#,
+        "false true true",
+    );
+}
+
+#[test]
+fn static_method_can_construct_self_literal() {
+    check(
+        r#"struct S{x:usize}impl S{fn value()->usize{let s=Self{x:3};s.x}}fn main(){println!("{}",S::value());}"#,
+        "3",
+    );
+}
+#[test]
+fn radix_conversion_checks_runtime_bounds() {
+    for (ty, number) in [
+        ("i128", "-170141183460469231731687303715884105728"),
+        ("u128", "18446744073709551616"),
+        ("u128", "340282366920938463463374607431768211455"),
+    ] {
+        let src = format!(
+            r#"fn main(){{let n={ty}::from_str_radix("{number}",10).unwrap();for _ in n..0{{break;}}}}"#
+        );
+        assert!(execute(&src)
+            .unwrap_err()
+            .message
+            .contains("整数の実行範囲"));
+    }
+    check(
+        r#"fn main(){println!("{}",u128::from_str_radix("ffffffffffffffff",16).unwrap());}"#,
+        "18446744073709551615",
+    );
+}
+
+#[test]
+fn empty_matrix_and_empty_outer_vector_are_equal() {
+    check(
+        r#"fn main(){let a=vec![vec![1];0];let b:Vec<Vec<i32>>=vec![];let c=vec![vec![];2];println!("{} {} {}",a==b,b!=a,c==a);}"#,
+        "true false false",
+    );
+}
+#[test]
+fn constructor_accepts_shared_scalar_references() {
+    check(
+        r#"struct S{x:usize}impl S{fn new(n:&usize)->Self{Self{x:*n}}}fn main(){let n=3;let s=S::new(&n);println!("{} {}",s.x,n);}"#,
+        "3 3",
+    );
+}

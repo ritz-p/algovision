@@ -10,12 +10,13 @@ use syn::{
 #[derive(Default)]
 struct Calls {
     names: vector_record::Names,
+    globals: HashMap<String, syn::Path>,
     constructors: HashMap<String, (Ident, syn::ImplItemFn)>,
     functions: HashMap<String, Ident>,
     error: Option<Diagnostic>,
 }
 #[derive(Default)]
-struct Rename(HashMap<String, Ident>);
+struct Rename(HashMap<String, syn::Path>);
 impl Visit<'_> for Rename {
     fn visit_pat_ident(&mut self, p: &syn::PatIdent) {
         self.0.remove(&p.ident.to_string());
@@ -52,7 +53,7 @@ impl VisitMut for Rename {
     }
     fn visit_expr_path_mut(&mut self, p: &mut syn::ExprPath) {
         if let Some(id) = p.path.get_ident().and_then(|k| self.0.get(&k.to_string())) {
-            p.path = id.clone().into()
+            p.path = id.clone()
         }
     }
     fn visit_macro_mut(&mut self, m: &mut syn::Macro) {
@@ -78,7 +79,8 @@ impl Calls {
         if method.sig.inputs.len() != call.args.len() {
             return Err(err(e.span(), "コンストラクタの引数の数が一致しません"));
         }
-        let mut rename = Rename::default();
+        // Qualify free constant names before moving expressions into the caller.
+        let mut rename = Rename(self.globals.clone());
         for (arg, value) in method.sig.inputs.iter().zip(&call.args) {
             let FnArg::Typed(arg) = arg else {
                 return Err(err(arg.span(), "引数が必要です"));
@@ -90,7 +92,7 @@ impl Calls {
             let t = &arg.ty;
             let change = pat.mutability;
             stmts.push(parse_quote_spanned!(value.span()=>let #change #fresh:#t=#value;));
-            rename.0.insert(pat.ident.to_string(), fresh);
+            rename.0.insert(pat.ident.to_string(), fresh.into());
         }
         let mut body = method.block;
         // Rewrite associated calls without recursively expanding constructors.
@@ -112,7 +114,7 @@ impl Calls {
                         rename.visit_expr_mut(&mut init.expr)
                     }
                     let fresh = self.fresh(&pat.ident);
-                    rename.0.insert(pat.ident.to_string(), fresh.clone());
+                    rename.0.insert(pat.ident.to_string(), fresh.clone().into());
                     pat.ident = fresh;
                 }
                 Stmt::Expr(Expr::ForLoop(f), _) => {
@@ -138,6 +140,12 @@ impl Calls {
 }
 struct StaticCalls<'a>(&'a HashMap<String, Ident>, &'a Ident);
 impl VisitMut for StaticCalls<'_> {
+    fn visit_expr_struct_mut(&mut self, e: &mut syn::ExprStruct) {
+        if e.path.is_ident("Self") {
+            e.path = self.1.clone().into();
+        }
+        visit_mut::visit_expr_struct_mut(self, e);
+    }
     fn visit_macro_mut(&mut self, m: &mut syn::Macro) {
         syntax_ext::visit_macro_args(self, m)
     }
@@ -190,6 +198,12 @@ pub(super) fn lower(file: &mut syn::File) -> Result<()> {
     calls.names.visit_file(file);
     let mut functions = Vec::new();
     for item in &mut file.items {
+        if let Item::Const(c) = item {
+            let id = &c.ident;
+            calls
+                .globals
+                .insert(id.to_string(), parse_quote_spanned!(id.span()=>crate::#id));
+        }
         let Item::Impl(imp) = item else { continue };
         let Type::Path(t) = &*imp.self_ty else {
             continue;
@@ -234,6 +248,25 @@ pub(super) fn lower(file: &mut syn::File) -> Result<()> {
                         block: Box::new(f.block),
                     },
                 ));
+            }
+        }
+    }
+    // All names must be known first, including those from later impl blocks.
+    for item in &mut file.items {
+        let Item::Impl(imp) = item else { continue };
+        let Type::Path(t) = &*imp.self_ty else {
+            continue;
+        };
+        let Some(owner) = t.path.get_ident() else {
+            continue;
+        };
+        if imp.trait_.is_some() || !imp.generics.params.is_empty() {
+            continue;
+        }
+        let mut rewrite = StaticCalls(&calls.functions, owner);
+        for item in &mut imp.items {
+            if let syn::ImplItem::Fn(f) = item {
+                rewrite.visit_block_mut(&mut f.block);
             }
         }
     }

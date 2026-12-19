@@ -167,6 +167,10 @@ fn associated_static() {
     );
 }
 
-#[test]fn named_range_and_duplicate_argument(){
-check(r#"struct F{x:usize,y:usize}impl F{fn new(n:usize)->Self{Self{x:n,y:n}}}fn main(){let n=8;let f=F::new(2);let mut t=0;for i in (1..).step_by(3){t+=i;if i>=4{break;}}println!("{} {} {}",n,t,f.x+f.y);}"#,"8 5 4");
+#[test]
+fn named_range_and_duplicate_argument() {
+    check(
+        r#"struct F{x:usize,y:usize}impl F{fn new(n:usize)->Self{Self{x:n,y:n}}}fn main(){let n=8;let f=F::new(2);let mut t=0;for i in (1..).step_by(3){t+=i;if i>=4{break;}}println!("{} {} {}",n,t,f.x+f.y);}"#,
+        "8 5 4",
+    );
 }

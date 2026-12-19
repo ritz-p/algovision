@@ -312,17 +312,19 @@ impl Machine<'_> {
         if self.variable(name, s)?.shape == Shape::NestedOrdered {
             let c = self.composite_mut(name, s)?;
             let pairs = c.items.as_mut_slice().as_chunks_mut::<2>().0;
-            if pairs
-                .iter()
-                .any(|r| !matches!(r[0], Value::Int(_) | Value::Array(_) | Value::Character(_) | Value::Text(_)))
-            {
+            if pairs.iter().any(|r| {
+                !matches!(
+                    r[0],
+                    Value::Int(_) | Value::Array(_) | Value::Character(_) | Value::Text(_)
+                )
+            }) {
                 return Err(err(s, "整数・文字・文字列・整数配列のキーが必要です"));
             }
             pairs.sort_by(|a, b| match (&a[0], &b[0]) {
                 (Value::Int(x), Value::Int(y)) => x.cmp(y),
                 (Value::Character(x), Value::Character(y)) => x.cmp(y),
                 (Value::Text(x), Value::Text(y)) => x.cmp(y),
- (Value::Array(x), Value::Array(y))=>x.cmp(y),
+                (Value::Array(x), Value::Array(y)) => x.cmp(y),
                 _ => std::cmp::Ordering::Equal,
             });
         }

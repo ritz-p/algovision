@@ -470,7 +470,9 @@ impl Machine<'_> {
                 }
             }
             Expr::ForLoop(f) => {
- if matches!(&*f.expr,Expr::Range(_)){self.pending=flow::expression(&f.expr);}
+                if matches!(&*f.expr, Expr::Range(_)) {
+                    self.pending = flow::expression(&f.expr);
+                }
                 return self.iterate(f);
             }
             Expr::While(w) if matches!(&*w.cond, Expr::Let(_)) => {

@@ -81,6 +81,7 @@ impl Machine<'_> {
                 let a = self.initializer(&c.receiver)?;
                 let b = self.initializer(inner(&c.args[0]))?;
                 return match (a, b) {
+                    ((Value::Text(a), _), (Value::Text(b), _)) => Ok(a.cmp(&b)),
                     ((Value::Character(a), _), (Value::Character(b), _)) => Ok(a.cmp(&b)),
                     ((Value::Int(a), _), (Value::Int(b), _)) => Ok(a.cmp(&b)),
                     ((Value::Array(a), Shape::Tuple(n)), (Value::Array(b), Shape::Tuple(m)))
@@ -96,6 +97,15 @@ impl Machine<'_> {
             }
             if c.method == "reverse" && c.args.is_empty() {
                 return self.cmp_expr(&c.receiver).map(Ordering::reverse);
+            }
+            if c.method == "then_with" && c.args.len() == 1 {
+                let next = closure(&c.args[0], 0)?;
+                let first = self.cmp_expr(&c.receiver)?;
+                return if first == Ordering::Equal {
+                    self.cmp_expr(&next.body)
+                } else {
+                    Ok(first)
+                };
             }
             if c.method == "then" && c.args.len() == 1 {
                 let first = self.cmp_expr(&c.receiver)?;
@@ -166,6 +176,33 @@ impl Machine<'_> {
             Some(closure(arg, if keys { 1 } else { 2 })?)
         };
         let var = self.writable(&name, s)?;
+        if let Value::Composite(c) = &var.value {
+            if c.form != Form::Vector || keys {
+                return Err(err(s, "複合配列には sort_by を使用してください"));
+            }
+            let cmp = comparator.ok_or_else(|| err(s, "比較クロージャが必要です"))?;
+            let mut items = c.items.clone();
+            for i in 1..items.len() {
+                let (mut lo, mut hi) = (0, i);
+                while lo < hi {
+                    let mid = (lo + hi) / 2;
+                    self.note(&name, None);
+                    self.push_shaped_item(&cmp.inputs[0], items[i].clone(), Shape::Reference)?;
+                    self.push_shaped_item(&cmp.inputs[1], items[mid].clone(), Shape::Reference)?;
+                    let less = self.cmp_expr(&cmp.body)? == Ordering::Less;
+                    self.leave_binding(s)?;
+                    self.leave_binding(s)?;
+                    if less {
+                        hi = mid
+                    } else {
+                        lo = mid + 1
+                    }
+                }
+                items[lo..=i].rotate_right(1);
+            }
+            self.composite_mut(&name, s)?.items = items;
+            return self.commit_composite(&name, s);
+        }
         let chars = var.shape == Shape::Chars;
         let (data, width) = match (&var.value, &var.shape) {
             (Value::Array(a), Shape::Plain | Shape::Reference | Shape::Chars) => (a, 1),
@@ -372,7 +409,7 @@ impl Machine<'_> {
                     break;
                 }
                 if values.len() >= MAX_ARRAY {
-                    return Err(err(s, "列挙元は 1024 要素までです"));
+                    return Err(err(s, "列挙元は 8,192 要素までです"));
                 }
                 values.push(x);
             }

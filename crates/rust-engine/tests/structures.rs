@@ -72,7 +72,7 @@ fn matrix() {
 fn invalid_dimensions() {
     for body in [
         "let a=[[1],[1,2]];",
-        "let a=[[0;1024];2];",
+        "let a=[[0;1024];9];",
         "let mut a=[[0;2];2];a[0][2]=1;",
         "let a=[[1]];let x=a[1][0];",
         "let mut q=vec![];q.remove(0);",

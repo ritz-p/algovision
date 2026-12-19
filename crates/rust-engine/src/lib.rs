@@ -26,6 +26,7 @@ mod flow;
 mod inference;
 mod ordered;
 mod priority;
+mod sequence;
 mod vec_ops;
 use algovision_trace::{Flow, Inputs, Origin};
 mod branches;
@@ -46,7 +47,7 @@ use syn::{spanned::Spanned, Expr, Pat};
 
 pub const MAX_STDIN: usize = 32768;
 pub const MAX_SOURCE: usize = 32768;
-const MAX_ARRAY: usize = 1024;
+const MAX_ARRAY: usize = 8192;
 const MAX_EVENTS: usize = 60000;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_INT: i128 = u64::MAX as i128;
@@ -114,6 +115,7 @@ struct Variable {
 #[derive(Default)]
 struct Frame {
     integer_types: HashMap<String, scalars::IntType>,
+    windows: HashMap<String, sequence::Windows>,
     id: usize,
     moved: std::collections::HashSet<String>,
     reference_params: std::collections::HashSet<String>,
@@ -165,7 +167,7 @@ impl Machine<'_> {
         if self.profile.is_some() {
             "200,000"
         } else {
-            "1,024"
+            "8,192"
         }
     }
     fn emit(&mut self, s: Span, a: Action) -> Result<()> {
@@ -426,6 +428,8 @@ impl Machine<'_> {
             if frame.loans.get(&n).is_some_and(|loans| !loans.is_empty()) {
                 return Err(err(s, format!("{n} は借用中です")));
             }
+            frame.preserve_windows(&n);
+            frame.windows.remove(&n);
             if let Some(old) = frame.vars.remove(&n) {
                 if frame.reference_params.remove(&n) && old.mutable {
                     let last = frame.versions.get(&n).map(|writer| writer.last);

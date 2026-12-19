@@ -28,6 +28,7 @@ pub(super) enum Shape {
     RefItems,
     DoubleRef,
     RefOption,
+    RefVacant(Box<Value>),
     OrderedMap,
     OrderedSet(usize),
     EmptyDeque,
@@ -49,7 +50,7 @@ impl Shape {
     pub(super) fn borrowed_option(&self) -> bool {
         matches!(
             self,
-            Self::RefOption | Self::RefCharOption | Self::RefBoolOption
+            Self::RefOption | Self::RefVacant(_) | Self::RefCharOption | Self::RefBoolOption
         )
     }
     pub(super) fn character_payload(borrowed: bool) -> Self {
@@ -262,7 +263,7 @@ impl Machine<'_> {
                     if empty {
                         let n = self.index(&r.len)?;
                         if n > MAX_ARRAY {
-                            return Err(err(s, "行数は 1,024 までです"));
+                            return Err(err(s, "行数は 8,192 までです"));
                         }
                         return Ok((
                             Value::Array(Vec::new()),

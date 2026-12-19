@@ -31,7 +31,7 @@ fn standard_io_and_matrix() {
 fn profile_large() {
     let src = "use proconio::input;fn main(){input!{n:usize,a:[usize;n]};println!(\"{}\",a[n-1]);}";
     let input = format!("200000 {}", "3 ".repeat(200000));
-    assert!(execute("fn main(){let a=[0;1025];}").is_err());
+    assert!(execute("fn main(){let a=[0;8193];}").is_err());
     let fast = run_profile(src, &input, Config::default()).unwrap();
     assert_eq!(fast.output, "3\n");
     assert!(fast.arrays.is_empty() && fast.changes.is_empty());
@@ -117,4 +117,23 @@ fn patterns_and_iterators() {
     );
     assert!(execute("fn main(){match (1,2){(a,b,c)=>{},_=>{}}}").is_err());
     assert!(execute("fn main(){let a=[1];let x=a.iter().map(|x|1).skip(true).count();}").is_err());
+}
+
+#[test]
+fn trace_keeps_large_matrices_bounded() {
+    let source = r#"fn main(){let mut a=vec![vec![false;1024];8];a[7][1023]=true;println!("{}",a[7][1023]);}"#;
+    let trace = execute(source).unwrap();
+    assert!(trace.iter().any(|e| matches!(
+        e.action,
+        algovision_trace::Action::ArrayWrite {
+            index: 8191,
+            value: Some(1),
+            ..
+        }
+    )));
+    assert!(trace
+        .iter()
+        .any(|e| matches!(&e.action,algovision_trace::Action::Output{text} if text=="true")));
+    assert!(execute(&source.replace(";8]", ";9]")).is_err());
+    assert!(execute("fn main(){let a=[0;8192]; for i in 0..64 {let x=a.clone();}}").is_err());
 }

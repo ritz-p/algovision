@@ -168,14 +168,14 @@ struct Machine<'a> {
 impl Machine<'_> {
     fn array_limit(&self) -> usize {
         if self.profile.is_some() {
-            200_000
+            400_000
         } else {
             MAX_ARRAY
         }
     }
     fn array_label(&self) -> &'static str {
         if self.profile.is_some() {
-            "200,000"
+            "400,000"
         } else {
             "8,192"
         }

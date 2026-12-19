@@ -15,14 +15,16 @@ import {
 import "./scale.css";
 
 function ArrayView({ a }: { a: Snapshot }) {
+  const [plane, setPlane] = useState(0);
   const [row, start] = useState(0),
     [col, left] = useState(0),
     [mode, setMode] = useState("");
   const width = a.cols || 12,
-    height = Math.ceil(a.data.length / width);
+    height = a.plane_rows ?? Math.ceil(a.data.length / width);
+  const planes = height ? a.data.length / (height * width) : 0;
   const kind = useMemo(() => guess(a), [a]);
   const view = mode || kind;
-  const rows = windowed(a, row, col);
+  const rows = windowed(a, row, col, plane);
   const maxRow = Math.max(0, (a.cols ? height : a.data.length) - 1);
   const page = a.cols ? 10 : 120;
   function move(n: number) {
@@ -32,7 +34,28 @@ function ArrayView({ a }: { a: Snapshot }) {
     <>
       <div className="scale-row">
         <strong>{a.name}</strong>
+        {a.plane_rows && (
+          <label>
+            層（0始まり）
+            <input
+              type="number"
+              min={0}
+              max={Math.max(0, planes - 1)}
+              value={plane}
+              disabled={!planes}
+              onChange={(e) =>
+                setPlane(
+                  Math.max(
+                    0,
+                    Math.min(planes - 1, Math.floor(+e.target.value)),
+                  ),
+                )
+              }
+            />
+          </label>
+        )}
         <span>
+          {a.plane_rows ? planes + " × " : ""}
           {a.cols
             ? height + " × " + width
             : a.data.length.toLocaleString() + " 要素"}
@@ -103,9 +126,10 @@ function ArrayView({ a }: { a: Snapshot }) {
                       key={index}
                       title={
                         a.name +
+                        (a.plane_rows ? "[" + plane + "]" : "") +
                         (a.cols
                           ? "[" +
-                            Math.floor(index / width) +
+                            (Math.floor(index / width) % height) +
                             "][" +
                             (index % width) +
                             "]"
@@ -331,17 +355,19 @@ function Details({
   );
 }
 export function Scale({
+  light = false,
   source,
   stdin,
   close,
 }: {
+  light?: boolean;
   source: string;
   stdin: string;
   close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null),
     task = useRef<AbortController | undefined>(undefined);
-  const [config, set] = useState(defaults),
+  const [config, set] = useState({ ...defaults, light }),
     [input, edit] = useState(stdin),
     [expected, expect] = useState(""),
     [judge, check] = useState(false);
@@ -459,7 +485,7 @@ export function Scale({
     >
       <div className="case-top">
         <strong>大規模実行</strong>
-        <span>配列 20 万要素 ・ 標準入力 4 MiB まで</span>
+        <span>配列 40 万要素 ・ 標準入力 4 MiB まで</span>
         <button onClick={close}>閉じる ×</button>
       </div>
       <div className="scale-main">

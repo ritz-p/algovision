@@ -251,3 +251,25 @@ fn tuple_array_read_tracks_its_own_row_index() {
         [j, i, reads[0].step, reads[1].step]
     );
 }
+
+#[test]
+fn repeated_planes_snapshot_individual_writes() {
+    let events =
+        execute("fn main(){let mut m=vec![vec![1,2];2];m[0][1]=7;let cube=vec![m;2];}").unwrap();
+    let created = |n: &str| {
+        events
+            .iter()
+            .find(|e| matches!(&e.action,Action::ArrayCreated{name,..} if name==n))
+            .unwrap()
+    };
+    let write = events
+        .iter()
+        .find(|e| matches!(e.action, Action::ArrayWrite { .. }))
+        .unwrap();
+    let cells = &created("cube").flow.as_ref().unwrap().data.cells;
+    assert_eq!(cells.len(), 8);
+    assert_eq!(cells[..4], cells[4..]);
+    assert_eq!(cells[0][0].step, created("m").step);
+    assert_eq!(cells[1][0].step, write.step);
+    assert_eq!(cells[3][0].index, Some(3));
+}

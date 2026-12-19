@@ -113,12 +113,18 @@ impl Machine<'_> {
             *shape = Shape::Chars;
             return Ok(Value::Int(c as i128));
         }
+        if matches!(value, Value::Matrix { .. }) && kind != Shape::Plain {
+            return Err(err(
+                expr.span(),
+                "三次元配列は整数の矩形行列から作成してください",
+            ));
+        }
         match kind {
             Shape::Bools | Shape::Chars => *shape = kind,
             Shape::Tuple(_) | Shape::RefTuple(_) => *shape = Shape::Tuples,
             _ => (),
         }
-        if let Value::Array(row) = &value {
+        if let Value::Array(row) | Value::Matrix { data: row, .. } = &value {
             if let Some(source) = flow::binding_source(expr) {
                 self.capture_row(&ident(source)?);
             } else if matches!(expr, Expr::Call(_)) {
@@ -252,6 +258,40 @@ impl Machine<'_> {
         }
         let mut kind = Shape::Plain;
         let v = self.eval_element(&r.expr, &mut kind, hint)?;
+        if let Value::Matrix { data, cols } = v {
+            let n = self.index(&r.len)?;
+            if kind != Shape::Plain
+                || cols == 0
+                || data.is_empty()
+                || n > self.array_limit() / data.len()
+            {
+                return Err(err(
+                    r.span(),
+                    format!(
+                        "三次元配列は空でない整数の行列で合計 {} 要素までです",
+                        self.array_label()
+                    ),
+                ));
+            }
+            let Some(dest) = shape else {
+                return Err(err(r.span(), "三次元配列は変数に束縛してください"));
+            };
+            *dest = Shape::Cube(data.len() / cols, cols);
+            if self.pending.cells.len() == data.len() {
+                self.pending.cells = self
+                    .pending
+                    .cells
+                    .iter()
+                    .cycle()
+                    .take(n * data.len())
+                    .cloned()
+                    .collect();
+            }
+            return Ok(Value::Matrix {
+                cols: data.len(),
+                data: data.repeat(n),
+            });
+        }
         if let Some(dest) = shape {
             *dest = kind;
         } else if kind == Shape::Chars {
@@ -279,7 +319,7 @@ impl Machine<'_> {
             _ => Err(err(
                 r.span(),
                 format!(
-                    "配列は合計 {} 要素までです。空の行や三次元以上には未対応です",
+                    "配列は合計 {} 要素までです。空の行や四次元以上には未対応です",
                     self.array_label()
                 ),
             )),

@@ -1,3 +1,4 @@
+import { diagnosis } from "../src/editor/diagnosis";
 import { it, expect, vi } from "vitest";
 import { guess, windowed } from "../src/editor/scale";
 import { shrink, candidates } from "../src/editor/shrink";
@@ -94,4 +95,27 @@ it("計測点不足を示し、実測値を複数のモデルから推定する"
     ).toContain("O(" + label + ")");
   }
   expect(estimate([1, 2], [1, 2])).toBe("測定点不足");
+});
+
+it("keeps windowed rows inside the selected 3D plane", () => {
+  const a = {
+    name: "dp",
+    cols: 4,
+    plane_rows: 3,
+    data: Array.from({ length: 24 }, (_, i) => i),
+  };
+  expect(windowed(a, 0, 0).flat().at(-1).index).toBe(11);
+  expect(windowed(a, 2, 3, 1)).toEqual([[{ index: 23, value: 23 }]]);
+  expect(diagnosis("配列は合計 8,192 要素までです").large).toBe(true);
+  expect(diagnosis("添字が不正です").help).toContain("a.len()");
+  expect(diagnosis("UTF-8 の境界").help).toContain("chars()");
+});
+
+it("matches plain decimal input limits before generic input advice", () => {
+  for (const message of [
+    "配列の長さは 8192 以内にしてください",
+    "標準入力は配列ごとに 8192 要素までです",
+  ]) {
+    expect(diagnosis(message).large).toBe(true);
+  }
 });

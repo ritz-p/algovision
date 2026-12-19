@@ -46,7 +46,7 @@ fn profile_large() {
     .unwrap();
     assert_eq!(light.arrays[0].data.len(), 200000);
     assert_eq!(light.steps, fast.steps);
-    assert!(run_profile("fn main(){let a=[0;200001];}", "", Config::default()).is_err());
+    assert!(run_profile("fn main(){let a=[0;400001];}", "", Config::default()).is_err());
 }
 #[test]
 fn limits_and_filters() {
@@ -136,4 +136,32 @@ fn trace_keeps_large_matrices_bounded() {
         .any(|e| matches!(&e.action,algovision_trace::Action::Output{text} if text=="true")));
     assert!(execute(&source.replace(";8]", ";9]")).is_err());
     assert!(execute("fn main(){let a=[0;8192]; for i in 0..64 {let x=a.clone();}}").is_err());
+}
+
+#[test]
+fn cube_and_large_dp() {
+    let src = r#"fn main(){
+ let mut dp=vec![vec![vec![0;4];3];2];
+ dp[1][2][3]+=7;
+ println!("{} {} {} {}",dp.len(),dp[1].len(),dp[1][2].len(),dp[1][2][3]);
+}"#;
+    execute(src).unwrap();
+    let cfg = || Config {
+        light: true,
+        ..Default::default()
+    };
+    let r = run_profile(src, "", cfg()).unwrap();
+    assert_eq!(r.output, "2 3 4 7\n");
+    let a = &r.arrays[0];
+    assert_eq!((a.plane_rows, a.cols, a.data[23]), (Some(3), 4, 7));
+    assert!(execute(&src.replace("[1][2][3]+=", "[0][3][0]+=")).is_err());
+    assert!(execute("fn main(){let a=vec![vec![vec![vec![0;1];2];3];4];}").is_err());
+    let r = run_profile(
+        "fn main(){let mut dp=vec![vec![0;1000];400];dp[399][999]=5;}",
+        "",
+        cfg(),
+    )
+    .unwrap();
+    assert_eq!(r.arrays[0].data[399999], 5);
+    assert!(run_profile("fn main(){let dp=vec![vec![0;1000];401];}", "", cfg()).is_err());
 }

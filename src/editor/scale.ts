@@ -11,6 +11,7 @@ export const defaults = {
   line: 0,
 };
 export type Snapshot = {
+  plane_rows?: number;
   name: string;
   cols: number;
   chars: boolean;
@@ -67,14 +68,24 @@ export function guess(a: Snapshot) {
     return "隣接行列";
   return "行列";
 }
-export function windowed(a: Snapshot, row: number, col: number) {
+export function windowed(a: Snapshot, row: number, col: number, plane = 0) {
   const width = a.cols || 12;
-  const h = a.cols ? Math.ceil(a.data.length / width) : a.data.length;
+  const h =
+    a.plane_rows ?? (a.cols ? Math.ceil(a.data.length / width) : a.data.length);
+  const offsetPlane = a.plane_rows
+    ? Math.max(
+        0,
+        Math.min(Math.floor(plane), a.data.length / (h * width) - 1),
+      ) *
+      h *
+      width
+    : 0;
   const start = Math.min(Math.max(Math.floor(row), 0), Math.max(0, h - 1)),
     left = Math.min(Math.max(col, 0), width - 1);
   const available = a.cols ? h - start : Math.ceil((h - start) / width);
   return Array.from({ length: Math.min(10, available) }, (_, j) => {
-    const offset = (a.cols ? start * width : start) + j * width + left;
+    const offset =
+      offsetPlane + (a.cols ? start * width : start) + j * width + left;
     return a.data
       .slice(offset, offset + Math.min(12, width - left))
       .map((value, i) => ({ value, index: offset + i }));

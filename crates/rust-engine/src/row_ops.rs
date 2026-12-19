@@ -32,6 +32,31 @@ impl Machine<'_> {
                 || ident(r).is_ok_and(|n| self.variable(&n, r.span()).is_ok_and(|v| v.fixed))
         })
     }
+    // vec![vec![]; n] starts with numeric storage but no inferred cell type.
+    pub(super) fn infer_empty_row(&mut self, name: &str, shape: &Shape, s: Span) -> Result<()> {
+        let inferred = match shape {
+            Shape::Bools => RowKind::Bools,
+            Shape::Chars => RowKind::Chars,
+            _ => return Ok(()),
+        };
+        if self.frames[self.base..]
+            .iter()
+            .rev()
+            .find(|f| f.vars.contains_key(name))
+            .is_some_and(|f| f.integer_types.contains_key(name))
+        {
+            return Ok(());
+        }
+        let v = self.writable(name, s)?;
+        if let (Shape::Segments(kind @ RowKind::Numbers, _), Value::Array(all)) =
+            (&mut v.shape, &v.value)
+        {
+            if all.is_empty() {
+                *kind = inferred;
+            }
+        }
+        Ok(())
+    }
     pub(super) fn append_row(
         &mut self,
         name: &str,
@@ -54,6 +79,7 @@ impl Machine<'_> {
             self.capture_row(name);
             self.pending.cells.extend(appended);
         }
+        self.infer_empty_row(name, &shape, s)?;
         let v = self.writable(name, s)?;
         if v.fixed {
             return Err(err(s, "固定長配列の行は追加できません"));
@@ -78,9 +104,6 @@ impl Machine<'_> {
         else {
             return Err(err(s, "可変長の行が必要です"));
         };
-        if data.is_empty() && *kind == RowKind::Numbers {
-            *kind = next
-        }
         if row.is_empty()
             && shape == Shape::Plain
             && matches!(*kind, RowKind::Chars | RowKind::Bools)
@@ -286,25 +309,14 @@ impl Machine<'_> {
                 let mut cells = std::mem::take(&mut self.pending.cells);
                 let hint = self.element_hint(&name, &call.args[1]);
                 let item = self.eval_with_hint(&call.args[1], hint.as_deref())?;
-                if hint.is_none() && kind == Shape::Plain && data.is_empty() {
-                    let v = self.writable(&name, s)?;
-                    if let (Shape::Segments(k @ RowKind::Numbers, _), Value::Array(all)) =
-                        (&mut v.shape, &v.value)
-                    {
-                        if all.is_empty() {
-                            match item {
-                                Value::Bool(_) => {
-                                    *k = RowKind::Bools;
-                                    kind = Shape::Bools;
-                                }
-                                Value::Character(_) => {
-                                    *k = RowKind::Chars;
-                                    kind = Shape::Chars;
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
+                if kind == Shape::Plain && data.is_empty() {
+                    let inferred = match item {
+                        Value::Bool(_) => Shape::Bools,
+                        Value::Character(_) => Shape::Chars,
+                        _ => Shape::Plain,
+                    };
+                    self.infer_empty_row(&name, &inferred, s)?;
+                    kind = self.row_kind(&name, s)?;
                 }
                 data.insert(j, cell(&kind, item)?);
                 if j <= cells.len() {

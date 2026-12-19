@@ -773,6 +773,9 @@ impl Machine<'_> {
                     && self.segment_name(&i.expr).is_some()
                     && matches!(value, Value::Array(_))
                 {
+                    if matches!(&value,Value::Array(a) if !a.is_empty()) {
+                        self.infer_empty_row(&n, &rhs_shape, s)?;
+                    }
                     if self.row_kind(&n, s)? != rhs_shape
                         && !(rhs_shape == Shape::Plain
                             && matches!(&value,Value::Array(a) if a.is_empty()))

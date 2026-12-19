@@ -257,3 +257,18 @@ fn first_insert_sets_empty_row_type() {
             .is_err()
     );
 }
+
+#[test]
+fn first_nonempty_assignment_sets_row_type() {
+    check(
+        r#"fn main(){let mut rows=vec![vec![];2];rows[0]=vec![true];rows[1].insert(0,false);println!("{} {}",rows[0][0],rows[1][0]);let mut chars=vec![vec![];2];chars[1]=vec!['あ'];chars[0].push('文');println!("{}{}",chars[0][0],chars[1][0]);}"#,
+        "true false文あ",
+    );
+    for src in [
+        "fn main(){let mut v=vec![vec![];2];v[0]=vec![1];v[1]=vec![true];}",
+        "fn main(){let mut v=vec![vec![];2];v[0]=vec![true];v[1]=vec!['x'];}",
+        "fn main(){let mut v:Vec<Vec<u32>>=vec![vec![];2];v[0]=vec![true];}",
+    ] {
+        assert!(execute(src).is_err(), "{src}");
+    }
+}

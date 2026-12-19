@@ -29,3 +29,18 @@ it("keeps old text and opens closed drafts as independent copies", () => {
   expect(copy.disabledRules.at(-1)).toBe(true);
   expect(copy.breaks.at(-1)).toEqual([1]);
 });
+
+it("checkpoints an inactive draft before replacing it and switching tabs", () => {
+  const before = initialWorkspace(),
+    slot = before.drafts.length - 1;
+  before.drafts[slot] = "unsaved";
+  const after = structuredClone(before);
+  after.drafts[slot] = "generated";
+  after.sample = slot;
+  expect(checkpoints(before, after, 1).map((v) => v.source)).toEqual([
+    "unsaved",
+  ]);
+  after.drafts[slot] = "unsaved";
+  after.inputs[slot] = "imported";
+  expect(checkpoints(before, after, 2)).toHaveLength(1);
+});

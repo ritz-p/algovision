@@ -15,9 +15,9 @@ export type Revision = {
 export function checkpoints(before: Workspace, after: Workspace, at: number) {
   const out: Revision[] = [];
   const closed = before.tabs.filter(
-    (t) => !after.tabs.some((a) => a.id === t.id),
+    (t) => !after.tabs.some((a) => a.slot === t.slot),
   );
-  for (const slot of new Set([before.sample, ...closed.map((t) => t.slot)])) {
+  for (const slot of [...samples.keys(), ...before.tabs.map((t) => t.slot)]) {
     const t = before.tabs.find((t) => t.slot === slot);
     const removed = closed.some((tab) => tab.slot === slot);
     if (

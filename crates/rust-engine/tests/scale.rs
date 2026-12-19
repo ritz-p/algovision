@@ -163,5 +163,42 @@ fn cube_and_large_dp() {
     )
     .unwrap();
     assert_eq!(r.arrays[0].data[399999], 5);
-    assert!(run_profile("fn main(){let dp=vec![vec![0;1000];401];}", "", cfg()).is_err());
+    assert!(run_profile("fn main(){let dp=vec![vec![0;1000];2501];}", "", cfg()).is_err());
+}
+
+#[test]
+fn large_repeats_are_charged_without_snapshot_clones() {
+    let src="fn main(){let mut dp=vec![vec![0;1501];1501];dp[1500][1500]=9;println!(\"{}\",dp[1500][1500]);}";
+    let r = run_profile(
+        src,
+        "",
+        Config {
+            light: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(r.output, "9\n");
+    assert_eq!(r.omitted, 1);
+    assert!(run_profile(src, "", Config::default()).is_err());
+    assert!(execute(src).unwrap_err().message.contains("8,192"));
+    let r = run_profile(
+        "fn main(){let a=vec![0;1000001];println!(\"{}\",a.len());}",
+        "",
+        Config {
+            light: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(r.output, "1000001\n");
+    assert!(run_profile(
+        "fn main(){let a=vec![0;2500000];let b=vec![0;2500000];}",
+        "",
+        Config {
+            light: true,
+            ..Default::default()
+        }
+    )
+    .is_err());
 }

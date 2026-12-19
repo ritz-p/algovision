@@ -1,3 +1,4 @@
+import { markerMessage } from "./diagnosis";
 import { useEffect, useRef } from "react";
 import * as monaco from "monaco-editor/esm/vs/editor/editor.api";
 import "monaco-editor/esm/vs/basic-languages/rust/rust.contribution";
@@ -289,7 +290,7 @@ export function CodeEditor({
         ? [
             {
               severity: monaco.MarkerSeverity.Error,
-              message: error.message,
+              message: markerMessage(error.message),
               startLineNumber: error.line,
               endLineNumber: error.line,
               startColumn: error.column,

@@ -21,6 +21,23 @@ impl Machine<'_> {
             return Err(err(s, "引数が正しくありません"));
         }
         let (v, kind) = self.eval_shaped(&m.receiver)?;
+        if let (Shape::RefTupleOption(width), "unwrap_or") = (&kind, op.as_str()) {
+            let arg = &m.args[0];
+            let (fallback, ty) = self.initializer(composite::inner(arg))?;
+            if !(ty == Shape::RefTuple(*width)
+                || matches!(arg, Expr::Reference(_)) && ty == Shape::Tuple(*width))
+            {
+                return Err(err(s, "既定値には同じ長さのタプル参照が必要です"));
+            }
+            if let Some(out) = dest {
+                *out = Shape::RefTuple(*width);
+            }
+            return Ok(if let Value::SomeTuple(row) = v {
+                Value::Array(row)
+            } else {
+                fallback
+            });
+        }
         if op == "unwrap_or" && kind.borrowed_option() && matches!(v, Value::Optional(_)) {
             let fallback = self.eval(composite::inner(&m.args[0]))?;
             let Value::Optional(x) = v else {

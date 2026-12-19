@@ -79,3 +79,27 @@ fn empty_and_copied_lookup() {
         "8 2 猫\n",
     );
 }
+
+#[test]
+fn window_binding() {
+    check(
+        r#"fn main(){let a=vec![1,2];let win=a.windows(2);let a=vec![9];for w in win {println!("{}",w[0]);}println!("{}",a[0]);}"#,
+        "1\n9\n",
+    );
+}
+#[test]
+fn borrowed_tuple_default() {
+    check(
+        r#"fn main(){let v=vec![(1,2)];let p=v.get(9).unwrap_or(&(0,0));let q=v.get(0).unwrap_or(&(9,9));println!("{} {}",p.0,q.1);}"#,
+        "0 2\n",
+    );
+    assert!(execute("fn main(){let v=vec![(1,2)];let p=v.get(0).unwrap_or(&(1,2,3));}").is_err());
+}
+#[test]
+fn count_order() {
+    for stage in ["", ".map(|&x| x)"] {
+        let source = r#"fn next(n:&mut usize)->usize{*n+=1;*n}
+ fn main(){let a=vec![1,2,3,4];let mut n=0;let total=a.iter()STAGE.skip(next(&mut n)).take(next(&mut n)).sum::<i32>();println!("{} {}",total,n);}"#;
+        check(&source.replace("STAGE", stage), "5 2\n");
+    }
+}

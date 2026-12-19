@@ -420,6 +420,7 @@ impl Machine<'_> {
             if frame.loans.get(&n).is_some_and(|loans| !loans.is_empty()) {
                 return Err(err(s, format!("{n} は借用中です")));
             }
+            frame.preserve_windows(&n);
             frame.windows.remove(&n);
             if let Some(old) = frame.vars.remove(&n) {
                 if frame.reference_params.remove(&n) && old.mutable {

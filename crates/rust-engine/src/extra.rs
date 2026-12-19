@@ -198,11 +198,7 @@ impl Machine<'_> {
             if matches!(m.method.to_string().as_str(), "take" | "skip" | "step_by")
                 && m.args.len() == 1
             {
-                let count = self.index(&m.args[0])?;
-                if m.method == "step_by" && count == 0 {
-                    return Err(err(e.span(), "刻み幅は正数です"));
-                }
-                adapters.push((m.method.to_string(), count));
+                adapters.push(m);
                 current = &m.receiver;
                 continue;
             }
@@ -211,7 +207,7 @@ impl Machine<'_> {
             }
             current = &m.receiver;
             match m.method.to_string().as_str() {
-                "rev" => adapters.push(("rev".into(), 0)),
+                "rev" => adapters.push(m),
                 "copied" | "cloned" => copied = true,
                 "iter" | "into_iter" => {
                     borrowed = m.method == "iter";
@@ -248,6 +244,22 @@ impl Machine<'_> {
                 bounds = Some((lo, hi));
             }
         }
+        let resolve = |vm: &mut Self| -> Result<Vec<(String, usize)>> {
+            adapters
+                .into_iter()
+                .rev()
+                .map(|m| {
+                    let count = match m.args.first() {
+                        Some(e) => vm.index(e)?,
+                        None => 0,
+                    };
+                    if m.method == "step_by" && count == 0 {
+                        return Err(err(e.span(), "刻み幅は正数です"));
+                    }
+                    Ok((m.method.to_string(), count))
+                })
+                .collect()
+        };
         // Slice indices are relative to the selected row. Trace reads use absolute indices.
         let sliced = |range: std::ops::Range<usize>| {
             let (lo, end) = bounds.unwrap_or((0, None));
@@ -263,7 +275,7 @@ impl Machine<'_> {
                 if matches!(self.row_kind(&n, e.span())?, Shape::Chars | Shape::Bools) {
                     let i = self.index(&row.index)?;
                     let (range, _) = self.row_bounds(&n, i, e.span())?;
-                    let indices = apply_adapters(sliced(range)?, adapters);
+                    let indices = apply_adapters(sliced(range)?, resolve(self)?);
                     return Ok(Iteration {
                         name: n,
                         indices,
@@ -307,12 +319,13 @@ impl Machine<'_> {
             Value::Matrix { cols: 2, data } => data.len() / 2,
             _ => self.array(&n, e.span())?.len(),
         };
-        let indices = apply_adapters(sliced(0..len)?, adapters);
+        let borrowed = (borrowed || *kind == Shape::RefItems) && !copied;
+        let indices = apply_adapters(sliced(0..len)?, resolve(self)?);
         Ok(Iteration {
             name: n,
             indices,
             indexed,
-            borrowed: (borrowed || *kind == Shape::RefItems) && !copied,
+            borrowed,
             row_cells: false,
         })
     }
@@ -512,7 +525,7 @@ impl Machine<'_> {
 
 fn apply_adapters(range: std::ops::Range<usize>, adapters: Vec<(String, usize)>) -> Vec<usize> {
     let mut indices: Vec<_> = range.collect();
-    for (kind, k) in adapters.into_iter().rev() {
+    for (kind, k) in adapters {
         match kind.as_str() {
             "rev" => indices.reverse(),
             "take" => indices.truncate(k),

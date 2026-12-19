@@ -9,6 +9,29 @@ pub(super) struct Windows {
     width: usize,
     shape: Shape,
     owner: usize,
+    saved: Option<std::rc::Rc<Vec<i128>>>,
+}
+impl Frame {
+    // Preserve a borrowed binding before a same-scope let replaces its name.
+    pub(super) fn preserve_windows(&mut self, name: &str) {
+        let Some(var) = self.vars.get(name) else {
+            return;
+        };
+        let (Value::Array(data) | Value::Matrix { data, .. }) = &var.value else {
+            return;
+        };
+        let mut copy = None;
+        for w in self
+            .windows
+            .values_mut()
+            .filter(|w| w.owner == self.id && w.source == name && w.saved.is_none())
+        {
+            w.saved = Some(
+                copy.get_or_insert_with(|| std::rc::Rc::new(data.clone()))
+                    .clone(),
+            );
+        }
+    }
 }
 impl Machine<'_> {
     fn sequence_layout(&self, name: &str, s: Span) -> Option<(usize, usize, Shape)> {
@@ -127,24 +150,41 @@ impl Machine<'_> {
             shape,
             count,
             owner,
+            saved: None,
         }))
     }
     fn read_window(&mut self, w: &Windows, i: usize, s: Span) -> Result<(Value, Shape)> {
-        if self.frames[self.base..]
+        let start = i * w.width;
+        let mut frames = self.frames[self.base..]
             .iter()
             .rev()
-            .find(|f| f.vars.contains_key(&w.source))
-            .map(|f| f.id)
-            != Some(w.owner)
-        {
-            return Err(err(s, "windows の元の配列が隠れています"));
-        }
-        let start = i * w.width;
+            .filter(|f| f.vars.contains_key(&w.source));
+        let saved = if let Some(data) = &w.saved {
+            Some(data.as_slice())
+        } else if frames.next().is_some_and(|f| f.id == w.owner) {
+            None
+        } else {
+            let v = frames
+                .find(|f| f.id == w.owner)
+                .and_then(|f| f.vars.get(&w.source));
+            match v.map(|v| &v.value) {
+                Some(Value::Array(a) | Value::Matrix { data: a, .. }) => Some(a.as_slice()),
+                _ => return Err(err(s, "windows の元の配列がありません")),
+            }
+        };
         let mut data = Vec::new();
         let mut cells = Vec::new();
-        for j in start..start + w.width * w.size {
-            data.push(self.iter_read(&w.source, j, s)?);
-            cells.push(std::mem::take(&mut self.pending.inputs));
+        if let Some(saved) = saved {
+            data.extend_from_slice(
+                saved
+                    .get(start..start + w.width * w.size)
+                    .ok_or_else(|| err(s, "windows の範囲外です"))?,
+            );
+        } else {
+            for j in start..start + w.width * w.size {
+                data.push(self.iter_read(&w.source, j, s)?);
+                cells.push(std::mem::take(&mut self.pending.inputs));
+            }
         }
         self.pending.cells = cells;
         let value = if matches!(w.shape, Shape::Pairs | Shape::Tuples) {

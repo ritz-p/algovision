@@ -531,6 +531,7 @@ impl Machine<'_> {
             return Err(err(s, "終端操作の引数が不正です"));
         }
         let mut stages = vec![];
+        let mut counts = vec![];
         let mut source = &*m.receiver;
         let mut flat = None;
         if let Expr::MethodCall(stage) = source {
@@ -556,8 +557,8 @@ impl Machine<'_> {
                 }
                 if matches!(inner,Expr::MethodCall(c) if matches!(c.method.to_string().as_str(),"map"|"filter"|"filter_map"|"take_while"|"skip_while"))
                 {
-                    let count = self.index(&stage.args[0])?;
-                    stages.push((stage.method.to_string(), None, false, count));
+                    counts.push((stages.len(), &stage.args[0]));
+                    stages.push((stage.method.to_string(), None, false, 0));
                     source = &stage.receiver;
                     continue;
                 }
@@ -647,6 +648,9 @@ impl Machine<'_> {
             row_cells = it.row_cells;
             (it.name, it.indices, it.borrowed)
         };
+        for (index, arg) in counts.into_iter().rev() {
+            stages[index].3 = self.index(arg)?;
+        }
         let ordinary = pairs.is_none() && !flatten_rows;
         let compound = ordinary && self.is_composite(&name, s);
         let tuple = ordinary

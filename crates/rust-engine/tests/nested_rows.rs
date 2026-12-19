@@ -226,3 +226,34 @@ fn copying_a_row_preserves_only_its_own_cell_origins() {
         );
     }
 }
+
+#[test]
+fn pop_result_depends_on_removed_cell() {
+    for init in ["vec![vec![1,2]]", "vec![];rows.push(vec![1,2])"] {
+        let events = execute(&format!(
+            "fn main(){{let mut rows={init};let last=rows[0].pop().unwrap();}}"
+        ))
+        .unwrap();
+        let last = events
+            .iter()
+            .find(|e| matches!(&e.action,Action::VariableDeclared{name,..} if name=="last"))
+            .unwrap();
+        let flow = &last.flow.as_ref().unwrap().data;
+        assert_eq!(
+            flow.inputs.iter().map(|v| v.index).collect::<Vec<_>>(),
+            [Some(1)]
+        );
+        assert!(flow.cells.is_empty());
+    }
+}
+#[test]
+fn first_insert_sets_empty_row_type() {
+    check(
+        r#"fn main(){let mut rows=vec![vec![];2];rows[0].insert(0,true);println!("{}",rows[0][0]);let mut a=vec![vec![];2];a[1].insert(0,'猫');println!("{}",a[1][0]);}"#,
+        "true猫",
+    );
+    assert!(
+        execute("fn main(){let mut a=vec![vec![];2];a[0].insert(0,1);a[1].insert(0,true);}")
+            .is_err()
+    );
+}

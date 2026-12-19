@@ -110,6 +110,7 @@ export type Variable = {
   type: string;
   cols?: number;
   rowOffsets?: number[];
+  previousCols?: number;
   previousRowOffsets?: number[];
   keys?: number[];
   changed: number;
@@ -216,6 +217,7 @@ export function previousText(v: Variable) {
         ...v,
         value: v.previous,
         rowOffsets: v.previousRowOffsets,
+        cols: v.previousCols,
       });
 }
 export function variableText(v: Variable) {

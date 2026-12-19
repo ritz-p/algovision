@@ -219,7 +219,9 @@ impl Machine<'_> {
             self.note(&name, None);
             return Ok(Some(Value::Bool(empty)));
         }
-        let kind = self.row_kind(&name, s)?;
+        let mut kind = self.row_kind(&name, s)?;
+        // A pop has two outputs: the new row and the removed scalar.
+        let mut popped = (op == "pop").then(|| std::mem::take(&mut self.pending));
         let Value::Array(mut data) = self.read_segment(&name, i, s)? else {
             return Ok(None);
         };
@@ -231,7 +233,7 @@ impl Machine<'_> {
             let (range, _) = self.row_bounds(&name, i, s)?;
             self.capture_row_range(&name, range);
         }
-        let cell = |v: Value| match (&kind, v) {
+        let cell = |kind: &Shape, v: Value| match (kind, v) {
             (Shape::Chars, Value::Character(c)) => Ok(c as i128),
             (Shape::Bools, Value::Bool(b)) => Ok(i128::from(b)),
             (Shape::Plain, Value::Int(x)) => Ok(x),
@@ -249,11 +251,15 @@ impl Machine<'_> {
                 let arg = composite::inner(&call.args[0]);
                 let hint = self.element_hint(&name, arg);
                 let value = self.eval_with_hint(arg, hint.as_deref())?;
-                return Ok(Some(Value::Bool(data.contains(&cell(value)?))));
+                return Ok(Some(Value::Bool(data.contains(&cell(&kind, value)?))));
             }
             ("pop", 0) => {
                 let value = data.pop();
-                self.pending.cells.pop();
+                if let (Some(out), Some(origins)) = (&mut popped, self.pending.cells.pop()) {
+                    for origin in origins {
+                        flow::add_input(&mut out.inputs, &mut out.partial, origin);
+                    }
+                }
                 if unwrap {
                     let x = value.ok_or_else(|| err(s, "空の行から取り出せません"))?;
                     result = match kind {
@@ -279,10 +285,28 @@ impl Machine<'_> {
                 }
                 let mut cells = std::mem::take(&mut self.pending.cells);
                 let hint = self.element_hint(&name, &call.args[1]);
-                data.insert(
-                    j,
-                    cell(self.eval_with_hint(&call.args[1], hint.as_deref())?)?,
-                );
+                let item = self.eval_with_hint(&call.args[1], hint.as_deref())?;
+                if hint.is_none() && kind == Shape::Plain && data.is_empty() {
+                    let v = self.writable(&name, s)?;
+                    if let (Shape::Segments(k @ RowKind::Numbers, _), Value::Array(all)) =
+                        (&mut v.shape, &v.value)
+                    {
+                        if all.is_empty() {
+                            match item {
+                                Value::Bool(_) => {
+                                    *k = RowKind::Bools;
+                                    kind = Shape::Bools;
+                                }
+                                Value::Character(_) => {
+                                    *k = RowKind::Chars;
+                                    kind = Shape::Chars;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                data.insert(j, cell(&kind, item)?);
                 if j <= cells.len() {
                     cells.insert(j, self.pending.inputs.clone());
                 }
@@ -332,6 +356,9 @@ impl Machine<'_> {
             _ => return Err(err(s, "行の操作の引数を確認してください")),
         }
         self.replace_row(&name, i, data, s)?;
+        if let Some(out) = popped {
+            self.pending = out;
+        }
         Ok(Some(result))
     }
     pub(super) fn sort_rows(&mut self, name: &str, s: Span) -> Result<()> {

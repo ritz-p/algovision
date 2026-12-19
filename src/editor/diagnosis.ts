@@ -1,6 +1,6 @@
 // Keep the original diagnostic intact; the suggestion is optional.
 export function diagnosis(message: string) {
-  if (/8,192|60,000|履歴.*上限|履歴.*MiB|トレース.*上限/.test(message))
+  if (/8,?192|60,?000|履歴.*上限|履歴.*MiB|トレース.*上限/.test(message))
     return {
       large: true,
       help: "通常実行は配列8,192要素、6万ステップまでです。大規模実行の軽量履歴では整数配列を40万要素まで扱えます。",

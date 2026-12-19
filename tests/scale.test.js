@@ -110,3 +110,12 @@ it("keeps windowed rows inside the selected 3D plane", () => {
   expect(diagnosis("添字が不正です").help).toContain("a.len()");
   expect(diagnosis("UTF-8 の境界").help).toContain("chars()");
 });
+
+it("matches plain decimal input limits before generic input advice", () => {
+  for (const message of [
+    "配列の長さは 8192 以内にしてください",
+    "標準入力は配列ごとに 8192 要素までです",
+  ]) {
+    expect(diagnosis(message).large).toBe(true);
+  }
+});

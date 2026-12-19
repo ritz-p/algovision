@@ -86,6 +86,17 @@ impl Machine<'_> {
         if row.len() > range.len() && len - range.len() + row.len() > self.array_limit() {
             return Err(err(s, "配列の要素数が上限を超えました"));
         }
+        // The snapshot replaces one row. Cells outside that row keep their original writers.
+        if self.profile.is_none() {
+            let mut replacement = std::mem::take(&mut self.pending.cells);
+            if replacement.len() != row.len() {
+                replacement = vec![self.pending.inputs.clone(); row.len()]
+            }
+            self.capture_row(name);
+            if self.pending.cells.len() == len {
+                self.pending.cells.splice(range.clone(), replacement);
+            }
+        }
         let fixed = self.rows_fixed(name);
         let v = self.writable(name, s)?;
         if let Value::Matrix { data, cols } = &v.value {

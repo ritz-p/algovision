@@ -1,6 +1,6 @@
 use super::*;
 use syn::{BinOp as B, UseTree};
-const MOD: i128 = 998_244_353;
+pub(super) const MOD: i128 = 998_244_353;
 
 #[derive(Default)]
 pub(super) struct Imports {
@@ -47,7 +47,7 @@ impl Imports {
         matches!(expr,Expr::Path(p) if input::path(&p.path).strip_suffix("::new").is_some_and(|t|self.mint.iter().any(|name|name==t)))
     }
 }
-fn power(mut a: i128, mut b: i128) -> i128 {
+pub(super) fn power(mut a: i128, mut b: i128) -> i128 {
     let mut result = 1;
     while b > 0 {
         if b & 1 != 0 {
@@ -72,37 +72,9 @@ pub(super) fn calculate(op: &B, a: i128, b: i128, s: Span) -> Result<i128> {
     Ok(v.rem_euclid(MOD))
 }
 impl Machine<'_> {
-    fn mint_expr(&self, e: &Expr) -> bool {
-        match e {
-            Expr::Paren(p) => self.mint_expr(&p.expr),
-            Expr::Unary(u) if matches!(u.op, syn::UnOp::Neg(_)) => self.mint_expr(&u.expr),
-            Expr::Call(c) => self.imports.mint_new(&c.func),
-            Expr::Path(_) => ident(e).is_ok_and(|n| {
-                self.variable(&n, e.span())
-                    .is_ok_and(|var| var.shape == Shape::Mint)
-            }),
-            Expr::MethodCall(m) if m.method == "pow" || m.method == "inv" => {
-                self.mint_expr(&m.receiver)
-            }
-            Expr::Binary(b) if matches!(b.op, B::Add(_) | B::Sub(_) | B::Mul(_) | B::Div(_)) => {
-                self.mint_expr(&b.left) || self.mint_expr(&b.right)
-            }
-            _ => false,
-        }
-    }
     pub(super) fn contest_value(&mut self, e: &Expr) -> Result<Option<(Value, Shape)>> {
         let s = e.span();
         match e {
-            Expr::Unary(u)
-                if !self.imports.mint.is_empty()
-                    && matches!(u.op, syn::UnOp::Neg(_))
-                    && self.mint_expr(&u.expr) =>
-            {
-                Ok(Some((
-                    Value::Int((-self.integer(&u.expr)?).rem_euclid(MOD)),
-                    Shape::Mint,
-                )))
-            }
             Expr::Call(c) if c.args.len() == 1 && self.imports.mint_new(&c.func) => Ok(Some((
                 Value::Int(self.integer(&c.args[0])?.rem_euclid(MOD)),
                 Shape::Mint,
@@ -121,19 +93,13 @@ impl Machine<'_> {
             }
             Expr::MethodCall(m)
                 if !self.imports.mint.is_empty()
-                    && matches!(m.method.to_string().as_str(), "val" | "pow" | "inv")
-                    && self.mint_expr(&m.receiver) =>
+                    && matches!(m.method.to_string().as_str(), "val" | "inv") =>
             {
-                let a = self.integer(&m.receiver)?;
+                let (Value::Int(a), Shape::Mint) = self.eval_shaped(&m.receiver)? else {
+                    return Err(err(s, "ModInt が必要です"));
+                };
                 let x = match (m.method.to_string().as_str(), m.args.len()) {
                     ("val", 0) => return Ok(Some((Value::Int(a), Shape::Plain))),
-                    ("pow", 1) => {
-                        let exp = self.integer(&m.args[0])?;
-                        if exp < 0 {
-                            return Err(err(s, "指数は非負整数です"));
-                        }
-                        power(a, exp)
-                    }
                     ("inv", 0) if a != 0 => power(a, MOD - 2),
                     _ => return Err(err(s, "ModInt の引数と逆元の有無を確認してください")),
                 };

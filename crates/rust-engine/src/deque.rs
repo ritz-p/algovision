@@ -345,6 +345,17 @@ impl Machine<'_> {
         ordinal: Option<usize>,
         mode: TupleItem,
     ) -> Result<()> {
+        self.typed_tuple_body(pat, values, body, ordinal, mode, &[])
+    }
+    pub(super) fn typed_tuple_body(
+        &mut self,
+        pat: &Pat,
+        values: Vec<i128>,
+        body: &syn::Block,
+        ordinal: Option<usize>,
+        mode: TupleItem,
+        widths: &[Option<scalars::IntType>],
+    ) -> Result<()> {
         let pat = self.start_item(pat, ordinal)?;
         let (pat, mode) = if let Pat::Reference(p) = pat {
             (&*p.pat, TupleItem::Owned)
@@ -372,6 +383,27 @@ impl Machine<'_> {
                     pat.span(),
                 )?;
             }
+        }
+        let frame = self.frames.last_mut().unwrap();
+        match pat {
+            Pat::Tuple(t) => {
+                for (p, width) in t.elems.iter().zip(widths) {
+                    let p = if let Pat::Reference(r) = p {
+                        &*r.pat
+                    } else {
+                        p
+                    };
+                    if let (Pat::Ident(id), Some(ty)) = (p, width) {
+                        frame.integer_types.insert(id.ident.to_string(), *ty);
+                    }
+                }
+            }
+            Pat::Ident(id) if !widths.is_empty() => {
+                frame
+                    .tuple_types
+                    .insert(id.ident.to_string(), widths.to_vec());
+            }
+            _ => {}
         }
         self.block(body, false)?;
         self.leave_binding(body.brace_token.span.close())

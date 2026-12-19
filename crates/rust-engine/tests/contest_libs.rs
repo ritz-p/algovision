@@ -41,3 +41,19 @@ fn directions() {
     let src = r#"use petgraph::unionfind::UnionFind;fn main(){let x=0usize;let mut d=UnionFind::new(3);for &(dx,dy) in [(1,0),(!0,0),(0,1),(0,!0)].iter(){let p=x.wrapping_add(dx);let q=x.wrapping_add(dy);if p<2&&q<2{d.union(0,p+q);}}println!("{} {} {}",d.equiv(0,1),!0u8,127i8.wrapping_add(1));}"#;
     assert_eq!(output(src), ["true 255 -128"]);
 }
+
+#[test]
+fn expression_shapes() {
+    assert_eq!(
+        output(
+            r#"use ac_library::ModInt998244353 as Mint; fn main(){let a=Mint::new(1);let b=-(if true{a}else{a});println!("{} {} {}",b, (if true {b} else{a}).pow(3).val(),(-b).val());}"#
+        ),
+        ["998244352 998244352 1"]
+    );
+    assert_eq!(
+        output(
+            r#"fn main(){for &(x,_) in [(255u8,0u8),(255,1)].iter(){println!("{}",x.wrapping_add(1));}}"#
+        ),
+        ["0", "0"]
+    );
+}

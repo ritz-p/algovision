@@ -892,10 +892,19 @@ impl Machine<'_> {
                 if (m.method == "abs_diff" || m.method == "pow") && m.args.len() == 1 =>
             {
                 let (a, b) = if m.method == "pow" {
-                    (
-                        int(self.eval_with_hint(&m.receiver, hint)?, s)?,
-                        int(self.eval_with_hint(&m.args[0], Some("u32"))?, s)?,
-                    )
+                    let (operand, kind) = self.eval_shaped_with_hint(&m.receiver, hint)?;
+                    let a = int(operand, s)?;
+                    if kind == Shape::Mint {
+                        let exp = int(self.eval_with_hint(&m.args[0], Some("u64"))?, s)?;
+                        if exp < 0 {
+                            return Err(err(s, "指数は非負整数です"));
+                        }
+                        if let Some(out) = shape {
+                            *out = Shape::Mint
+                        }
+                        return Ok(Value::Int(contest_libs::power(a, exp)));
+                    }
+                    (a, int(self.eval_with_hint(&m.args[0], Some("u32"))?, s)?)
                 } else {
                     let ty = self
                         .number_type(&m.receiver)
@@ -1188,9 +1197,15 @@ impl Machine<'_> {
                     }
                     _ => Err(err(s, "参照引数が必要です")),
                 },
-                syn::UnOp::Neg(_) => match self.eval(&u.expr)? {
-                    Value::Float(f) => numeric::float(-f, s),
-                    v => math(&B::Sub(Default::default()), 0, int(v, s)?, s).map(Value::Int),
+                syn::UnOp::Neg(_) => match self.eval_shaped(&u.expr)? {
+                    (Value::Int(n), Shape::Mint) => {
+                        if let Some(out) = shape {
+                            *out = Shape::Mint
+                        }
+                        Ok(Value::Int((-n).rem_euclid(contest_libs::MOD)))
+                    }
+                    (Value::Float(f), _) => numeric::float(-f, s),
+                    (v, _) => math(&B::Sub(Default::default()), 0, int(v, s)?, s).map(Value::Int),
                 },
                 syn::UnOp::Not(_) => match self.eval_with_hint(&u.expr, hint)? {
                     Value::Int(n) => {

@@ -383,11 +383,27 @@ impl Machine<'_> {
             if it.method == "iter" && it.args.is_empty() {
                 if let Expr::Array(literal) = &*it.receiver {
                     if literal.elems.iter().all(|e| matches!(e, Expr::Tuple(_))) {
+                        let mut widths = vec![];
+                        for e in &literal.elems {
+                            if let Some(types) = self.tuple_widths(e) {
+                                if widths.is_empty() {
+                                    widths = types
+                                } else {
+                                    for (slot, ty) in widths.iter_mut().zip(types) {
+                                        if slot.is_none() {
+                                            *slot = ty
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         let mut rows = Vec::new();
                         let mut budget = self.array_limit();
                         for e in &literal.elems {
                             self.pending = flow::expression(e);
-                            let (Value::Array(row), Shape::Tuple(_)) = self.eval_shaped(e)? else {
+                            let (Value::Array(row), Shape::Tuple(_)) =
+                                self.local_tuple(e, Some(&widths))?
+                            else {
                                 return Err(err(e.span(), "整数タプルが必要です"));
                             };
                             budget = budget
@@ -399,12 +415,13 @@ impl Machine<'_> {
                         for (j, (row, inputs)) in rows.into_iter().enumerate() {
                             self.pending = inputs;
                             self.emit(f.span(), Action::LoopIteration)?;
-                            self.tuple_body(
+                            self.typed_tuple_body(
                                 &f.pat,
                                 row,
                                 &f.body,
                                 indexed.then_some(j),
                                 TupleItem::Borrowed,
+                                &widths,
                             )?;
                             if self.end_iteration() {
                                 break;

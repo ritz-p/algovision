@@ -171,7 +171,12 @@ impl Shape {
         })
     }
 }
-pub fn definitions(file: &syn::File) -> Result<HashMap<String, Vec<String>>> {
+pub(super) struct RecordDefinitions {
+    pub names: HashMap<String, Vec<String>>,
+    pub types: HashMap<String, Vec<Option<scalars::IntType>>>,
+}
+pub(super) fn definitions(file: &syn::File) -> Result<RecordDefinitions> {
+    let mut types = HashMap::new();
     let mut defs = HashMap::new();
     for item in &file.items {
         match item {
@@ -204,6 +209,13 @@ pub fn definitions(file: &syn::File) -> Result<HashMap<String, Vec<String>>> {
                     }
                     fields.push(n);
                 }
+                types.insert(
+                    d.ident.to_string(),
+                    d.fields
+                        .iter()
+                        .map(|f| scalars::declared_integer(&f.ty))
+                        .collect(),
+                );
                 if defs.insert(d.ident.to_string(), fields).is_some() {
                     return Err(err(d.span(), "構造体の名前が重複しています"));
                 }
@@ -211,7 +223,7 @@ pub fn definitions(file: &syn::File) -> Result<HashMap<String, Vec<String>>> {
             _ => (),
         }
     }
-    Ok(defs)
+    Ok(RecordDefinitions { names: defs, types })
 }
 impl Machine<'_> {
     pub fn initializer(&mut self, e: &Expr) -> Result<(Value, Shape)> {
@@ -337,7 +349,11 @@ impl Machine<'_> {
                     return Err(err(s, "フィールドが重複しています"));
                 }
                 used[i] = true;
-                values[i] = self.integer(&f.expr)?;
+                let hint = self.record_types[&n][i].map(scalars::IntType::name);
+                values[i] = eval::int(
+                    self.eval_with_hint(&f.expr, hint.as_deref())?,
+                    f.expr.span(),
+                )?;
             }
             return Ok((Value::Array(values), Shape::Record(n)));
         }

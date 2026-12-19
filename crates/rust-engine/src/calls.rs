@@ -655,6 +655,16 @@ impl Machine<'_> {
                             mutable: change,
                         });
                     }
+                    if name == "__av_self" {
+                        // self.field is lowered to an indexed read from this argument.
+                        if let Shape::Record(ty) = &self.variable(&original, s)?.shape {
+                            frame
+                                .tuple_types
+                                .insert(name.clone(), self.record_types[ty].clone());
+                        } else if let Some(fields) = self.tuple_widths(unparen(e)) {
+                            frame.tuple_types.insert(name.clone(), fields);
+                        }
+                    }
                     let v = if change {
                         &*self.writable(&original, s)?
                     } else {

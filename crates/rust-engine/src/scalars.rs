@@ -305,10 +305,42 @@ impl Machine<'_> {
             }
             Expr::Field(f) => {
                 let syn::Member::Unnamed(k) = &f.member else {
-                    return None;
+                    let syn::Member::Named(id) = &f.member else {
+                        return None;
+                    };
+                    // Rows and recursive links keep the same field declarations as
+                    // their root record. Never evaluate an index during inference.
+                    let mut base = &*f.base;
+                    loop {
+                        base = match base {
+                            Expr::Index(i) => &i.expr,
+                            Expr::Field(field) => &field.base,
+                            Expr::MethodCall(m) => &m.receiver,
+                            _ => break,
+                        };
+                    }
+                    let shape = &self.variable(&ident(base).ok()?, base.span()).ok()?.shape;
+                    let (Shape::Record(ty) | Shape::Rows(ty) | Shape::Tree(ty)) = shape else {
+                        return None;
+                    };
+                    let i = self.records.get(ty)?.iter().position(|n| id == n)?;
+                    return self.record_types.get(ty)?.get(i).copied().flatten();
                 };
                 self.tuple_widths(&f.base)?
                     .get(k.index as usize)
+                    .copied()
+                    .flatten()
+            }
+            Expr::Index(i) if matches!(&*i.expr,Expr::Path(p) if p.path.is_ident("__av_self")) => {
+                let Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Int(index),
+                    ..
+                }) = &*i.index
+                else {
+                    return None;
+                };
+                self.tuple_widths(&i.expr)?
+                    .get(index.base10_parse::<usize>().ok()?)
                     .copied()
                     .flatten()
             }

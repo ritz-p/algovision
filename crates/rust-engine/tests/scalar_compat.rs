@@ -423,3 +423,19 @@ fn tuple_return_and_argument_hints_reach_each_element() {
         "0 8 256 0 0\n",
     );
 }
+
+#[test]
+fn record_fields_use_independent_declared_widths() {
+    check(
+        r#"struct S{ x:u8,y:i8 }
+        impl S{fn inc(&self)->u8{self.x.saturating_add(1)}}
+        fn main(){
+            let mut s=S{y:-1,x:255};
+            println!("{} {} {:b} {}",s.x.saturating_add(1),s.y.count_ones(),s.y,s.inc());
+            s.x="256".parse().unwrap_or_default();
+            let rows=vec![S{x:"256".parse().unwrap_or_default(),y:-1}];
+            println!("{} {} {}",s.x,rows[0].x,rows[0].y.count_ones());
+        }"#,
+        "255 8 11111111 255\n0 0 8\n",
+    );
+}

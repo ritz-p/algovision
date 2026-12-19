@@ -151,6 +151,7 @@ struct Machine<'a> {
     entry_owner: Option<usize>,
     links: HashMap<String, Vec<usize>>,
     records: HashMap<String, Vec<String>>,
+    record_types: HashMap<String, Vec<Option<scalars::IntType>>>,
     functions: HashMap<String, &'a syn::ItemFn>,
     local_functions: calls::LocalFunctions<'a>,
     call_blocks: HashMap<usize, &'a syn::Block>,
@@ -568,7 +569,10 @@ fn run(
     }
     let mut file = syn::parse_file(src).map_err(syntax)?;
     let labels = vector_record::lower(&mut file)?;
-    let records = containers::definitions(&file)?;
+    let containers::RecordDefinitions {
+        names: records,
+        types: record_types,
+    } = containers::definitions(&file)?;
     syntax_ext::lower(&mut file, &records)?;
     let functions = calls::definitions(&file)?;
     let arguments = syntax_ext::macro_blocks(&file);
@@ -595,6 +599,7 @@ fn run(
         guard: None,
         links: recursive::definitions(&file),
         records,
+        record_types,
         functions,
         local_functions: calls::LocalFunctions::collect(&file, &arguments)?,
         call_blocks: HashMap::from([(0, &*main.block)]),

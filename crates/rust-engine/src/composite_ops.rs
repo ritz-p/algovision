@@ -119,7 +119,14 @@ impl Machine<'_> {
         };
         if matches!(
             op.as_str(),
-            "unwrap" | "is_some" | "is_none" | "unwrap_or" | "unwrap_or_default" | "or_insert"
+            "sort_by"
+                | "sort_unstable_by"
+                | "unwrap"
+                | "is_some"
+                | "is_none"
+                | "unwrap_or"
+                | "unwrap_or_default"
+                | "or_insert"
         ) {
             return Ok(None);
         }
@@ -199,6 +206,26 @@ impl Machine<'_> {
                 })));
             }
             ("contains", [key]) => return Ok(Some(Value::Bool(c.items.contains(key)))),
+            ("get", [Value::Int(i)]) if c.form == Form::Vector => {
+                let index = usize::try_from(*i).map_err(|_| err(s, "負の添字は使用できません"))?;
+                return Ok(Some(
+                    c.items
+                        .get(index)
+                        .map(|v| group(Form::Some, vec![v.clone()]))
+                        .unwrap_or(Value::Optional(None)),
+                ));
+            }
+            ("first" | "last", []) if c.form == Form::Vector => {
+                let v = if op == "last" {
+                    c.items.last()
+                } else {
+                    c.items.first()
+                };
+                return Ok(Some(
+                    v.map(|v| group(Form::Some, vec![v.clone()]))
+                        .unwrap_or(Value::Optional(None)),
+                ));
+            }
             ("contains_key" | "get", [key]) if c.form == Form::Map => {
                 let found = c.items.as_chunks::<2>().0.iter().find(|r| &r[0] == key);
                 if op == "contains_key" {

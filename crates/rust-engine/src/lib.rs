@@ -27,6 +27,7 @@ mod flow;
 mod inference;
 mod ordered;
 mod priority;
+mod sequence;
 mod vec_ops;
 use algovision_trace::{Flow, Inputs, Origin};
 mod branches;
@@ -114,6 +115,7 @@ struct Variable {
 }
 #[derive(Default)]
 struct Frame {
+    windows: HashMap<String, sequence::Windows>,
     id: usize,
     moved: std::collections::HashSet<String>,
     reference_params: std::collections::HashSet<String>,
@@ -432,6 +434,8 @@ impl Machine<'_> {
             }
             frame.closures.remove(&n);
             frame.entries.remove(&n);
+            frame.preserve_windows(&n);
+            frame.windows.remove(&n);
             if let Some(old) = frame.vars.remove(&n) {
                 if frame.reference_params.remove(&n) && old.mutable {
                     let last = frame.versions.get(&n).map(|writer| writer.last);

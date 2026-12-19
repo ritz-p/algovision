@@ -41,7 +41,10 @@ impl Machine<'_> {
         let Value::Array(data) = v else {
             return Err(err(source.span(), "一次元配列が必要です"));
         };
-        if !matches!(kind, Shape::Plain | Shape::Chars | Shape::RefItems) {
+        if !matches!(
+            kind,
+            Shape::Plain | Shape::Chars | Shape::RefCharItems | Shape::RefItems
+        ) {
             return Err(err(source.span(), "整数列または文字列が必要です"));
         }
         let mut indexed: Vec<_> = data.into_iter().enumerate().collect();
@@ -64,7 +67,7 @@ impl Machine<'_> {
     }
     pub(super) fn count_items(&mut self, m: &ExprMethodCall) -> Result<(Vec<i128>, Shape)> {
         let (data, kind) = self.adapter_values(&m.receiver)?;
-        if kind == Shape::Chars {
+        if kind.char_items() {
             return Err(err(m.span(), "counts は整数列に対応しています"));
         }
         let mut positions = HashMap::new();
@@ -160,7 +163,9 @@ impl Machine<'_> {
                     if let Ok(name) = ident(&it.receiver) {
                         let var = self.variable(&name, s)?;
                         let tuple = match (&var.shape, &var.value) {
-                            (Shape::TupleVec(w), Value::Array(a)) => Some((*w, a.len() / w)),
+                            (Shape::TupleVec(w) | Shape::RefTupleItems(w), Value::Array(a)) => {
+                                Some((*w, a.len() / w))
+                            }
                             (Shape::Pairs | Shape::Tuples, Value::Matrix { data, cols }) => {
                                 Some((*cols, data.len() / cols))
                             }
@@ -194,7 +199,7 @@ impl Machine<'_> {
                             std::mem::swap(&mut self.pending, &mut outer);
                             self.merge_inputs(&inputs);
                             if let Some(dest) = shape {
-                                *dest = Shape::TupleVec(width)
+                                *dest = Shape::RefTupleItems(width)
                             }
                             return Ok(Some(Value::Array(data)));
                         }
@@ -211,8 +216,10 @@ impl Machine<'_> {
             if m.method == "count" {
                 return Ok(Some(Value::Int(data.len() as i128)));
             }
-            if kind == Shape::Chars {
-                return self.finish_characters(data, m, hint, shape).map(Some);
+            if kind.char_items() {
+                return self
+                    .finish_characters(data, m, hint, shape, kind.borrowed_items())
+                    .map(Some);
             }
             if let Some(dest) = shape {
                 *dest = kind
@@ -227,7 +234,7 @@ impl Machine<'_> {
                 if i > 0 {
                     text.push_str(&sep)
                 }
-                if kind == Shape::Chars {
+                if kind.char_items() {
                     text.push_str(&segments::text(&[x]))
                 } else {
                     text.push_str(&x.to_string())

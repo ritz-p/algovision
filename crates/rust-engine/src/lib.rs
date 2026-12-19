@@ -339,7 +339,7 @@ impl Machine<'_> {
                     {
                         Some("bool".into())
                     }
-                    Shape::Chars
+                    Shape::Chars | Shape::RefCharItems
                         if matches!(
                             &a,
                             Action::VariableChanged {

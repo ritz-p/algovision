@@ -175,3 +175,30 @@ fn counts_preserves_key_ownership() {
         "3 24 2",
     );
 }
+
+#[test]
+fn filtered_tuples_keep_borrowed_fields() {
+    check(
+        r#"let a=vec![(1,2),(3,4)];let v=a.iter().filter(|_|true).collect_vec();for (x,_) in v {print!("{}",*x);}"#,
+        "13",
+    );
+    check(
+        r#"let a=vec![(1,2,3)];let v=a.iter().filter(|_|true).collect_vec();for &(x,_,z) in v {print!("{}{}",x,z);}"#,
+        "13",
+    );
+}
+#[test]
+fn borrowed_character_permutations() {
+    check(
+        r#"let a=vec!['猫'];for p in a.iter().permutations(1){print!("{}",*p[0]);for c in p {print!("{}",*c);}}"#,
+        "猫猫",
+    );
+    check(
+        r#"let a=vec!['a'];for p in a.iter().copied().permutations(1){for mut c in p {c='b';print!("{}",c);}}"#,
+        "b",
+    );
+    check(
+        r#"let a=vec!['c'];let v=a.iter().sorted().collect_vec();for x in v {print!("{}",*x);}"#,
+        "c",
+    );
+}

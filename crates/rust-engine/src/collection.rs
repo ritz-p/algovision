@@ -63,6 +63,7 @@ impl Machine<'_> {
             Shape::Segments(..) => return Err(err(s, "行全体への代入は未対応です")),
             Shape::TupleDeque(_)
             | Shape::TupleVec(_)
+            | Shape::RefTupleItems(_)
             | Shape::Heap
             | Shape::MinPairs
             | Shape::OrderedSet(_)

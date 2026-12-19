@@ -303,7 +303,10 @@ impl Machine<'_> {
         let kind = &source.shape;
         let typed_cells = matches!(
             (&source.shape, &source.value),
-            (Shape::Chars | Shape::Bools, Value::Array(_))
+            (
+                Shape::Chars | Shape::RefCharItems | Shape::Bools,
+                Value::Array(_)
+            )
         );
         if !(allow_non_numeric
             && (kind.tuple_width().is_some()
@@ -331,7 +334,7 @@ impl Machine<'_> {
             Value::Matrix { cols: 2, data } => data.len() / 2,
             _ => self.array(&n, e.span())?.len(),
         };
-        let borrowed = (borrowed || *kind == Shape::RefItems) && !copied;
+        let borrowed = (borrowed && !copied) || (kind.borrowed_items() && (borrowed || !copied));
         let indices = apply_adapters(sliced(0..len)?, resolve(self)?);
         Ok(Iteration {
             name: n,
@@ -513,23 +516,12 @@ impl Machine<'_> {
                     )?;
                     return Ok(());
                 }
-                let mut borrowed = false;
-                let mut probe = source;
-                while let Expr::MethodCall(stage) = probe {
-                    match stage.method.to_string().as_str() {
-                        "iter" => {
-                            borrowed = true;
-                            break;
-                        }
-                        "into_iter" | "copied" | "cloned" | "map" | "filter_map" => break,
-                        _ => probe = &stage.receiver,
-                    }
-                }
                 let (values, kind) = self.adapter_values(source)?;
+                let borrowed = kind.borrowed_items();
                 self.emit(f.span(), Action::LoopStarted { depth: 1 })?;
                 for (i, x) in values.into_iter().enumerate() {
                     self.emit(f.span(), Action::LoopIteration)?;
-                    let item = if kind == Shape::Chars {
+                    let item = if kind.char_items() {
                         eval::character(x, f.span())?
                     } else {
                         Value::Int(x)

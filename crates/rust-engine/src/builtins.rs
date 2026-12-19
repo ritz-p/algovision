@@ -208,7 +208,7 @@ impl Machine<'_> {
         let Ok(n) = ident(cur) else { return Ok(None) };
         let mut items = vec![];
         match &self.variable(&n, s)?.shape {
-            Shape::Chars => {
+            Shape::Chars | Shape::RefCharItems => {
                 for i in self.iteration(source, true)?.indices {
                     items.push(eval::character(self.iter_read(&n, i, s)?, s)?);
                 }

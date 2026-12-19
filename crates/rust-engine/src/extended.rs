@@ -57,7 +57,7 @@ impl Machine<'_> {
                     !locals.contains_key(&n)
                         && self
                             .variable(&n, expr.span())
-                            .is_ok_and(|v| v.shape == Shape::Chars)
+                            .is_ok_and(|v| v.shape.char_items())
                 })
                 .then_some(Shape::CharOption),
             Expr::Call(call) => {
@@ -168,7 +168,7 @@ impl Machine<'_> {
             }
             if let (Some(out), "find") = (dest, op.as_str()) {
                 *out = match self.variable(&name, s)?.shape {
-                    Shape::Chars | Shape::Segments(RowKind::Chars, _) => {
+                    Shape::Chars | Shape::RefCharItems | Shape::Segments(RowKind::Chars, _) => {
                         Shape::character_payload(borrowed)
                     }
                     Shape::Bools | Shape::Segments(RowKind::Bools, _) => {
@@ -326,7 +326,9 @@ impl Machine<'_> {
     }
     fn item_value(&self, name: &str, x: i128, s: Span) -> Result<Value> {
         Ok(match self.variable(name, s)?.shape {
-            Shape::Chars | Shape::Segments(RowKind::Chars, _) => eval::character(x, s)?,
+            Shape::Chars | Shape::RefCharItems | Shape::Segments(RowKind::Chars, _) => {
+                eval::character(x, s)?
+            }
             Shape::Bools | Shape::Segments(RowKind::Bools, _) => Value::Bool(x != 0),
             _ => Value::Int(x),
         })
@@ -794,10 +796,10 @@ impl Machine<'_> {
         let tuple = ordinary
             && matches!(
                 self.variable(&name, s)?.shape,
-                Shape::TupleVec(_) | Shape::Pairs | Shape::Tuples
+                Shape::TupleVec(_) | Shape::RefTupleItems(_) | Shape::Pairs | Shape::Tuples
             );
         let chars =
-            char_source || row_cells || ordinary && self.variable(&name, s)?.shape == Shape::Chars;
+            char_source || row_cells || ordinary && self.variable(&name, s)?.shape.char_items();
         let typed = chars || ordinary && self.variable(&name, s)?.shape == Shape::Bools;
         if tuple && !matches!(stages.last(),Some((op,..)) if op=="map") {
             return Err(err(s, "タプル列には map で変換を指定してください"));
@@ -1175,7 +1177,7 @@ impl Machine<'_> {
         if let Some(kind) = char_output {
             if m.method == "collect" {
                 self.pending.cells = cells;
-                return self.finish_characters(data, m, hint, shape);
+                return self.finish_characters(data, m, hint, shape, kind.borrowed_option());
             }
             if m.method == "min" || m.method == "max" {
                 if let Some(dest) = shape {

@@ -151,3 +151,15 @@ fn join_order() {
         "12S1,2",
     );
 }
+
+#[test]
+fn typed_adapters_keep_width() {
+    check(
+        r#"let a=vec![vec![255u8]];let v=a.iter().flatten().map(|x|x.saturating_add(1)).collect_vec();println!("{:?}",v);"#,
+        "[255]",
+    );
+    check(
+        r#"let a=vec![255u8];let v=a.iter().copied().unique().sorted().dedup().collect_vec();println!("{}",v[0].saturating_add(1));for x in a.iter().unique(){println!("{}",x.saturating_add(1));}"#,
+        "255255",
+    );
+}

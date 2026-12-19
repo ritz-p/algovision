@@ -50,6 +50,13 @@ impl Machine<'_> {
             return Ok(None);
         };
         let path = input::path(&p.path);
+        if path == "from_digit"
+            && (self.functions.contains_key(&path)
+                || self.callable_owner(&path, c.func.span()).is_some()
+                || self.local_functions.resolve(&path, c.func.span()).is_some())
+        {
+            return Ok(None);
+        }
         let digit = matches!(
             path.as_str(),
             "from_digit" | "char::from_digit" | "std::char::from_digit"
@@ -97,6 +104,7 @@ impl Machine<'_> {
     pub(super) fn case_method(
         &mut self,
         m: &syn::ExprMethodCall,
+        hint: Option<&str>,
         shape: Option<&mut Shape>,
     ) -> Result<Option<Value>> {
         if m.method == "collect" && m.args.is_empty() {
@@ -105,7 +113,7 @@ impl Machine<'_> {
                 if a.len() > self.array_limit() {
                     return Err(err(m.span(), "文字列の要素数が上限を超えました"));
                 }
-                if stdio::generic(m).as_deref() == Some("String") {
+                if Self::string_target(m, hint)? {
                     return Ok(Some(self.checked_text(a.into_iter().collect(), m.span())?));
                 }
                 if let Some(out) = shape {

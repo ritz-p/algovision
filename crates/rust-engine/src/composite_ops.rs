@@ -97,7 +97,10 @@ impl Machine<'_> {
                 let key = self.typed_value(&call.args[0])?;
                 let init = match (entry.method.to_string().as_str(), entry.args.len()) {
                     ("or_insert", 1) => self.typed_value(&entry.args[0])?,
-                    ("or_default", 0) if op == "insert" => group(Form::Set, vec![]),
+                    ("or_default", 0) if op == "insert" => {
+                        let ordered = matches!(&self.variable(&name,s)?.value,Value::Composite(c) if matches!(c.items.get(1),Some(Value::Composite(v)) if v.form==Form::OrderedSet));
+                        group(if ordered { Form::OrderedSet } else { Form::Set }, vec![])
+                    }
                     ("or_default", 0) => Value::Array(vec![]),
                     _ => return Err(bad()),
                 };

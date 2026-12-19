@@ -219,22 +219,24 @@ impl Machine<'_> {
                 | "to_vec" | "as_slice" | "windows" | "filter" | "take_while" | "skip_while" => {
                     self.number_type(&m.receiver)
                 }
-                "collect" | "sum" | "product" | "reduce" | "fold" => stdio::generic(m)
-                    .as_deref()
-                    .and_then(IntType::named)
-                    .or_else(|| {
-                        self.frames[self.base]
-                            .branch_types
-                            .get(&m.span().byte_range())
-                            .copied()
-                    })
-                    .or_else(|| {
-                        if m.method == "fold" {
-                            self.number_type(m.args.first()?)
-                        } else {
-                            self.number_type(&m.receiver)
-                        }
-                    }),
+                "collect" | "sum" | "product" | "reduce" | "fold" | "min" | "max" => {
+                    stdio::generic(m)
+                        .as_deref()
+                        .and_then(IntType::named)
+                        .or_else(|| {
+                            self.frames[self.base]
+                                .branch_types
+                                .get(&m.span().byte_range())
+                                .copied()
+                        })
+                        .or_else(|| {
+                            if m.method == "fold" {
+                                self.number_type(m.args.first()?)
+                            } else {
+                                self.number_type(&m.receiver)
+                            }
+                        })
+                }
                 "map" | "filter_map" | "and_then" => {
                     if let Some(ty) = self.frames[self.base]
                         .branch_types
@@ -255,10 +257,10 @@ impl Machine<'_> {
                 }),
                 "bytes" | "as_bytes" => IntType::named("u8"),
                 "saturating_sub" | "saturating_add" | "saturating_mul" | "checked_pow"
-                | "div_euclid" | "rem_euclid" | "abs" | "min" | "max" | "pow" | "unwrap"
-                | "unwrap_or_default" | "ok" | "expect" | "clone" | "copied" | "cloned" | "get"
-                | "last" | "first" | "find" | "ok_or" | "map_err" | "nth" | "next" | "pop"
-                | "pop_front" | "pop_back" => self.number_type(&m.receiver),
+                | "div_euclid" | "rem_euclid" | "abs" | "pow" | "unwrap" | "unwrap_or_default"
+                | "ok" | "expect" | "clone" | "copied" | "cloned" | "get" | "last" | "first"
+                | "find" | "ok_or" | "map_err" | "nth" | "next" | "pop" | "pop_front"
+                | "pop_back" => self.number_type(&m.receiver),
                 "unwrap_or" => self
                     .number_type(&m.receiver)
                     .or_else(|| self.number_type(m.args.first()?)),

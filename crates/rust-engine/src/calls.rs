@@ -717,13 +717,10 @@ impl Machine<'_> {
         let caller_base = self.base;
         self.base = self.frames.len();
         if let ReturnType::Type(_, t) = &f.sig.output {
-            if matches!(&**t,Type::Path(p) if p.path.segments.last().is_some_and(|seg|seg.ident!="Vec"))
-            {
-                frame.return_error = scalars::error_hint(t);
-                frame.return_type = scalars::binding_hint(t)
-                    .as_deref()
-                    .and_then(scalars::IntType::named);
-            }
+            frame.return_error = scalars::error_hint(t);
+            frame.return_type = scalars::binding_hint(t)
+                .as_deref()
+                .and_then(scalars::IntType::named);
         }
         frame.id = id;
         self.frames.push(frame);

@@ -301,3 +301,24 @@ fn error_projections_receive_the_expected_payload_type() {
         "0 0 256\n",
     );
 }
+
+#[test]
+fn vector_returns_constrain_parsing_before_collection() {
+    check(
+        r#"fn values()->Vec<u8>{vec!["256".parse().unwrap_or_default()]}
+        fn early()->Vec<i8>{return vec!["128".parse().unwrap_or(-1);2];}
+        fn main(){let a=values();let b=early();println!("{} {} {}",a[0],b[1],b[0].count_ones());}"#,
+        "0 -1 8\n",
+    );
+}
+#[test]
+fn extrema_retain_mapping_parameter_widths() {
+    check(
+        r#"fn main(){
+        let a=[255u8];let n=a.iter().map(|&x|x).min().unwrap();
+        let b=[-1i8];let m=b.iter().filter_map(|&x|Some(x)).max().unwrap();
+        println!("{} {}",n.saturating_add(1),m.count_ones());
+    }"#,
+        "255 8\n",
+    );
+}

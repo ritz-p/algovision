@@ -838,7 +838,10 @@ impl Machine<'_> {
                     item_type = self.number_type(&c.body);
                 }
                 if last_map.is_some_and(|last| std::ptr::eq(last, *c))
-                    && matches!(m.method.to_string().as_str(), "collect" | "sum" | "product")
+                    && matches!(
+                        m.method.to_string().as_str(),
+                        "collect" | "sum" | "product" | "min" | "max" | "reduce"
+                    )
                 {
                     self.retain_branch_type(m.span(), &c.body);
                 }

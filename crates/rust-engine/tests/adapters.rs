@@ -202,3 +202,23 @@ fn borrowed_character_permutations() {
         "c",
     );
 }
+
+#[test]
+fn counts_and_permutations_preserve_integer_types() {
+    check(
+        r#"let a=vec![255u8];for (key,n) in a.iter().counts(){print!("{} {}",key.saturating_add(1),n.saturating_add(255));}"#,
+        "255 256",
+    );
+    check(
+        r#"let a=vec![255u8];let m=a.iter().copied().counts();for (key,n) in m {print!("{} {}",key.saturating_add(1),n.saturating_add(255));}"#,
+        "255 256",
+    );
+    check(
+        r#"let a=vec![255u8];let m=a.iter().counts();for (&key,n) in m{print!("{} {}",key.saturating_add(1),n.saturating_add(255));}"#,
+        "255 256",
+    );
+    check(
+        r#"let a=vec![255u8];for p in a.iter().permutations(1) {print!("{}",p[0].saturating_add(1));}"#,
+        "255",
+    );
+}

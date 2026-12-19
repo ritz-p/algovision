@@ -1,14 +1,17 @@
 use super::*;
 use syn::{GenericArgument, PathArguments, Type};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub(super) enum TupleItem {
     Owned,
     Borrowed,
     // Map iterators yield (&K, &V), whereas a set iterator yields &(K1, K2).
     MapEntry,
     // A consumed counts() map can yield (&K, usize).
-    BorrowedKey,
+    Counts {
+        borrowed: [bool; 2],
+        widths: [Option<scalars::IntType>; 2],
+    },
 }
 
 // An unannotated empty deque acquires its element kind on the first push.
@@ -359,10 +362,17 @@ impl Machine<'_> {
             Pat::Wild(_) => (),
             _ => {
                 let (name, mutable) = binding(pat)?;
+                if let TupleItem::Counts { widths, .. } = mode {
+                    self.frames
+                        .last_mut()
+                        .unwrap()
+                        .tuple_types
+                        .insert(name.clone(), widths.to_vec());
+                }
                 self.declare(
                     name,
                     Variable {
-                        shape: if mode == TupleItem::Borrowed {
+                        shape: if matches!(mode, TupleItem::Borrowed) {
                             Shape::RefTuple(values.len())
                         } else {
                             Shape::Tuple(values.len())

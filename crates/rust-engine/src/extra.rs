@@ -166,7 +166,16 @@ impl Machine<'_> {
             }
             let borrowed = match mode {
                 TupleItem::Owned => false,
-                TupleItem::BorrowedKey => i == 0,
+                TupleItem::Counts { borrowed, widths } => {
+                    if let Some(ty) = widths[i] {
+                        self.frames
+                            .last_mut()
+                            .unwrap()
+                            .integer_types
+                            .insert(name.clone(), ty);
+                    }
+                    borrowed[i]
+                }
                 TupleItem::Borrowed | TupleItem::MapEntry => true,
             };
             let shared = borrowed && matches!(pat, Pat::Ident(_));
@@ -403,10 +412,12 @@ impl Machine<'_> {
             }
             if m.method == "counts" && m.args.is_empty() && !indexed {
                 let (data, kind) = self.count_items(m)?;
-                let mode = if kind == Shape::RefKeyMap {
-                    TupleItem::BorrowedKey
-                } else {
-                    TupleItem::Owned
+                let mode = TupleItem::Counts {
+                    borrowed: [kind == Shape::RefKeyMap, false],
+                    widths: [
+                        self.number_type(&m.receiver),
+                        scalars::IntType::named("usize"),
+                    ],
                 };
                 self.emit(f.span(), Action::LoopStarted { depth: 1 })?;
                 for p in data.as_chunks::<2>().0 {
@@ -518,19 +529,15 @@ impl Machine<'_> {
             return Ok(());
         }
         if let Some(items) = self.ordered_items(source)? {
-            let mode = if !items.borrowed {
-                if self.variable(&items.name, f.span())?.shape == Shape::RefKeyMap {
-                    TupleItem::BorrowedKey
-                } else {
-                    TupleItem::Owned
-                }
-            } else if matches!(
-                self.variable(&items.name, f.span())?.shape,
-                Shape::OrderedSet(_)
-            ) {
-                TupleItem::Borrowed
-            } else {
-                TupleItem::MapEntry
+            let kind = &self.variable(&items.name, f.span())?.shape;
+            let mode = match (kind, self.tuple_widths(source).as_deref()) {
+                (Shape::Map | Shape::RefKeyMap, Some([key, count])) => TupleItem::Counts {
+                    borrowed: [items.borrowed || *kind == Shape::RefKeyMap, items.borrowed],
+                    widths: [*key, *count],
+                },
+                _ if !items.borrowed => TupleItem::Owned,
+                (Shape::OrderedSet(_), _) => TupleItem::Borrowed,
+                _ => TupleItem::MapEntry,
             };
             self.emit(f.span(), Action::LoopStarted { depth: 1 })?;
             for (i, range) in items.rows.into_iter().enumerate() {

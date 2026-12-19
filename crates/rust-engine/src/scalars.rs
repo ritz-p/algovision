@@ -188,6 +188,17 @@ impl Machine<'_> {
     pub(super) fn tuple_widths(&self, e: &Expr) -> Option<Vec<Option<IntType>>> {
         match e {
             Expr::Tuple(t) => Some(t.elems.iter().map(|v| self.number_type(v)).collect()),
+            Expr::MethodCall(m) if m.method == "counts" => {
+                Some(vec![self.number_type(&m.receiver), IntType::named("usize")])
+            }
+            Expr::MethodCall(m)
+                if matches!(
+                    m.method.to_string().as_str(),
+                    "into_iter" | "iter" | "clone" | "rev"
+                ) =>
+            {
+                self.tuple_widths(&m.receiver)
+            }
             Expr::Paren(p) => self.tuple_widths(&p.expr),
             Expr::Reference(r) => self.tuple_widths(&r.expr),
             Expr::Path(_) => {
@@ -359,7 +370,9 @@ impl Machine<'_> {
                 .number_type(&b.left)
                 .or_else(|| self.number_type(&b.right)),
             Expr::MethodCall(m) => match m.method.to_string().as_str() {
-                "len" | "count" | "lower_bound" | "upper_bound" => IntType::named("usize"),
+                "len" | "count" | "counts" | "lower_bound" | "upper_bound" => {
+                    IntType::named("usize")
+                }
                 "err" | "unwrap_err" => self.error_type(&m.receiver),
                 "iter" | "into_iter" | "enumerate" | "skip" | "take" | "step_by" | "rev"
                 | "split_off" | "iter_mut" | "to_vec" | "as_slice" | "windows" | "filter"

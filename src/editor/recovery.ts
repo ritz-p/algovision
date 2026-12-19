@@ -1,6 +1,28 @@
 import { useSession } from "../store";
 import { restoreWorkspace, snapshot } from "./workspace";
 
+import { checkpoints, type Revision } from "./versions";
+let connection: IDBDatabase | undefined;
+export function readHistory(): Promise<Revision[]> {
+  return new Promise((resolve, reject) => {
+    if (!connection) return reject(Error("下書きの保存領域を開けません"));
+    const req = connection
+      .transaction("sessions")
+      .objectStore("sessions")
+      .get("versions");
+    req.onsuccess = () => resolve(req.result ?? []);
+    req.onerror = () => reject(req.error);
+  });
+}
+export function clearHistory() {
+  return new Promise<void>((resolve, reject) => {
+    if (!connection) return reject(Error("下書きの保存領域を開けません"));
+    const tx = connection.transaction("sessions", "readwrite");
+    tx.objectStore("sessions").delete("versions");
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+  });
+}
 function openStore() {
   return new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open("algovision-workspace", 1);
@@ -13,12 +35,17 @@ function openStore() {
 export async function recover() {
   try {
     const db = await openStore();
+    connection = db;
+    let revision: string | undefined;
     const data = await new Promise<ReturnType<typeof snapshot> | undefined>(
       (resolve, reject) => {
-        const req = db
-          .transaction("sessions")
-          .objectStore("sessions")
-          .get("current");
+        const store = db.transaction("sessions").objectStore("sessions");
+        const marker = store.get("revision");
+        marker.onsuccess = () => {
+          revision = marker.result;
+        };
+        marker.onerror = () => reject(marker.error);
+        const req = store.get("current");
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
       },
@@ -32,7 +59,10 @@ export async function recover() {
       });
     // Start the transaction on the edit itself, including the last keystroke
     // before a close. IndexedDB serializes readwrite transactions in order.
+    const checkpointAt = new Map<string, number>();
+    let conflict = false;
     useSession.subscribe((s, prev) => {
+      if (conflict) return;
       if (
         s.sample === prev.sample &&
         s.tabs === prev.tabs &&
@@ -46,10 +76,47 @@ export async function recover() {
       )
         return;
       try {
+        const now = Date.now();
+        const entries = checkpoints(prev, s, now).filter(
+          (v) => v.closed || now - (checkpointAt.get(v.key) ?? 0) >= 60_000,
+        );
+        for (const v of entries) checkpointAt.set(v.key, now);
+        const data = snapshot(s);
+        const next = crypto.randomUUID();
         const tx = db.transaction("sessions", "readwrite");
-        tx.objectStore("sessions").put(snapshot(s), "current");
-        tx.onabort = failed;
+        const store = tx.objectStore("sessions");
+        // Compare and write in a single transaction, including across windows.
+        const marker = store.get("revision");
+        marker.onsuccess = () => {
+          if (conflict || marker.result !== revision) {
+            conflict = true;
+            tx.abort();
+            return;
+          }
+          store.put(data, "current");
+          store.put(next, "revision");
+          if (entries.length) {
+            const history = store.get("versions");
+            history.onsuccess = () => {
+              store.put(
+                [...entries, ...(history.result ?? [])].slice(0, 12),
+                "versions",
+              );
+            };
+          }
+        };
+        tx.onabort = () => {
+          for (const v of entries) if (checkpointAt.get(v.key) === now) checkpointAt.delete(v.key);
+          if (conflict)
+            useSession.setState({
+              storageError:
+                "別ウィンドウで変更されました。自動保存を停止しました。別名保存してから開き直してください。",
+            });
+          else failed();
+        };
         tx.oncomplete = () => {
+          revision = next;
+
           if (useSession.getState().storageError)
             useSession.setState({ storageError: undefined });
         };

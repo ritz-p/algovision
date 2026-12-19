@@ -73,6 +73,17 @@ fn cancel() {
 
 #[cfg(feature = "ui-test")]
 #[tauri::command]
+fn ui_test_picker() -> bool {
+    if std::env::var_os("AV_NATIVE_PICKER").is_some() {
+        println!("WebView2: CHECK_PICKER");
+        std::io::Write::flush(&mut std::io::stdout()).ok();
+        return true;
+    }
+    false
+}
+
+#[cfg(feature = "ui-test")]
+#[tauri::command]
 fn ui_test_result(success: bool, detail: String) {
     println!("WebView2: {detail}");
     std::process::exit(if success { 0 } else { 1 });
@@ -114,6 +125,7 @@ fn main() {
                 profile,
                 compile_wasi,
                 cancel,
+                ui_test_picker,
                 ui_test_result
             ])
             .run(tauri::generate_context!())

@@ -11,6 +11,8 @@ import {
   type Tab,
   type FileRef,
 } from "./workspace";
+import { readHistory, clearHistory } from "./recovery";
+import { restoreCopy, type Revision } from "./versions";
 import "./files.css";
 
 type Picker = typeof window & {
@@ -66,7 +68,7 @@ function closeTab(t: Tab) {
   const s = state();
   if (
     s.drafts[t.slot] !== t.saved &&
-    !confirm(t.name + " の未保存の編集を破棄して閉じますか？")
+    !confirm(t.name + " の変更をファイルに保存せず閉じますか？")
   )
     return;
   const tabs = s.tabs.filter((other) => other !== t);
@@ -79,6 +81,7 @@ function closeTab(t: Tab) {
     inputs: clear(s.inputs, ""),
     breaks: clear(s.breaks, []),
     rules: clear(s.rules, ""),
+    disabledRules: clear(s.disabledRules, false),
   });
 }
 async function save(as: boolean, notify: (message: string) => void) {
@@ -145,6 +148,7 @@ export function Files() {
   const active = useRef<HTMLButtonElement>(null);
   const [error, warn] = useState(""),
     [pending, setPending] = useState(false);
+  const [versions, showVersions] = useState<Revision[]>([]);
   const [notice, notify] = useState("");
   useEffect(() => {
     if (pending || !notice) return;
@@ -280,7 +284,10 @@ export function Files() {
         <button
           title="最近使ったファイル"
           disabled={pending}
-          onClick={() => list.current?.showModal()}
+          onClick={() => {
+            list.current?.showModal();
+            task(async () => showVersions(await readHistory()));
+          }}
         >
           <History size={15} />
         </button>
@@ -304,6 +311,38 @@ export function Files() {
           {!!recent.length && (
             <button onClick={() => useSession.setState({ recent: [] })}>
               履歴を消去
+            </button>
+          )}
+          <hr />
+          <strong>下書きと閉じたタブ</strong>
+          <p>直近12件を別タブに復元します。元ファイルは変更しません。</p>
+          {versions.map((v, i) => (
+            <button
+              key={i}
+              disabled={pending}
+              onClick={() => {
+                const patch = restoreCopy(state(), v, crypto.randomUUID());
+                list.current?.close();
+                useSession.setState(patch);
+                activate(patch.tabs.at(-1)!.slot);
+              }}
+            >
+              {v.closed ? "閉じたタブ" : "下書き"} · {v.name} ·{" "}
+              {new Date(v.at).toLocaleString()}
+            </button>
+          ))}
+          {!!versions.length && (
+            <button
+              disabled={pending}
+              onClick={() => {
+                if (confirm("下書き履歴をすべて削除しますか？"))
+                  task(async () => {
+                    await clearHistory();
+                    showVersions([]);
+                  });
+              }}
+            >
+              下書き履歴を消去
             </button>
           )}
         </dialog>

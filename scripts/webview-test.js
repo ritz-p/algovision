@@ -167,6 +167,22 @@
       find(".file-scroll .selected")?.textContent.includes("untitled-"),
     );
 
+    if (await window.__TAURI_INTERNALS__.invoke("ui_test_picker")) {
+      let cancelled = false;
+      const observer = new MutationObserver(() => {
+        if (find(".file-notice")?.textContent.includes("キャンセル"))
+          cancelled = true;
+      });
+      observer.observe(document.body, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+      });
+      for (let i = 0; i < 600 && !cancelled; i++)
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      observer.disconnect();
+      if (!cancelled) throw Error("Native dialog did not cancel first save");
+    }
     // Only replace the interactive picker. WebView2 writes a real file in the
     // isolated profile so permission, readback and overwrite checks still run.
     const root = await navigator.storage.getDirectory();

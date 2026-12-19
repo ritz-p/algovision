@@ -1,3 +1,5 @@
+import { diagnosis } from "../editor/diagnosis";
+import { Scale } from "./Scale";
 import { Complexity } from "../comparison/Complexity";
 import { Changes } from "../explore/Tools";
 import { History as HistoryIcon } from "lucide-react";
@@ -158,7 +160,20 @@ export function Variables({
   );
 }
 export function Console({ state }: { state: State }) {
-  const { history, step, error, seek, busy, selection } = useSession();
+  const {
+    history,
+    step,
+    error,
+    seek,
+    busy,
+    selection,
+    source,
+    inputs,
+    sample,
+    pauseForInput,
+  } = useSession();
+  const [large, openLarge] = useState(false);
+  const advice = error && diagnosis(error.message);
   const [log, show] = useState<
     "console" | "events" | "metrics" | "changes" | "complexity"
   >("console");
@@ -177,6 +192,14 @@ export function Console({ state }: { state: State }) {
   }, [error]);
   return (
     <section className="console">
+      {large && (
+        <Scale
+          light
+          source={source}
+          stdin={inputs[sample]}
+          close={() => openLarge(false)}
+        />
+      )}
       <div className="tabs">
         <button
           className={log === "console" ? "tab active" : "tab"}
@@ -232,7 +255,26 @@ export function Console({ state }: { state: State }) {
           {error && log === "console" ? (
             <div className="error">
               <AlertCircle size={16} />行 {error.line} 列 {error.column}　
-              {error.message}
+              <span>
+                {error.message}
+                {advice?.help && (
+                  <>
+                    <br />
+                    {advice.help}
+                  </>
+                )}
+              </span>
+              {advice?.large && (
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    pauseForInput();
+                    openLarge(true);
+                  }}
+                >
+                  軽量履歴で開く
+                </button>
+              )}
               {events.length > 0 && (
                 <button onClick={() => seek(events.length)}>
                   エラー直前へ ・ {events.length} ステップ

@@ -32,6 +32,8 @@ impl Default for Config {
 }
 #[derive(Debug, Serialize)]
 pub struct Snapshot {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plane_rows: Option<usize>,
     pub name: String,
     pub cols: usize,
     pub chars: bool,
@@ -179,7 +181,16 @@ impl Recorder {
             remaining -= data.len();
             self.report.arrays.push(Snapshot {
                 name,
-                cols: *cols,
+                plane_rows: if let Shape::Cube(h, _) = v.shape {
+                    Some(h)
+                } else {
+                    None
+                },
+                cols: if let Shape::Cube(_, w) = v.shape {
+                    w
+                } else {
+                    *cols
+                },
                 data: data.clone(),
                 chars: v.shape == Shape::Chars,
             })

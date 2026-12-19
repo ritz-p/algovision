@@ -387,3 +387,32 @@ fn light_profile_keeps_char_and_bool_rows() {
     assert_eq!(flags.row_offsets.as_deref(), Some(&[0, 1, 1][..]));
     assert_eq!(letters.row_offsets.as_deref(), Some(&[0, 0, 1][..]));
 }
+
+#[test]
+fn row_count_links_collection_without_reading_cells() {
+    for init in ["vec![vec![1,2]]", "vec![vec![];2]"] {
+        let events = execute(&format!(
+            "fn main(){{let rows={init};let n=rows[0].iter().count();}}"
+        ))
+        .unwrap();
+        let created = events
+            .iter()
+            .find(|e| matches!(&e.action,Action::ArrayCreated{name,..} if name=="rows"))
+            .unwrap();
+        let count = events
+            .iter()
+            .find(|e| matches!(&e.action,Action::VariableDeclared{name,..} if name=="n"))
+            .unwrap();
+        assert!(count
+            .flow
+            .as_ref()
+            .unwrap()
+            .data
+            .inputs
+            .iter()
+            .any(|o| o.step == created.step && o.index.is_none()));
+        assert!(!events
+            .iter()
+            .any(|e| matches!(e.action, Action::ArrayRead { .. })));
+    }
+}

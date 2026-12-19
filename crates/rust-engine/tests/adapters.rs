@@ -222,3 +222,25 @@ fn counts_and_permutations_preserve_integer_types() {
         "255",
     );
 }
+
+#[test]
+fn mapped_width_survives_closure_scope() {
+    for op in ["unique", "dedup", "sorted"] {
+        check(
+            &format!(
+                r#"let x=3u64; let a=vec![255u8];for x in a.iter().map(|x| x.saturating_add(0)).{op}(){{print!("{{}}",x.saturating_add(1));}}"#
+            ),
+            "255",
+        );
+        check(
+            &format!(
+                r#"let a=vec![255u8];for x in a.iter().map(|x| x).{op}(){{print!("{{}}",(*x).saturating_add(1));}}"#
+            ),
+            "255",
+        );
+    }
+    check(
+        r#"let a=vec![255u8];for (key,_) in a.iter().map(|x| x.saturating_add(0)).counts(){print!("{}",key.saturating_add(1));}"#,
+        "255",
+    );
+}

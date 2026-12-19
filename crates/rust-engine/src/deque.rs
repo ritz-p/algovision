@@ -310,7 +310,17 @@ impl Machine<'_> {
         borrowed: bool,
         kind: Shape,
     ) -> Result<()> {
-        let item_type = self.number_type(&f.expr);
+        self.typed_value_body(f, value, ordinal, borrowed, kind, self.number_type(&f.expr))
+    }
+    pub(super) fn typed_value_body(
+        &mut self,
+        f: &syn::ExprForLoop,
+        value: Value,
+        ordinal: Option<usize>,
+        borrowed: bool,
+        kind: Shape,
+        item_type: Option<scalars::IntType>,
+    ) -> Result<()> {
         let pat = self.start_item(&f.pat, ordinal)?;
         let (pat, shape) = match pat {
             Pat::Reference(p) if borrowed => (&*p.pat, kind),

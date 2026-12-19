@@ -816,6 +816,7 @@ impl Machine<'_> {
             return Err(err(s, "整数への変換が必要です"));
         }
         // Infer the output even when take(0), a predicate, or None skips every value.
+        let mut borrowed_output = source_borrowed && !converts && flat.is_none();
         let mut char_output = chars.then(|| Shape::character_payload(source_borrowed));
         if chars {
             for (op, closure, ..) in stages.iter().rev() {
@@ -961,13 +962,28 @@ impl Machine<'_> {
                     frame.return_tuple = tuple;
                     frame.return_error = error;
                     v.ok_or_else(|| err(s, "クロージャに戻り値が必要です"))?
-                } else if chars && matches!(op.as_str(), "map" | "filter_map") {
-                    self.eval_shaped_with_hint(&c.body, output_hint)?
+                } else if matches!(op.as_str(), "map" | "filter_map") {
+                    let (value, mut kind) = self.eval_shaped_with_hint(&c.body, output_hint)?;
+                    // Numeric reads normally copy. Returning the binding itself keeps its reference.
+                    if matches!(&*c.body, Expr::Path(_))
+                        && ident(&c.body)
+                            .and_then(|name| self.variable(&name, c.body.span()))
+                            .is_ok_and(|v| v.shape == Shape::Reference)
+                    {
+                        kind = Shape::Reference;
+                    }
+                    (value, kind)
                 } else {
                     (self.eval_with_hint(&c.body, output_hint)?, Shape::Plain)
                 };
                 if op == "map" || op == "filter_map" {
                     item_type = self.number_type(&c.body);
+                    // Materializing adapters also need the mapped type after the closure scope exits.
+                    if let Some(ty) = item_type {
+                        self.frames[self.base]
+                            .branch_types
+                            .insert(c.span().byte_range(), ty);
+                    }
                 }
                 if last_map.is_some_and(|last| std::ptr::eq(last, *c))
                     && matches!(
@@ -1006,7 +1022,7 @@ impl Machine<'_> {
                         borrowed = result_kind == Shape::Reference;
                     } else {
                         typed_item = result_kind.char_option();
-                        borrowed = typed_item && result_kind.borrowed_option();
+                        borrowed = result_kind == Shape::Reference || result_kind.borrowed_option();
                     }
                 }
                 if op == "filter_map" {
@@ -1122,7 +1138,14 @@ impl Machine<'_> {
                     } else {
                         Value::Int(x)
                     };
-                    self.scalar_body(f, item, indexed.then_some(ordinal), borrowed)?;
+                    self.typed_value_body(
+                        f,
+                        item,
+                        indexed.then_some(ordinal),
+                        borrowed,
+                        Shape::Plain,
+                        item_type,
+                    )?;
                     ordinal += 1;
                     if self.end_iteration() {
                         break 'pipeline;
@@ -1166,6 +1189,7 @@ impl Machine<'_> {
                 }
                 data.push(x);
                 if m.method == "collect" {
+                    borrowed_output = borrowed;
                     cells.push(deps.inputs.clone());
                 }
             }
@@ -1184,7 +1208,7 @@ impl Machine<'_> {
                     *dest = kind;
                 }
             }
-        } else if m.method == "collect" && source_borrowed && !converts && flat.is_none() {
+        } else if m.method == "collect" && borrowed_output {
             if let Some(dest) = shape {
                 *dest = Shape::RefItems;
             }

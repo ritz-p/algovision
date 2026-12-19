@@ -406,7 +406,11 @@ impl Machine<'_> {
                         return Some(*ty);
                     }
                     if let Expr::Closure(c) = m.args.first()? {
-                        self.number_type(&c.body)
+                        self.frames[self.base]
+                            .branch_types
+                            .get(&c.span().byte_range())
+                            .copied()
+                            .or_else(|| self.number_type(&c.body))
                     } else {
                         None
                     }

@@ -79,4 +79,6 @@ jobs:
             target
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
       - name: Exercise the Windows desktop with WebView2
+        env:
+          AV_NATIVE_PICKER: "1"
         run: node scripts/windows-ui.cjs target/release/algovision.exe

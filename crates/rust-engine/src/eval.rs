@@ -387,25 +387,8 @@ impl Machine<'_> {
                     Shape::RefCharOption => Shape::CharOption,
                     Shape::RefBoolOption => Shape::BoolOption,
                     Shape::RefTupleOption(n) => Shape::TupleOption(n),
-                    Shape::RefOption => {
-                        if let Expr::MethodCall(c) = &*m.receiver {
-                            if let Ok(name) = ident(&c.receiver) {
-                                if self.is_composite(&name, c.span()) {
-                                    let var = self.variable(&name, c.span())?;
-                                    let owned = if matches!(v, Value::Optional(None)) {
-                                        composite::missing_option(var)
-                                    } else {
-                                        Shape::Composite
-                                    };
-                                    if let Some(out) = shape {
-                                        *out = owned;
-                                    }
-                                    return Ok(v);
-                                }
-                            }
-                        }
-                        composite::item_kind(&v)
-                    }
+                    Shape::RefVacant(default) => Shape::Vacant(default),
+                    Shape::RefOption => composite::item_kind(&v),
                     _ => return Err(err(m.span(), "参照を持つ Option が必要です")),
                 };
                 if let Some(out) = shape {
@@ -438,7 +421,20 @@ impl Machine<'_> {
                 }
                 if let Some(out) = shape {
                     *out = match m.method.to_string().as_str() {
-                        "get" | "last" | "first" => Shape::RefOption,
+                        "get" | "last" | "first" => {
+                            let name = ident(&m.receiver)?;
+                            let var = self.variable(&name, m.span())?;
+                            if matches!(value, Value::Optional(None))
+                                && matches!(&var.value,Value::Composite(c) if c.form==Form::Vector)
+                            {
+                                match composite::vacant_shape(&var.value, &var.shape) {
+                                    Shape::Vacant(v) => Shape::RefVacant(v),
+                                    _ => Shape::RefOption,
+                                }
+                            } else {
+                                Shape::RefOption
+                            }
+                        }
                         "clone" if matches!(&*m.receiver, Expr::Path(_)) => {
                             match &self.variable(&ident(&m.receiver)?, m.span())?.shape {
                                 kind @ (Shape::RefOption | Shape::Vacant(_)) => kind.clone(),
@@ -878,7 +874,10 @@ impl Machine<'_> {
                     // Vec fields are passed to methods by reference. A slice
                     // is fixed and must not become an owned Vec via clone().
                     Shape::Reference => !source.fixed && matches!(source.value, Value::Array(_)),
-                    Shape::RefOption | Shape::Composite | Shape::Vacant(_) => {
+                    Shape::RefOption
+                    | Shape::RefVacant(_)
+                    | Shape::Composite
+                    | Shape::Vacant(_) => {
                         matches!(source.value, Value::Optional(None))
                     }
                     Shape::Plain

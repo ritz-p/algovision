@@ -49,7 +49,7 @@ impl Machine<'_> {
                 }
                 (Shape::RefBoolOption, Value::Bool(b)) => Value::Bool(x.map_or(b, |x| x != 0)),
                 (Shape::RefOption, Value::Int(n)) => Value::Int(x.unwrap_or(n)),
-                (Shape::RefOption, v) if x.is_none() => v,
+                (Shape::RefOption | Shape::RefVacant(_), v) if x.is_none() => v,
                 _ => return Err(err(s, "Option の要素型が異なります")),
             };
             if let Some(out) = dest {

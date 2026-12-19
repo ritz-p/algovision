@@ -150,3 +150,15 @@ fn cloned_strings() {
         "a fallback 0 2\n",
     );
 }
+
+#[test]
+fn named_missing_strings() {
+    check(
+        r#"fn main(){let v=vec![String::from("a")];
+ let p=v.get(9);let t=p;let s=t.cloned().unwrap_or_default();
+ let b=p.cloned().unwrap_or(String::from("b"));
+ println!("{} {}",s.len(),b);
+ }"#,
+        "0 b\n",
+    );
+}

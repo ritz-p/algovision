@@ -690,6 +690,7 @@ impl Machine<'_> {
                         | Shape::Chars
                         | Shape::CharOption
                         | Shape::RefOption
+                        | Shape::RefVacant(_)
                         | Shape::RefTupleOption(_)
                         | Shape::TupleOption(_)
                         | Shape::TupleVec(_)
@@ -759,14 +760,16 @@ impl Machine<'_> {
                     return Err(err(s, "Option の要素型が異なります"));
                 }
             }
-            if var.shape == Shape::RefOption {
-                if !(rhs_shape == Shape::RefOption
+            if matches!(var.shape, Shape::RefOption | Shape::RefVacant(_)) {
+                if !(matches!(rhs_shape, Shape::RefOption | Shape::RefVacant(_))
                     || matches!(value, Value::Optional(None)) && rhs_shape == Shape::Plain)
                 {
                     return Err(err(s, "参照を含む Option が必要です"));
                 }
-            } else if matches!(var.value, Value::Optional(None)) && rhs_shape == Shape::RefOption {
-                var.shape = Shape::RefOption;
+            } else if matches!(var.value, Value::Optional(None))
+                && matches!(rhs_shape, Shape::RefOption | Shape::RefVacant(_))
+            {
+                var.shape = rhs_shape.clone();
             }
             if matches!(var.shape, Shape::TupleOption(_) | Shape::RefTupleOption(_)) {
                 if !(matches!(value, Value::Optional(None)) && rhs_shape == Shape::Plain

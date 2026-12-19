@@ -28,7 +28,7 @@ impl Machine<'_> {
             index
         } else {
             if a.len() + 2 > MAX_ARRAY {
-                return Err(err(s, "マップは 512 件までです"));
+                return Err(err(s, "マップは 4,096 件までです"));
             }
             let at = if var.shape == Shape::OrderedMap {
                 2 * a.as_chunks::<2>().0.partition_point(|p| p[0] < key)

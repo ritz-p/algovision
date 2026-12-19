@@ -744,3 +744,17 @@ main .visual:has(.viewport.cover) {
   border-color: var(--mint);
   color: var(--mint);
 }
+
+.grid-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font: 12px var(--mono);
+  color: var(--muted);
+  padding-block: 6px;
+}
+.grid-pager button {
+  min-width: 30px;
+}

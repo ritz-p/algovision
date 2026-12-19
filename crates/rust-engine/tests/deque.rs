@@ -132,14 +132,14 @@ fn iterating_and_cloning_use_pairs() {
 }
 
 #[test]
-fn profile_limit_counts_both_coordinates() {
+fn profile_tuple_snapshots_still_obey_cumulative_budget() {
     let src = source(
-        r#"let mut q=VecDeque::new();for i in 0..512 { q.push_back((i,i+1)); } println!("{}",q.len());"#,
+        r#"let mut q=VecDeque::new();for i in 0..1024 { q.push_back((i,i+1)); } println!("{}",q.len());"#,
     );
     let profile = |src: &str| rust_engine::run_profile(src, "", Default::default());
-    assert_eq!(profile(&src).unwrap().output.trim(), "512");
-    assert!(profile(&src.replace("0..512", "0..513"))
+    assert_eq!(profile(&src).unwrap().output.trim(), "1024");
+    assert!(profile(&src.replace("0..1024", "0..4097"))
         .unwrap_err()
         .message
-        .contains("512"));
+        .contains("累積データ量"));
 }

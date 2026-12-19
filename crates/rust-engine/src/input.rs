@@ -166,7 +166,7 @@ pub fn scalar(word: &str, ty: &str, s: Span) -> Result<Value> {
                 word.bytes().map(i128::from).collect()
             };
             if values.len() > MAX_ARRAY {
-                return Err(err(s, "標準入力の文字列が 1024 要素を超えました"));
+                return Err(err(s, "標準入力の文字列が 8,192 要素を超えました"));
             }
             return Ok(Value::Array(values));
         }

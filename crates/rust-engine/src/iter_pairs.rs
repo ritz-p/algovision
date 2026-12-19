@@ -74,7 +74,7 @@ impl Machine<'_> {
     }
     pub(super) fn pair_collect(&mut self, p: &Pairs, s: Span) -> Result<Value> {
         if p.len() > MAX_ARRAY / 2 {
-            return Err(err(s, "ペアは512組までです"));
+            return Err(err(s, "ペアは4,096組までです"));
         }
         let mut data = Vec::new();
         let mut cells = Vec::new();

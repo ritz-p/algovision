@@ -199,7 +199,7 @@ export function apply(s: State, e: Event) {
           } else {
             cells[e.index] = { step: e.step, index: e.index };
             a[e.index] = e.value;
-            if (e.index === k.length) k.push(1024 + e.step);
+            if (e.index === k.length) k.push(-e.step);
           }
           next.value = a;
           next.keys = k;
@@ -223,9 +223,12 @@ export function apply(s: State, e: Event) {
 // A batch never escapes between checkpoints. Alternate two private buffers
 // so the last two versions survive, without cloning every intermediate write.
 class ReplayBatch {
-  private owned?: Variable;
-  private spare?: number[];
-  private changed = 0;
+  // Index buffers by binding identity so interleaving a[i] and b[i] doesn't
+  // force full copies of both arrays on every write. Never retain dead scopes.
+  private owned = new WeakMap<
+    Variable,
+    { changed: number; spare?: number[] }
+  >();
   apply(s: State, e: Event) {
     if (e.kind !== "ArrayWrite" || e.value === null) {
       apply(s, e);
@@ -243,26 +246,25 @@ class ReplayBatch {
       apply(s, e);
       return;
     }
-    if (this.owned !== old) {
+    const buffers = this.owned.get(old);
+    if (!buffers) {
       apply(s, e);
-      this.owned = s.vars[index];
-      this.spare = undefined;
+      this.owned.set(s.vars[index], { changed: e.index });
     } else {
-      const next = this.spare ?? old.value.slice();
-      next[this.changed] = old.value[this.changed];
+      const next = buffers.spare ?? old.value.slice();
+      next[buffers.changed] = old.value[buffers.changed];
       next[e.index] = e.value;
-      this.spare = old.value;
+      buffers.spare = old.value;
       old.previous = old.value;
       old.value = next;
       old.changed = e.step;
       old.cells[e.index] = { step: e.step, index: e.index };
       s.writes++;
+      buffers.changed = e.index;
     }
-    this.changed = e.index;
   }
   release() {
-    this.owned = undefined;
-    this.spare = undefined;
+    this.owned = new WeakMap();
   }
 }
 export class History {

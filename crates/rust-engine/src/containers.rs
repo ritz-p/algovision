@@ -262,7 +262,7 @@ impl Machine<'_> {
                     if empty {
                         let n = self.index(&r.len)?;
                         if n > MAX_ARRAY {
-                            return Err(err(s, "行数は 1,024 までです"));
+                            return Err(err(s, "行数は 8,192 までです"));
                         }
                         return Ok((
                             Value::Array(Vec::new()),

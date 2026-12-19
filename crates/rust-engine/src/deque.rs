@@ -109,7 +109,7 @@ impl Machine<'_> {
                     return Err(mixed());
                 }
                 if data.len() >= MAX_ARRAY {
-                    return Err(err(s, "キューは 1,024 要素までです"));
+                    return Err(err(s, "キューは 8,192 要素までです"));
                 }
                 var.shape = Shape::Deque;
                 if !front {

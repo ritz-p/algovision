@@ -81,7 +81,7 @@ fn slices_and_iterators() {
     for expr in [
         "a[..3].iter().sum::<i32>()",
         "a.iter().fold(0,|x|x)",
-        "a.iter().flat_map(|&x|0..3000).count()",
+        "a.iter().flat_map(|&x|0..9000).count()",
     ] {
         assert!(execute_with_input(&format!("fn main(){{let a=[1,2];let b={expr};}}"), "").is_err())
     }

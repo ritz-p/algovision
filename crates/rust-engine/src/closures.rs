@@ -5,6 +5,8 @@ use syn::visit::Visit;
 pub(super) struct LocalClosure {
     pub(super) expr: syn::ExprClosure,
     integer_types: HashMap<String, scalars::IntType>,
+    error_types: HashMap<String, scalars::IntType>,
+    tuple_types: HashMap<String, Vec<Option<scalars::IntType>>>,
     closures: HashMap<String, std::rc::Rc<LocalClosure>>,
     captured: Vec<(String, Variable, Inputs)>,
 }
@@ -150,6 +152,8 @@ impl Machine<'_> {
         }
         let mut captured = Vec::new();
         let mut integer_types = HashMap::new();
+        let mut error_types = HashMap::new();
+        let mut tuple_types = HashMap::new();
         let mut closures = HashMap::new();
         for n in names.0 {
             if let Some(f) = self.callable_owner(&n, expr.span()) {
@@ -159,6 +163,12 @@ impl Machine<'_> {
                 }
                 if let Some(ty) = f.integer_types.get(&n) {
                     integer_types.insert(n.clone(), *ty);
+                }
+                if let Some(ty) = f.error_types.get(&n) {
+                    error_types.insert(n.clone(), *ty);
+                }
+                if let Some(fields) = f.tuple_types.get(&n) {
+                    tuple_types.insert(n.clone(), fields.clone());
                 }
                 let mut v = self.variable(&n, expr.span())?.clone();
                 self.note(&n, None);
@@ -184,6 +194,8 @@ impl Machine<'_> {
                 expr: expr.clone(),
                 captured,
                 integer_types,
+                error_types,
+                tuple_types,
                 closures,
             }),
         );
@@ -239,6 +251,8 @@ impl Machine<'_> {
         let mut frame = Frame {
             closures: closure.closures.clone(),
             integer_types: closure.integer_types.clone(),
+            error_types: closure.error_types.clone(),
+            tuple_types: closure.tuple_types.clone(),
             ..Default::default()
         };
         if let syn::ReturnType::Type(_, ty) = &expr.output {
@@ -268,6 +282,12 @@ impl Machine<'_> {
                 .or_else(|| self.number_type(a))
             {
                 frame.integer_types.insert(name.clone(), ty);
+            }
+            if let Some(ty) = declared
+                .and_then(scalars::error_hint)
+                .or_else(|| self.error_type(a))
+            {
+                frame.error_types.insert(name.clone(), ty);
             }
             if let Some(fields) = declared
                 .and_then(scalars::tuple_annotation)

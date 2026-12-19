@@ -389,3 +389,20 @@ fn local_closure_parameters_and_capture_widths() {
         "255 8 0\n",
     );
 }
+
+#[test]
+fn captures_retain_error_and_tuple_widths_after_shadowing() {
+    check(
+        r#"fn main(){
+        let r:Result<u8,i8>=Err(-1);let pair=(-1i16,255u8);
+        let f=||r.unwrap_err().count_ones();
+        let g=||{let (a,b)=pair;println!("{} {}",a.count_ones(),b.saturating_add(1));};
+        let r:Result<u8,i64>=Err(-1);let pair=(0i64,0u64);
+        let h=|z:Result<u8,i8>|z.unwrap_err().count_ones();
+        let make=||->Result<u8,i8>{Err(-1)};
+        println!("{} {} {}",f(),h(Err(-1)),make().unwrap_err().count_ones());
+        g();
+    }"#,
+        "8 8 8\n16 255\n",
+    );
+}

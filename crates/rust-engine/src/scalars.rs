@@ -132,6 +132,13 @@ impl Machine<'_> {
                 if n == "Err" {
                     return self.number_type(c.args.first()?);
                 }
+                if let Some(owner) = self.callable_owner(&n, c.func.span()) {
+                    let closure = owner.closures.get(&n)?;
+                    if let syn::ReturnType::Type(_, ty) = &closure.expr.output {
+                        return error_hint(ty);
+                    }
+                    return None;
+                }
                 let f = self
                     .local_functions
                     .resolve(&n, c.func.span())
@@ -187,6 +194,13 @@ impl Machine<'_> {
             }
             Expr::Call(c) => {
                 let n = ident(&c.func).ok()?;
+                if let Some(owner) = self.callable_owner(&n, c.func.span()) {
+                    let closure = owner.closures.get(&n)?;
+                    if let syn::ReturnType::Type(_, ty) = &closure.expr.output {
+                        return tuple_annotation(ty);
+                    }
+                    return None;
+                }
                 let f = self
                     .local_functions
                     .resolve(&n, c.func.span())

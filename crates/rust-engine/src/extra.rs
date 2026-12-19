@@ -379,6 +379,42 @@ impl Machine<'_> {
             }
         }
         let (source, indexed) = Self::split_enumerate(&f.expr);
+        if let Expr::MethodCall(it) = source {
+            if it.method == "iter" && it.args.is_empty() {
+                if let Expr::Array(literal) = &*it.receiver {
+                    if literal.elems.iter().all(|e| matches!(e, Expr::Tuple(_))) {
+                        let mut rows = Vec::new();
+                        let mut budget = self.array_limit();
+                        for e in &literal.elems {
+                            self.pending = flow::expression(e);
+                            let (Value::Array(row), Shape::Tuple(_)) = self.eval_shaped(e)? else {
+                                return Err(err(e.span(), "整数タプルが必要です"));
+                            };
+                            budget = budget
+                                .checked_sub(row.len())
+                                .ok_or_else(|| err(e.span(), "配列が長すぎます"))?;
+                            rows.push((row, std::mem::take(&mut self.pending)));
+                        }
+                        self.emit(f.span(), Action::LoopStarted { depth: 1 })?;
+                        for (j, (row, inputs)) in rows.into_iter().enumerate() {
+                            self.pending = inputs;
+                            self.emit(f.span(), Action::LoopIteration)?;
+                            self.tuple_body(
+                                &f.pat,
+                                row,
+                                &f.body,
+                                indexed.then_some(j),
+                                TupleItem::Borrowed,
+                            )?;
+                            if self.end_iteration() {
+                                break;
+                            }
+                        }
+                        return Ok(());
+                    }
+                }
+            }
+        }
         if let Expr::MethodCall(m) = source {
             if m.method == "permutations" && indexed {
                 self.enumerate_rows(m, Some(f))?;

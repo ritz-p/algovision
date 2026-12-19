@@ -133,7 +133,12 @@ impl Machine<'_> {
         };
         Ok((v, kind, at))
     }
-    fn binary(&mut self, b: &syn::ExprBinary, hint: Option<&str>) -> Result<Value> {
+    fn binary(
+        &mut self,
+        b: &syn::ExprBinary,
+        hint: Option<&str>,
+        shape: Option<&mut Shape>,
+    ) -> Result<Value> {
         let s = b.span();
         let comparison = matches!(
             b.op,
@@ -251,7 +256,14 @@ impl Machine<'_> {
             B::Eq(_) => ("==", a == c),
             B::Ne(_) => ("!=", a != c),
             _ => {
-                let result = math(&b.op, a, c, s)?;
+                let result = if lhs_shape == Shape::Mint || rhs_shape == Shape::Mint {
+                    if let Some(dest) = shape {
+                        *dest = Shape::Mint
+                    }
+                    contest_libs::calculate(&b.op, a, c, s)?
+                } else {
+                    math(&b.op, a, c, s)?
+                };
                 if self.pending.operator.is_some() {
                     self.pending.operands = Some([a, c]);
                 }
@@ -395,6 +407,12 @@ impl Machine<'_> {
         hint: Option<&str>,
         mut shape: Option<&mut Shape>,
     ) -> Result<Value> {
+        if let Some((v, kind)) = self.contest_value(e)? {
+            if let Some(dest) = shape {
+                *dest = kind
+            }
+            return Ok(v);
+        }
         if let Expr::MethodCall(m) = e {
             if let Some(v) = self.adapters(m, hint, shape.as_deref_mut())? {
                 return Ok(v);
@@ -1174,10 +1192,25 @@ impl Machine<'_> {
                     Value::Float(f) => numeric::float(-f, s),
                     v => math(&B::Sub(Default::default()), 0, int(v, s)?, s).map(Value::Int),
                 },
-                syn::UnOp::Not(_) => Ok(Value::Bool(!boolean(self.eval(&u.expr)?, s)?)),
+                syn::UnOp::Not(_) => match self.eval_with_hint(&u.expr, hint)? {
+                    Value::Int(n) => {
+                        let kind = self
+                            .number_type(&u.expr)
+                            .or_else(|| hint.and_then(scalars::IntType::named));
+                        let v = match kind {
+                            Some(t) if t.limits().0 == 0 => t.mask(!n) as i128,
+                            _ => !n,
+                        };
+                        if !(MIN_INT..=MAX_INT).contains(&v) {
+                            return Err(err(s, "整数の範囲外です"));
+                        }
+                        Ok(Value::Int(v))
+                    }
+                    v => Ok(Value::Bool(!boolean(v, s)?)),
+                },
                 _ => Err(err(s, "未対応の単項演算です")),
             },
-            Expr::Binary(b) => self.binary(b, hint),
+            Expr::Binary(b) => self.binary(b, hint, shape),
             Expr::Tuple(t) => {
                 let (value, kind) = self.tuple_value(t)?;
                 if let Some(out) = shape {

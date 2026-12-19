@@ -815,6 +815,7 @@ impl Machine<'_> {
                 if !matches!(
                     self.variable(&n, s)?.shape,
                     Shape::Plain
+                        | Shape::Mint
                         | Shape::BoolOption
                         | Shape::RefBoolOption
                         | Shape::RefCharOption
@@ -843,7 +844,11 @@ impl Machine<'_> {
             } else if let Some(op) = op {
                 let a = int(self.variable(&name, s)?.value.clone(), s)?;
                 let b = int(value, s)?;
-                value = Value::Int(math(op, a, b, s)?);
+                value = Value::Int(if self.variable(&name, s)?.shape == Shape::Mint {
+                    contest_libs::calculate(op, a, b, s)?
+                } else {
+                    math(op, a, b, s)?
+                });
                 self.pending.operands = Some([a, b]);
             }
             if self.is_shared_slice(&name) != (rhs_shape == Shape::SharedChars) {
@@ -995,6 +1000,9 @@ impl Machine<'_> {
         }
     }
     fn method(&mut self, m: &syn::ExprMethodCall) -> Result<()> {
+        if m.method == "union" && self.union_method(m)?.is_some() {
+            return Ok(());
+        }
         if m.method == "for_each" && m.args.len() == 1 {
             if let (Expr::MethodCall(it), Expr::Closure(c)) = (&*m.receiver, &m.args[0]) {
                 if it.method == "iter_mut" && it.args.is_empty() && c.inputs.len() == 1 {

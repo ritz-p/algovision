@@ -418,3 +418,25 @@ fn main() {
 - `itertools::Itertools` の一部を組み込みで扱います。`collect_vec`、整数列の `counts`、整数・文字の `sorted`、`dedup`、`unique`、整数・文字の順列の列挙と `permutations(k).unique().count()` が対象です。順列の重複除去で保持する値は最大40万要素です。生成中にもステップ・時間の上限を適用します。
 - `superslice::Ext` または `superslice::*` を使う昇順整数列の `lower_bound(&x)` と `upper_bound(&x)` に対応します。整列済みであることは呼び出し側で確認してください。
 - 任意のクレートの読み込みや、上記のすべての連鎖・型の組み合わせには対応していません。
+
+### UnionFind と ModInt
+
+ファイル先頭の `use` で次の型を取り込む場合は、実行器内の基本操作を利用できます。ネットワークや外部クレートのコードは使用しません。
+
+```rust
+use petgraph::unionfind::UnionFind;
+use ac_library::modint::ModInt998244353 as Mint;
+
+fn main() {
+    let mut uf = UnionFind::new(4);
+    uf.union(0, 2);
+    println!("{}", uf.equiv(0, 2)); // true
+    let a = Mint::new(10);
+    println!("{}", (a.pow(3) / a).val()); // 100
+}
+```
+
+- UnionFind は `new`、`find`、`equiv`、`union` が対象です。各節点に親とランクの2セルを使い、併合時の更新を記録します。自作の同名構造体・任意の impl への対応とは別です。
+- `ac_library::ModInt998244353` と `ac_library::modint::ModInt998244353` は別名も使えます。単一の値に対して `new`、四則演算、負号、非負整数の `pow`、`inv`、`val`、表示を扱えます。法は 998244353 固定です。ゼロ除算や 0 の逆元はエラーになります。配列・関数境界を越えての剰余型の保持や別の法には対応していません。
+
+上下左右の移動などには `for &(dx, dy) in [(1, 0), (!0, 0)].iter()` の整数タプル列と、64ビットまでの整数の `wrapping_add` / `wrapping_sub` を使えます。

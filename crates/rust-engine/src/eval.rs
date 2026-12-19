@@ -1253,6 +1253,14 @@ impl Machine<'_> {
                         }
                         Ok(v)
                     }
+                    Expr::Field(f)
+                        if ident(&f.base).is_ok_and(|n| {
+                            self.variable(&n, s)
+                                .is_ok_and(|v| matches!(v.shape, Shape::RefTuple(_)))
+                        }) =>
+                    {
+                        self.eval(&u.expr)
+                    }
                     Expr::Index(i)
                         if self.variable(&ident(&i.expr)?, s)?.shape.borrowed_items() =>
                     {
@@ -1654,11 +1662,12 @@ impl Machine<'_> {
                         } else {
                             Shape::Tuple(a.len())
                         };
-                    } else if inner.method == "get"
-                        && matches!(
-                            self.variable(&ident(&inner.receiver)?, s)?.shape,
-                            Shape::OrderedSet(_)
-                        )
+                    } else if inner.method == "peek"
+                        || inner.method == "get"
+                            && matches!(
+                                self.variable(&ident(&inner.receiver)?, s)?.shape,
+                                Shape::OrderedSet(_)
+                            )
                     {
                         *dest = Shape::Reference;
                     }

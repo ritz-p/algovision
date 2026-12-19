@@ -386,6 +386,10 @@ impl Machine<'_> {
 }
 
 fn entry_change(cell: &mut Value, op: &str, v: Value, s: Span) -> Result<Value> {
+    if op == "push" && !matches!(v, Value::Int(_)) && matches!(cell,Value::Array(a) if a.is_empty())
+    {
+        *cell = group(Form::Vector, vec![])
+    }
     match (cell, op, v) {
         (Value::Array(a), "push", Value::Int(x)) => a.push(x),
         (Value::Composite(c), "push", v) if c.form == Form::Vector => {

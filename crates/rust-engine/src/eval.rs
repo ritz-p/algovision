@@ -407,6 +407,12 @@ impl Machine<'_> {
         hint: Option<&str>,
         mut shape: Option<&mut Shape>,
     ) -> Result<Value> {
+        // A declared method on a record takes precedence over imported built-ins.
+        if let Expr::MethodCall(m) = e {
+            if let Some(call) = self.record_call(m) {
+                return self.call_value(&call, shape);
+            }
+        }
         if let Some((v, kind)) = self.contest_value(e)? {
             if let Some(dest) = shape {
                 *dest = kind
@@ -577,9 +583,6 @@ impl Machine<'_> {
                     };
                 }
                 return Ok(value);
-            }
-            if let Some(call) = self.record_call(m) {
-                return self.call_value(&call, shape);
             }
             if let Some(value) = self.scalar_method(m, hint, shape.as_deref_mut())? {
                 return Ok(value);

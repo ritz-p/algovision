@@ -436,7 +436,12 @@ impl Machine<'_> {
                         None
                     }
                 }
-                "count_ones" | "to_digit" | "val" => IntType::named("u32"),
+                "val" | "inv" => match self.record_call(m) {
+                    Some(call) => self.number_type(&Expr::Call(call)),
+                    None if m.method == "val" => IntType::named("u32"),
+                    None => None,
+                },
+                "count_ones" | "to_digit" => IntType::named("u32"),
                 "abs_diff" => self
                     .number_type(&m.receiver)
                     .or_else(|| self.number_type(m.args.first()?))

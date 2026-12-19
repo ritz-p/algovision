@@ -66,3 +66,17 @@ fn residues_keep_u32_width() {
     }"#;
     assert_eq!(output(src), ["4294967294 4294967295 4294967295"]);
 }
+
+#[test]
+fn record_methods_coexist_with_modint() {
+    let src = r#"use ac_library::ModInt998244353 as Mint;
+    struct S{x:i32}
+    impl S{
+        fn val(&self)->i32{self.x}
+        fn inv(&self)->i32{-self.x}
+    }
+    fn main(){let s=S{x:1};let a=Mint::new(1);
+        println!("{} {} {} {} {}",s.val(),s.inv(),!s.val(),!a.val(),a.inv().val());
+    }"#;
+    assert_eq!(output(src), ["1 -1 -2 4294967294 1"]);
+}

@@ -39,13 +39,21 @@ impl Machine<'_> {
         shape: Shape,
         s: Span,
     ) -> Result<()> {
-        let next = match shape {
+        let mut next = match shape {
             Shape::Plain | Shape::Reference => RowKind::Numbers,
             Shape::Bools => RowKind::Bools,
             Shape::Chars => RowKind::Chars,
             _ => return Err(err(s, "行の要素型を確認してください")),
         };
         let cap = self.array_limit();
+        if self.profile.is_none() {
+            let mut appended = std::mem::take(&mut self.pending.cells);
+            if appended.len() != row.len() {
+                appended = vec![self.pending.inputs.clone(); row.len()]
+            }
+            self.capture_row(name);
+            self.pending.cells.extend(appended);
+        }
         let v = self.writable(name, s)?;
         if v.fixed {
             return Err(err(s, "固定長配列の行は追加できません"));
@@ -59,6 +67,12 @@ impl Machine<'_> {
         };
         if data.is_empty() && *kind == RowKind::Numbers {
             *kind = next
+        }
+        if row.is_empty()
+            && shape == Shape::Plain
+            && matches!(*kind, RowKind::Chars | RowKind::Bools)
+        {
+            next = *kind;
         }
         if *kind != next || data.len() + row.len() > cap || offsets.len() > MAX_ARRAY {
             return Err(err(s, "行の要素型または配列の上限を確認してください"));
@@ -191,6 +205,15 @@ impl Machine<'_> {
         let Value::Array(mut data) = self.read_segment(&name, i, s)? else {
             return Ok(None);
         };
+        if self.profile.is_none()
+            && !matches!(op.as_str(), "clone" | "to_vec" | "is_empty" | "contains")
+        {
+            let (range, _) = self.row_bounds(&name, i, s)?;
+            self.capture_row(&name);
+            if let Some(cells) = self.pending.cells.get(range) {
+                self.pending.cells = cells.to_vec();
+            }
+        }
         let cell = |v: Value| match (&kind, v) {
             (Shape::Chars, Value::Character(c)) => Ok(c as i128),
             (Shape::Bools, Value::Bool(b)) => Ok(i128::from(b)),
@@ -213,6 +236,7 @@ impl Machine<'_> {
             }
             ("pop", 0) => {
                 let value = data.pop();
+                self.pending.cells.pop();
                 if unwrap {
                     let x = value.ok_or_else(|| err(s, "空の行から取り出せません"))?;
                     result = match kind {
@@ -236,10 +260,29 @@ impl Machine<'_> {
                 if j > data.len() {
                     return Err(err(s, "行の挿入位置が範囲外です"));
                 }
+                let mut cells = std::mem::take(&mut self.pending.cells);
                 data.insert(j, cell(self.eval(&call.args[1])?)?);
+                if j <= cells.len() {
+                    cells.insert(j, self.pending.inputs.clone());
+                }
+                self.pending.cells = cells;
             }
-            ("reverse", 0) => data.reverse(),
-            ("sort" | "sort_unstable", 0) => data.sort_unstable(),
+            ("reverse", 0) => {
+                data.reverse();
+                self.pending.cells.reverse();
+            }
+            ("sort" | "sort_unstable", 0) => {
+                if self.pending.cells.len() == data.len() {
+                    let mut pairs: Vec<_> = data
+                        .into_iter()
+                        .zip(std::mem::take(&mut self.pending.cells))
+                        .collect();
+                    pairs.sort_by_key(|p| p.0);
+                    (data, self.pending.cells) = pairs.into_iter().unzip();
+                } else {
+                    data.sort_unstable();
+                }
+            }
             ("sort_by" | "sort_by_key", 1) => {
                 let temp = format!("__av_row_{}", self.sequence);
                 let id = syn::Ident::new(&temp, s);
@@ -262,6 +305,7 @@ impl Machine<'_> {
                 *sort.receiver = syn::parse_quote_spanned!(s=>#id);
                 self.custom_sort(&sort)?;
                 data = self.array(&temp, s)?.clone();
+                self.capture_row(&temp);
                 self.leave_binding(s)?;
             }
             _ => return Err(err(s, "行の操作の引数を確認してください")),

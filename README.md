@@ -16,7 +16,7 @@ Rust のコードを編集し、配列・変数・実行行を同期して確認
 
 ## すぐに使う
 
-Windows x64 配布フォルダ内の **algovision.exe** を起動してください。ZIP の場合は全体を展開し、WebView2Loader.dll を exe と同じ場所に置いてください。Microsoft Edge WebView2 ランタイムが必要です。開発ツールや WSL は実行には不要です。
+Windows x64 配布フォルダ内の **algovision.exe** を起動してください。ZIP は全体を展開し、WebView2Loader.dll が含まれる場合は exe と同じ場所に置いてください。Microsoft Edge WebView2 ランタイムが必要です。開発ツールや WSL は実行には不要です。
 
 1. 起動時はバブルソートの最初の比較で一時停止します。左下の再生ボタンで続きを確認できます。
 2. 左のエディタで 2 行目を変更し、**F5** または「実行」を押してください。6 行目の > を < に変えると降順になります。
@@ -97,6 +97,19 @@ npm.cmd run tauri -- dev
 npm.cmd run build
 cargo build --release -p algovision --features custom-protocol
 .\target\release\algovision.exe
+~~~
+
+### Windows 配布用 ZIP
+
+GitHub Actions の Regression では Windows の UI 検査後に `ui-test` を外してリリースビルドし、ZIP を展開して実行器の出力を検査します。PR ではここまでを確認します。main への push と手動実行では、実行結果の Artifacts に `algovision-windows-x64-<コミット SHA>` が 14 日間保存されます。
+
+Actions から取得したアーティファクトを展開し、内側の ZIP のハッシュを確認してから展開してください。
+
+~~~powershell
+$zip = 'algovision-windows-x64.zip'
+$expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw) -split '\s+')[0]
+if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) { throw 'SHA256 mismatch' }
+Expand-Archive -LiteralPath $zip -DestinationPath .\AlgoVision
 ~~~
 
 ## WSL 2 で開発

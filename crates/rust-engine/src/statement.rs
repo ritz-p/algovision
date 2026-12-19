@@ -1007,6 +1007,12 @@ impl Machine<'_> {
         if m.method == "for_each" && m.args.len() == 1 {
             if let (Expr::MethodCall(it), Expr::Closure(c)) = (&*m.receiver, &m.args[0]) {
                 if it.method == "iter_mut" && it.args.is_empty() && c.inputs.len() == 1 {
+                    if c.capture.is_some() || c.asyncness.is_some() {
+                        return Err(err(
+                            c.span(),
+                            "for_each は move と async に対応していません",
+                        ));
+                    }
                     let body = match &*c.body {
                         Expr::Block(b) => b.block.clone(),
                         other => syn::parse_quote!({ #other; }),

@@ -81,6 +81,7 @@ impl Machine<'_> {
                 pat.span(),
             )?;
             let declaration = self.events.len();
+            let enclosing_guard = self.guard;
             let outer = if closure { self.returning.take() } else { None };
             self.scoped(body, None, false)?;
             if closure {
@@ -89,6 +90,7 @@ impl Machine<'_> {
                     return Err(err(s, "for_each は値を返せません"));
                 }
                 self.returning = outer;
+                self.guard = enclosing_guard;
             }
             self.pending = Inputs::default();
             if rows {

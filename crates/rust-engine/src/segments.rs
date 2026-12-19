@@ -173,7 +173,7 @@ impl Machine<'_> {
     }
     pub(super) fn row_kind(&self, name: &str, s: Span) -> Result<Shape> {
         Ok(match self.variable(name, s)?.shape {
-            Shape::Chars | Shape::Segments(RowKind::Chars, _) => Shape::Chars,
+            Shape::Chars | Shape::RefCharItems | Shape::Segments(RowKind::Chars, _) => Shape::Chars,
             Shape::Bools | Shape::Segments(RowKind::Bools, _) => Shape::Bools,
             Shape::Segments(RowKind::Weighted, _) => Shape::Pairs,
             _ => Shape::Plain,

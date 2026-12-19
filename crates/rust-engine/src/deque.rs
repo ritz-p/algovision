@@ -51,7 +51,7 @@ pub(super) fn kind(path: &syn::Path) -> Result<Shape> {
 impl Shape {
     pub(super) fn tuple_width(&self) -> Option<usize> {
         match self {
-            Self::TupleDeque(w) | Self::TupleVec(w) => Some(*w),
+            Self::TupleDeque(w) | Self::TupleVec(w) | Self::RefTupleItems(w) => Some(*w),
             _ => None,
         }
     }
@@ -60,9 +60,9 @@ impl Shape {
             Self::TupleDeque(2) => Some("dequePairs"),
             Self::TupleDeque(3) => Some("dequeTriples"),
             Self::TupleDeque(4) => Some("dequeQuads"),
-            Self::TupleVec(2) => Some("vecPairs"),
-            Self::TupleVec(3) => Some("vecTriples"),
-            Self::TupleVec(4) => Some("vecQuads"),
+            Self::TupleVec(2) | Self::RefTupleItems(2) => Some("vecPairs"),
+            Self::TupleVec(3) | Self::RefTupleItems(3) => Some("vecTriples"),
+            Self::TupleVec(4) | Self::RefTupleItems(4) => Some("vecQuads"),
             _ => None,
         }
     }

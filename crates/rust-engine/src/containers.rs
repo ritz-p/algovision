@@ -27,6 +27,8 @@ pub(super) enum Shape {
     Map,
     RefKeyMap,
     RefItems,
+    RefCharItems,
+    RefTupleItems(usize),
     DoubleRef,
     RefOption,
     RefVacant(Box<Value>),
@@ -48,6 +50,15 @@ pub(super) enum Shape {
     Tree(String),
 }
 impl Shape {
+    pub(super) fn borrowed_items(&self) -> bool {
+        matches!(
+            self,
+            Self::RefItems | Self::RefCharItems | Self::RefTupleItems(_)
+        )
+    }
+    pub(super) fn char_items(&self) -> bool {
+        matches!(self, Self::Chars | Self::RefCharItems)
+    }
     pub(super) fn borrowed_option(&self) -> bool {
         matches!(
             self,
@@ -76,6 +87,7 @@ impl Shape {
             Self::Chars if matches!(value, Value::Matrix { .. }) => {
                 ("grid", "文字の二次元配列", "Vec<Vec<char>>", "".into())
             }
+            Self::RefCharItems => ("cells", "文字への参照を表示", "Vec<&char>", "".into()),
             Self::Chars => ("cells", "文字配列を一文字ずつ表示", "Vec<char>", "".into()),
             Self::Segments(kind, offsets) => (
                 "cells",

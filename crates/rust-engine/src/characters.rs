@@ -104,6 +104,7 @@ impl Machine<'_> {
             cur = &c.receiver;
         }
         let mut data = vec![];
+        let mut borrowed = false;
         if let Expr::MethodCall(c) = cur {
             if c.method == "to_owned"
                 && c.args.is_empty()
@@ -112,7 +113,9 @@ impl Machine<'_> {
             {
                 let (value, kind) = self.eval_shaped(&c.receiver)?;
                 if let (Value::Array(cells), Shape::Chars) = (value, kind) {
-                    return self.finish_characters(cells, m, hint, shape).map(Some);
+                    return self
+                        .finish_characters(cells, m, hint, shape, false)
+                        .map(Some);
                 }
                 return Err(err(s, "文字配列が必要です"));
             }
@@ -160,16 +163,17 @@ impl Machine<'_> {
             if self.row_kind(&name, s)? != Shape::Chars {
                 return Ok(None);
             }
-            self.read_character_items(m, &name, &mut data)?;
+            borrowed = self.read_character_items(m, &name, &mut data)?;
         }
-        self.finish_characters(data, m, hint, shape).map(Some)
+        self.finish_characters(data, m, hint, shape, borrowed)
+            .map(Some)
     }
     fn read_character_items(
         &mut self,
         m: &syn::ExprMethodCall,
         name: &str,
         data: &mut Vec<i128>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let s = m.span();
         let it = self.iteration(&m.receiver, true)?;
         let mut cells = vec![];
@@ -178,7 +182,7 @@ impl Machine<'_> {
             cells.push(std::mem::take(&mut self.pending.inputs));
         }
         self.pending.cells = cells;
-        Ok(())
+        Ok(it.borrowed)
     }
     pub(super) fn finish_characters(
         &mut self,
@@ -186,6 +190,7 @@ impl Machine<'_> {
         m: &syn::ExprMethodCall,
         hint: Option<&str>,
         shape: Option<&mut Shape>,
+        borrowed: bool,
     ) -> Result<Value> {
         let s = m.span();
         let string = Self::string_target(m, hint)?;
@@ -201,7 +206,11 @@ impl Machine<'_> {
             return Err(err(s, "文字配列の上限を超えました"));
         }
         if let Some(dest) = shape {
-            *dest = Shape::Chars;
+            *dest = if borrowed {
+                Shape::RefCharItems
+            } else {
+                Shape::Chars
+            };
         }
         Ok(Value::Array(data))
     }

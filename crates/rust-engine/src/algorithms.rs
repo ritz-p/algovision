@@ -486,12 +486,16 @@ impl Machine<'_> {
     ) -> Result<Vec<i128>> {
         let it = self.iteration(base, true)?;
         *borrowed = it.borrowed;
-        *chars = self.variable(&it.name, s)?.shape == Shape::Chars;
+        *chars = self.variable(&it.name, s)?.shape.char_items();
         if it.indexed
             || it.indices.len() > MAX_ARRAY
             || !matches!(
                 self.variable(&it.name, s)?.shape,
-                Shape::Plain | Shape::Reference | Shape::Chars
+                Shape::Plain
+                    | Shape::Reference
+                    | Shape::Chars
+                    | Shape::RefCharItems
+                    | Shape::RefItems
             )
         {
             return Err(err(s, "列挙には整数配列または文字配列が必要です"));
@@ -568,7 +572,9 @@ impl Machine<'_> {
                                     value: Value::Array(row),
                                     mutable,
                                     fixed: false,
-                                    shape: if chars {
+                                    shape: if chars && borrowed {
+                                        Shape::RefCharItems
+                                    } else if chars {
                                         Shape::Chars
                                     } else if borrowed {
                                         Shape::RefItems

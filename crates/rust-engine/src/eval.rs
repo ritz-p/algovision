@@ -987,8 +987,8 @@ impl Machine<'_> {
                 let name = ident(&iter.receiver)?;
                 let separator = self.text_value(&m.args[0])?;
                 let chars = match self.variable(&name, s)?.shape {
-                    Shape::Chars => true,
-                    Shape::Plain | Shape::Reference => false,
+                    Shape::Chars | Shape::RefCharItems => true,
+                    Shape::Plain | Shape::RefItems | Shape::Reference => false,
                     _ => return Err(err(s, "一次元の整数配列か文字配列が必要です")),
                 };
                 let mut text = String::new();
@@ -1041,6 +1041,9 @@ impl Machine<'_> {
                     }
                     Shape::Plain
                     | Shape::Chars
+                    | Shape::RefCharItems
+                    | Shape::RefItems
+                    | Shape::RefTupleItems(_)
                     | Shape::Pairs
                     | Shape::Tuples
                     | Shape::Deque
@@ -1143,7 +1146,7 @@ impl Machine<'_> {
                         Ok(v)
                     }
                     Expr::Index(i)
-                        if self.variable(&ident(&i.expr)?, s)?.shape == Shape::RefItems =>
+                        if self.variable(&ident(&i.expr)?, s)?.shape.borrowed_items() =>
                     {
                         self.eval(&u.expr)
                     }
@@ -1390,7 +1393,11 @@ impl Machine<'_> {
                     if let Some(width) = self.variable(&name, s)?.shape.tuple_width() {
                         let row = self.index(&i.index)?;
                         if let Some(dest) = shape {
-                            *dest = Shape::Tuple(width);
+                            *dest = if self.variable(&name, s)?.shape.borrowed_items() {
+                                Shape::RefTuple(width)
+                            } else {
+                                Shape::Tuple(width)
+                            };
                         }
                         return Ok(Value::Array(self.sequence_tuple(&name, row, s)?));
                     }
@@ -1410,7 +1417,7 @@ impl Machine<'_> {
                 let value = *data
                     .get(index)
                     .ok_or_else(|| err(s, format!("添字 {index} は配列の範囲外です")))?;
-                if self.variable(&name, s)?.shape == Shape::RefItems {
+                if self.variable(&name, s)?.shape.borrowed_items() {
                     if let Some(dest) = shape {
                         *dest = Shape::Reference;
                     }
@@ -1418,7 +1425,7 @@ impl Machine<'_> {
                 let is_bool = self.row_kind(&name, s)? == Shape::Bools;
                 let is_char = matches!(
                     self.variable(&name, s)?.shape,
-                    Shape::Chars | Shape::Segments(RowKind::Chars, _)
+                    Shape::Chars | Shape::RefCharItems | Shape::Segments(RowKind::Chars, _)
                 );
                 self.emit_with_address(s, Action::ArrayRead { name, index, value }, Some(address))?;
                 if is_bool {

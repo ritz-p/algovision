@@ -243,6 +243,29 @@ impl Machine<'_> {
             return Ok(Some(Value::Bool(empty)));
         }
         let mut kind = self.row_kind(&name, s)?;
+        let cell = |kind: &Shape, v: Value| match (kind, v) {
+            (Shape::Chars, Value::Character(c)) => Ok(c as i128),
+            (Shape::Bools, Value::Bool(b)) => Ok(i128::from(b)),
+            (Shape::Plain, Value::Int(x)) => Ok(x),
+            _ => Err(err(s, "行の要素型が一致しません")),
+        };
+        if op == "contains" && call.args.len() == 1 {
+            // Read only the cells actually searched. The scalar consumes their
+            // origins directly, rather than inheriting a copy's per-cell map.
+            let (range, _) = self.row_bounds(&name, i, s)?;
+            let arg = composite::inner(&call.args[0]);
+            let hint = self.element_hint(&name, arg);
+            let needle = cell(&kind, self.eval_with_hint(arg, hint.as_deref())?)?;
+            if range.is_empty() {
+                self.note(&name, None);
+            }
+            for index in range {
+                if self.iter_read(&name, index, s)? == needle {
+                    return Ok(Some(Value::Bool(true)));
+                }
+            }
+            return Ok(Some(Value::Bool(false)));
+        }
         // A pop has two outputs: the new row and the removed scalar.
         let mut popped = (op == "pop").then(|| std::mem::take(&mut self.pending));
         let Value::Array(mut data) = self.read_segment(&name, i, s)? else {
@@ -252,16 +275,10 @@ impl Machine<'_> {
         // just this row's writer indices, even if the aggregate inputs were capped.
         let rectangular_copy = matches!(op.as_str(), "clone" | "to_vec")
             && matches!(self.variable(&name, s)?.value, Value::Matrix { .. });
-        if self.profile.is_none() && op != "contains" && !rectangular_copy {
+        if self.profile.is_none() && !rectangular_copy {
             let (range, _) = self.row_bounds(&name, i, s)?;
             self.capture_row_range(&name, range);
         }
-        let cell = |kind: &Shape, v: Value| match (kind, v) {
-            (Shape::Chars, Value::Character(c)) => Ok(c as i128),
-            (Shape::Bools, Value::Bool(b)) => Ok(i128::from(b)),
-            (Shape::Plain, Value::Int(x)) => Ok(x),
-            _ => Err(err(s, "行の要素型が一致しません")),
-        };
         let mut result = Value::Optional(None);
         match (op.as_str(), call.args.len()) {
             ("clone" | "to_vec", 0) => {
@@ -269,12 +286,6 @@ impl Machine<'_> {
                     *dest = kind;
                 }
                 return Ok(Some(Value::Array(data)));
-            }
-            ("contains", 1) => {
-                let arg = composite::inner(&call.args[0]);
-                let hint = self.element_hint(&name, arg);
-                let value = self.eval_with_hint(arg, hint.as_deref())?;
-                return Ok(Some(Value::Bool(data.contains(&cell(&kind, value)?))));
             }
             ("pop", 0) => {
                 let value = data.pop();

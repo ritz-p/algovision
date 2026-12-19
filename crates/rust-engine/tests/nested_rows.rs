@@ -272,3 +272,37 @@ fn first_nonempty_assignment_sets_row_type() {
         assert!(execute(src).is_err(), "{src}");
     }
 }
+
+#[test]
+fn row_contains_records_scalar_dependencies() {
+    for init in ["vec![vec![1,2,3]]", "vec![];rows.push(vec![1,2,3])"] {
+        let events = execute(&format!(
+            "fn main(){{let mut rows={init};let needle=2;let found=rows[0].contains(&needle);}}"
+        ))
+        .unwrap();
+        let found = events
+            .iter()
+            .find(|e| matches!(&e.action, Action::VariableDeclared{name,..} if name=="found"))
+            .unwrap();
+        let flow = &found.flow.as_ref().unwrap().data;
+        let reads: Vec<_> = flow
+            .inputs
+            .iter()
+            .filter_map(|v| {
+                events.iter().find_map(|e| match &e.action {
+                    Action::ArrayRead { name, index, .. } if e.step == v.step && name == "rows" => {
+                        Some(*index)
+                    }
+                    _ => None,
+                })
+            })
+            .collect();
+        assert_eq!(reads, [0, 1]);
+        assert!(flow.cells.is_empty());
+        assert!(flow
+            .inputs
+            .iter()
+            .any(|v| events.iter().any(|e| e.step == v.step
+                && matches!(&e.action,Action::VariableDeclared{name,..} if name=="needle"))));
+    }
+}

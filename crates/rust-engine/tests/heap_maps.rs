@@ -182,3 +182,11 @@ fn discarded_cursor_calls_consume_items() {
         "5",
     );
 }
+
+#[test]
+fn range_cursor_copies_explicit_tuple_reference_patterns() {
+    check(
+        r#"use std::collections::BTreeSet;fn main(){let mut s=BTreeSet::new();s.insert((1,2));s.insert((3,4));let mut it=s.range(..);while let Some(&(a,b))=it.next(){println!("{} {}",a,b);}let mut it=s.range(..);while let Some(&p)=it.next_back(){println!("{}",p.1);}}"#,
+        "1 23 442",
+    );
+}

@@ -583,26 +583,35 @@ impl Machine<'_> {
             }
             let outer = self.guard.replace(self.events.len());
             self.emit(s, Action::LoopIteration)?;
-            match (row, pat) {
+            let (pattern, borrowed) = match pat {
+                Pat::Reference(r) if r.mutability.is_none() => (&*r.pat, false),
+                p => (p, true),
+            };
+            match (row, pattern) {
                 (Some(Value::SomeTuple(v)), Pat::Tuple(t)) => {
                     self.sequence += 1;
                     self.frames.push(Frame {
                         id: self.sequence,
                         ..Default::default()
                     });
-                    self.unpack_items(t, &v, true)?;
+                    self.unpack_items(t, &v, borrowed)?;
                 }
                 (Some(Value::SomeTuple(v)), p @ (Pat::Ident(_) | Pat::Wild(_))) => {
                     let width = v.len();
-                    self.push_shaped_item(p, Value::Array(v), Shape::RefTuple(width))?;
+                    let kind = if borrowed {
+                        Shape::RefTuple(width)
+                    } else {
+                        Shape::Tuple(width)
+                    };
+                    self.push_shaped_item(p, Value::Array(v), kind)?;
                 }
                 (Some(Value::Optional(Some(v))), p) => self.push_shaped_item(
                     p,
                     Value::Int(v),
-                    if matches!(p, Pat::Reference(_)) {
-                        Shape::Plain
-                    } else {
+                    if borrowed {
                         Shape::Reference
+                    } else {
+                        Shape::Plain
                     },
                 )?,
                 _ => return Err(err(s, "範囲の要素とパターンが一致しません")),

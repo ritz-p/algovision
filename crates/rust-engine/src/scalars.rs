@@ -359,32 +359,32 @@ impl Machine<'_> {
                 .number_type(&b.left)
                 .or_else(|| self.number_type(&b.right)),
             Expr::MethodCall(m) => match m.method.to_string().as_str() {
-                "len" | "count" => IntType::named("usize"),
+                "len" | "count" | "lower_bound" | "upper_bound" => IntType::named("usize"),
                 "err" | "unwrap_err" => self.error_type(&m.receiver),
                 "iter" | "into_iter" | "enumerate" | "skip" | "take" | "step_by" | "rev"
                 | "split_off" | "iter_mut" | "to_vec" | "as_slice" | "windows" | "filter"
-                | "take_while" | "skip_while" => self.number_type(&m.receiver),
+                | "take_while" | "skip_while" | "flatten" | "sorted" | "unique" | "dedup"
+                | "permutations" | "combinations" => self.number_type(&m.receiver),
                 "min" | "max" if m.args.len() == 1 => self
                     .number_type(&m.receiver)
                     .or_else(|| self.number_type(&m.args[0])),
-                "collect" | "sum" | "product" | "reduce" | "fold" | "min" | "max" => {
-                    stdio::generic(m)
-                        .as_deref()
-                        .and_then(IntType::named)
-                        .or_else(|| {
-                            self.frames[self.base]
-                                .branch_types
-                                .get(&m.span().byte_range())
-                                .copied()
-                        })
-                        .or_else(|| {
-                            if m.method == "fold" {
-                                self.number_type(m.args.first()?)
-                            } else {
-                                self.number_type(&m.receiver)
-                            }
-                        })
-                }
+                "collect" | "collect_vec" | "sum" | "product" | "reduce" | "fold" | "min"
+                | "max" => stdio::generic(m)
+                    .as_deref()
+                    .and_then(IntType::named)
+                    .or_else(|| {
+                        self.frames[self.base]
+                            .branch_types
+                            .get(&m.span().byte_range())
+                            .copied()
+                    })
+                    .or_else(|| {
+                        if m.method == "fold" {
+                            self.number_type(m.args.first()?)
+                        } else {
+                            self.number_type(&m.receiver)
+                        }
+                    }),
                 "map" | "filter_map" | "and_then" => {
                     if let Some(ty) = self.frames[self.base]
                         .branch_types

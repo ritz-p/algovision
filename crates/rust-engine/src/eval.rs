@@ -333,12 +333,15 @@ impl Machine<'_> {
             self.emit(tail.span(), Action::LineExecuted)?;
             self.pending = flow::expression(tail);
             let v = self.branch_value(tail, hint, shape)?;
+            self.retain_branch_type(branch.span(), tail);
             if !prefix.is_empty() {
                 self.leave_binding(b.brace_token.span.close())?;
             }
             v
         } else {
-            self.eval_into(otherwise, hint, shape)?
+            let v = self.eval_into(otherwise, hint, shape)?;
+            self.retain_branch_type(branch.span(), otherwise);
+            v
         };
         self.guard = guard;
         // Keep dependencies from earlier operands and only the evaluated arm.

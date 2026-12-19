@@ -139,3 +139,19 @@ fn widths_in_patterns_and_arguments() {
         "255 1 3 255 5 8\n255\n",
     );
 }
+
+#[test]
+fn function_and_branch_results() {
+    check(
+        r#"fn get()->u8{"256".parse().unwrap_or_default()}
+fn early(ok:bool)->i8{if ok{return "-129".parse().unwrap_or(-1);}0}
+fn main(){
+ let n=if true{255u8}else{0u8};
+ let k=match "255".parse::<u8>(){Ok(v)=>v,Err(_)=>0};
+ let m=if false{0}else{let v=-1i8;v};
+ let a=[255u8,0];
+ println!("{} {} {} {} {} {}",get(),early(true).count_ones(),n.saturating_add(1),k.saturating_add(1),m.count_ones(),a[0].saturating_add(1));
+}"#,
+        "0 8 255 255 8 255\n",
+    );
+}

@@ -120,6 +120,8 @@ struct Frame {
     // A mutable binding can change which shared slice it points to, never its contents.
     shared_slices: std::collections::HashSet<String>,
     loans: HashMap<String, Vec<bool>>,
+    return_type: Option<scalars::IntType>,
+    branch_types: HashMap<std::ops::Range<usize>, scalars::IntType>,
     versions: HashMap<String, flow::Writers>,
     // A hidden &mut parameter still owns the value to copy back on return.
     hidden_refs: HashMap<String, (Value, Shape, Option<Origin>)>,

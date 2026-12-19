@@ -484,11 +484,21 @@ impl Machine<'_> {
             }
             Expr::Block(b) => self.scoped(&b.block, None, tail)?,
             Expr::Return(r) => {
-                let value = r.expr.as_ref().map(|e| self.initializer(e)).transpose()?;
+                let hint = self.frames[self.base]
+                    .return_type
+                    .map(scalars::IntType::name);
+                let value = r
+                    .expr
+                    .as_ref()
+                    .map(|e| self.initializer_with_hint(e, hint.as_deref()))
+                    .transpose()?;
                 self.returning = Some((s, value));
             }
             _ if tail => {
-                let value = self.initializer(e)?;
+                let hint = self.frames[self.base]
+                    .return_type
+                    .map(scalars::IntType::name);
+                let value = self.initializer_with_hint(e, hint.as_deref())?;
                 self.returning = Some((s, Some(value)));
             }
             Expr::Call(c) => {

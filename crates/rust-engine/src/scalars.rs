@@ -38,6 +38,9 @@ impl IntType {
 }
 
 pub(super) fn binding_hint(t: &syn::Type) -> Option<String> {
+    if let syn::Type::Array(a) = t {
+        return binding_hint(&a.elem);
+    }
     if let syn::Type::Path(p) = t {
         let seg = p.path.segments.last()?;
         if seg.ident == "Result" || seg.ident == "Option" {
@@ -54,6 +57,20 @@ pub(super) fn binding_hint(t: &syn::Type) -> Option<String> {
     stdio::type_name(t)
 }
 impl Machine<'_> {
+    fn block_type(&self, block: &syn::Block) -> Option<IntType> {
+        if let syn::Stmt::Expr(e, None) = block.stmts.last()? {
+            self.number_type(e)
+        } else {
+            None
+        }
+    }
+    pub(super) fn retain_branch_type(&mut self, s: Span, tail: &Expr) {
+        if let Some(ty) = self.number_type(tail) {
+            self.frames[self.base]
+                .branch_types
+                .insert(s.byte_range(), ty);
+        }
+    }
     pub(super) fn number_type(&self, e: &Expr) -> Option<IntType> {
         match e {
             Expr::Path(p) => {
@@ -74,9 +91,21 @@ impl Machine<'_> {
                 syn::Lit::Int(i) => IntType::named(i.suffix()),
                 _ => None,
             },
-            Expr::Call(c) if matches!(&*c.func,Expr::Path(p) if p.path.is_ident("Some")||p.path.is_ident("Ok")) => {
-                self.number_type(c.args.first()?)
-            }
+            Expr::If(branch) => self.frames[self.base]
+                .branch_types
+                .get(&e.span().byte_range())
+                .copied()
+                .or_else(|| self.block_type(&branch.then_branch))
+                .or_else(|| self.number_type(&branch.else_branch.as_ref()?.1)),
+            Expr::Match(m) => self.frames[self.base]
+                .branch_types
+                .get(&e.span().byte_range())
+                .copied()
+                .or_else(|| m.arms.iter().find_map(|a| self.number_type(&a.body))),
+            Expr::Block(b) => self.block_type(&b.block),
+            Expr::Array(a) => a.elems.iter().find_map(|v| self.number_type(v)),
+            Expr::Repeat(a) => self.number_type(&a.expr),
+            Expr::Group(g) => self.number_type(&g.expr),
             Expr::Cast(c) => IntType::named(&stdio::type_name(&c.ty)?),
             Expr::Reference(r) => self.number_type(&r.expr),
             Expr::Call(c) => {

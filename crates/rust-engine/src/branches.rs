@@ -511,6 +511,7 @@ impl Machine<'_> {
                     &arm.body
                 };
                 let value = self.branch_value(expr, hint, shape)?;
+                self.retain_branch_type(m.span(), expr);
                 // The consumer is emitted after the enclosing guard is restored.
                 // Keep the arm decision on the result, including individual cells.
                 let decision = Origin {

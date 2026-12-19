@@ -508,7 +508,6 @@ impl Machine<'_> {
         shape: Option<&mut Shape>,
     ) -> Result<Value> {
         let s = m.span();
-        let mut acc = None;
         let combine = if m.method == "fold" || m.method == "reduce" {
             let fold = m.method == "fold";
             if m.args.len() != 1 + usize::from(fold) {
@@ -519,9 +518,6 @@ impl Machine<'_> {
             };
             if c.inputs.len() != 2 || c.asyncness.is_some() {
                 return Err(err(s, "畳み込みには引数2個が必要です"));
-            }
-            if fold {
-                acc = Some(self.integer(&m.args[0])?);
             }
             Some(c)
         } else {
@@ -651,6 +647,12 @@ impl Machine<'_> {
         for (index, arg) in counts.into_iter().rev() {
             stages[index].3 = self.index(arg)?;
         }
+        // A method receiver (including its adapter arguments) precedes the fold seed.
+        let mut acc = if m.method == "fold" {
+            Some(self.integer(&m.args[0])?)
+        } else {
+            None
+        };
         let ordinary = pairs.is_none() && !flatten_rows;
         let compound = ordinary && self.is_composite(&name, s);
         let tuple = ordinary

@@ -111,7 +111,12 @@ impl Machine<'_> {
     }
     pub(super) fn is_sequence_get(&self, m: &ExprMethodCall) -> bool {
         m.method == "get"
-            && ident(&m.receiver).is_ok_and(|n| self.sequence_layout(&n, m.span()).is_some())
+            && ident(&m.receiver).is_ok_and(|n| {
+                self.sequence_layout(&n, m.span()).is_some()
+                    || self.variable(&n, m.span()).is_ok_and(
+                        |v| matches!(&v.value,Value::Composite(c) if c.form==Form::Vector),
+                    )
+            })
     }
     pub(super) fn window_source(&mut self, e: &Expr) -> Result<Option<Windows>> {
         if let Ok(n) = ident(e) {

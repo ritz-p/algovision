@@ -127,3 +127,26 @@ let n=a.windows(2).map(|w|w[0]>0).count();println!("{n}");
         "true 2 false 1\n0 2\n1 3\n3\n",
     );
 }
+
+#[test]
+fn adapter_precedes_fold_seed() {
+    for stage in ["", ".map(|&x|x)"] {
+        let src = r#"fn next(n:&mut usize)->usize{*n+=1;*n}
+ fn main(){let a=vec![10,20,30];let mut n=0;
+ let t=a.iter()STAGE.take(next(&mut n)).fold(next(&mut n),|acc,x|acc+x);println!("{}",t);}"#;
+        check(&src.replace("STAGE", stage), "12\n");
+    }
+}
+#[test]
+fn cloned_strings() {
+    check(
+        r#"fn main(){
+ let v=vec![String::from("a")];let s=v.get(0).cloned().unwrap();
+ let d=v.get(1).cloned().unwrap_or(String::from("fallback"));
+ let e=v.get(2).cloned().unwrap_or_default();
+ let a=vec![1,2];let p=a.get(1);
+ println!("{s} {d} {} {}",e.len(),p.copied().unwrap());
+ }"#,
+        "a fallback 0 2\n",
+    );
+}

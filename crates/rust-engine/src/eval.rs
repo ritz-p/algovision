@@ -375,14 +375,37 @@ impl Machine<'_> {
         if let Expr::MethodCall(m) = e {
             if (m.method == "copied" || m.method == "cloned")
                 && m.args.is_empty()
-                && matches!(&*m.receiver,Expr::MethodCall(c) if self.is_sequence_get(c) || c.method=="first" || c.method=="last")
+                && (matches!(&*m.receiver,Expr::MethodCall(c) if self.is_sequence_get(c) || c.method=="first" || c.method=="last")
+                    || ident(&m.receiver).is_ok_and(|n| {
+                        self.variable(&n, m.span()).is_ok_and(|v| {
+                            v.shape.borrowed_option() || matches!(v.shape, Shape::RefTupleOption(_))
+                        })
+                    }))
             {
                 let (v, k) = self.eval_shaped(&m.receiver)?;
                 let owned = match k {
                     Shape::RefCharOption => Shape::CharOption,
                     Shape::RefBoolOption => Shape::BoolOption,
                     Shape::RefTupleOption(n) => Shape::TupleOption(n),
-                    Shape::RefOption => Shape::Plain,
+                    Shape::RefOption => {
+                        if let Expr::MethodCall(c) = &*m.receiver {
+                            if let Ok(name) = ident(&c.receiver) {
+                                if self.is_composite(&name, c.span()) {
+                                    let var = self.variable(&name, c.span())?;
+                                    let owned = if matches!(v, Value::Optional(None)) {
+                                        composite::missing_option(var)
+                                    } else {
+                                        Shape::Composite
+                                    };
+                                    if let Some(out) = shape {
+                                        *out = owned;
+                                    }
+                                    return Ok(v);
+                                }
+                            }
+                        }
+                        composite::item_kind(&v)
+                    }
                     _ => return Err(err(m.span(), "参照を持つ Option が必要です")),
                 };
                 if let Some(out) = shape {

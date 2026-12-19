@@ -178,6 +178,14 @@ impl Machine<'_> {
             MAX_ARRAY
         }
     }
+    // Only dense repetitions in light mode can exceed the collection limit.
+    fn repeat_limit(&self) -> usize {
+        if self.profile.as_ref().is_some_and(profile::Recorder::light) {
+            2_500_000
+        } else {
+            self.array_limit()
+        }
+    }
     fn array_label(&self) -> &'static str {
         if self.profile.is_some() {
             "400,000"
@@ -224,7 +232,22 @@ impl Machine<'_> {
                 }
             }
         }
+        let declared_len = if self.profile.is_some() {
+            if let Action::ArrayCreated { name, .. } = &a {
+                match &self.variable(name, s)?.value {
+                    Value::Array(v) | Value::Matrix { data: v, .. } => Some(v.len()),
+                    _ => None,
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let cost = match &a {
+            Action::ArrayCreated { .. } if declared_len.is_some() => {
+                declared_len.unwrap_or_default() * 16
+            }
             Action::VariableDeclared {
                 value: v @ Value::Composite(_),
                 ..
@@ -286,7 +309,7 @@ impl Machine<'_> {
                 .budget
                 .checked_sub(cost)
                 .ok_or_else(|| err(s, "累積データ量の上限に達しました"))?;
-            recorder.record(s, &a, char_cell, inline)?;
+            recorder.record(s, &a, char_cell, inline, declared_len)?;
             let end = self.frames.len() - usize::from(matches!(a, Action::FunctionReturned { .. }));
             recorder.checkpoint(&self.frames[..end]);
             if recorder.stopped() {
@@ -482,7 +505,12 @@ impl Machine<'_> {
         let action = match &v.value {
             Value::Array(_) | Value::Matrix { .. } => Action::ArrayCreated {
                 name: n.clone(),
-                value: v.value.clone(),
+                // The recorder reads the length from the live binding. Only detailed traces retain the payload.
+                value: if self.profile.is_some() {
+                    Value::Array(Vec::new())
+                } else {
+                    v.value.clone()
+                },
                 fixed: v.fixed,
                 hint: v.shape.hint(&self.records, &v.value),
             },

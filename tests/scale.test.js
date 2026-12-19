@@ -1,4 +1,4 @@
-import { diagnosis } from "../src/editor/diagnosis";
+import { diagnosis, markerMessage } from "../src/editor/diagnosis";
 import { it, expect, vi } from "vitest";
 import { guess, windowed } from "../src/editor/scale";
 import { shrink, candidates } from "../src/editor/shrink";
@@ -118,4 +118,10 @@ it("matches plain decimal input limits before generic input advice", () => {
   ]) {
     expect(diagnosis(message).large).toBe(true);
   }
+});
+
+it("diagnostic markers distinguish element types from storage limits", () => {
+  expect(markerMessage("未対応の要素型")).toContain("rows.push");
+  expect(diagnosis("未対応の要素型").large).toBe(false);
+  expect(markerMessage("配列は合計 8,192 要素までです")).toContain("250万");
 });

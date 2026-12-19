@@ -104,6 +104,9 @@ impl<'ast> Visit<'ast> for Recorder {
     }
 }
 impl Recorder {
+    pub(super) fn light(&self) -> bool {
+        self.config.light
+    }
     // Thin the samples as the run grows. Charge both array cells and names
     // against the IPC budget, independently of the filtered change log.
     pub fn checkpoint(&mut self, frames: &[Frame]) {
@@ -199,7 +202,14 @@ impl Recorder {
     pub fn stopped(&self) -> bool {
         self.report.stopped
     }
-    pub fn record(&mut self, s: Span, a: &Action, char_cell: bool, inline: bool) -> Result<()> {
+    pub fn record(
+        &mut self,
+        s: Span,
+        a: &Action,
+        char_cell: bool,
+        inline: bool,
+        declared_len: Option<usize>,
+    ) -> Result<()> {
         let cfg = &self.config;
         let r = &mut self.report;
         if r.steps >= cfg.steps || self.start.elapsed().as_millis() >= cfg.timeout as u128 {
@@ -246,7 +256,12 @@ impl Recorder {
             }
             Action::VariableDeclared { name, value } => (name, "宣言", None, scalar(value)),
             Action::VariableChanged { name, value } => (name, "変更", None, scalar(value)),
-            Action::ArrayCreated { name, value, .. } => (name, "作成", None, scalar(value)),
+            Action::ArrayCreated { name, value, .. } => (
+                name,
+                "作成",
+                None,
+                declared_len.map_or_else(|| scalar(value), |n| format!("{n} 要素")),
+            ),
             Action::ArrayWrite { name, index, value } => (
                 name,
                 "書込",

@@ -293,6 +293,11 @@ impl Machine<'_> {
                 data: data.repeat(n),
             });
         }
+        let limit = if matches!(kind, Shape::Plain | Shape::Bools) {
+            self.repeat_limit()
+        } else {
+            self.array_limit()
+        };
         if let Some(dest) = shape {
             *dest = kind;
         } else if kind == Shape::Chars {
@@ -300,8 +305,8 @@ impl Machine<'_> {
         }
         let n = self.index(&r.len)?;
         match v {
-            Value::Int(x) if n <= self.array_limit() => Ok(Value::Array(vec![x; n])),
-            Value::Array(row) if !row.is_empty() && n <= self.array_limit() / row.len() => {
+            Value::Int(x) if n <= limit => Ok(Value::Array(vec![x; n])),
+            Value::Array(row) if !row.is_empty() && n <= limit / row.len() => {
                 if self.pending.cells.len() == row.len() {
                     self.pending.cells = self
                         .pending
@@ -317,12 +322,23 @@ impl Machine<'_> {
                     cols: row.len(),
                 })
             }
-            _ => Err(err(
+            Value::Array(row) if row.is_empty() => {
+                Err(err(r.span(), "空の行の繰り返しには対応していません"))
+            }
+            Value::Int(_) | Value::Array(_) => Err(err(
                 r.span(),
                 format!(
-                    "配列は合計 {} 要素までです。空の行や四次元以上には未対応です",
-                    self.array_label()
+                    "配列は合計 {} 要素までです",
+                    if limit == 2_500_000 {
+                        "2,500,000"
+                    } else {
+                        self.array_label()
+                    }
                 ),
+            )),
+            _ => Err(err(
+                r.span(),
+                "この要素型の繰り返しには対応していません。型ごとに配列を分けてください",
             )),
         }
     }

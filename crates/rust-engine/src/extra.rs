@@ -380,6 +380,52 @@ impl Machine<'_> {
         }
         let (source, indexed) = Self::split_enumerate(&f.expr);
         if let Expr::MethodCall(m) = source {
+            if m.method == "permutations" && indexed {
+                self.enumerate_rows(m, Some(f))?;
+                return Ok(());
+            }
+            if m.method == "counts" && m.args.is_empty() && !indexed {
+                let data = self.count_items(m)?;
+                self.emit(f.span(), Action::LoopStarted { depth: 1 })?;
+                for p in data.as_chunks::<2>().0 {
+                    self.emit(f.span(), Action::LoopIteration)?;
+                    self.tuple_body(&f.pat, p.to_vec(), &f.body, None, TupleItem::Owned)?;
+                    if self.end_iteration() {
+                        break;
+                    }
+                }
+                return Ok(());
+            }
+            if (m.method == "unique"
+                || m.method == "sorted"
+                || m.method == "dedup"
+                || m.method == "flatten")
+                && m.args.is_empty()
+            {
+                if m.method == "unique"
+                    && matches!(&*m.receiver,Expr::MethodCall(p) if p.method=="permutations")
+                {
+                    self.enumerate_rows(m, Some(f))?;
+                    return Ok(());
+                }
+                let (values, kind) = self.adapter_values(source)?;
+                self.emit(f.span(), Action::LoopStarted { depth: 1 })?;
+                for (i, x) in values.into_iter().enumerate() {
+                    self.emit(f.span(), Action::LoopIteration)?;
+                    let item = if kind == Shape::Chars {
+                        eval::character(x, f.span())?
+                    } else {
+                        Value::Int(x)
+                    };
+                    self.scalar_body(f, item, indexed.then_some(i), false)?;
+                    if self.end_iteration() {
+                        break;
+                    }
+                }
+                return Ok(());
+            }
+        }
+        if let Expr::MethodCall(m) = source {
             if m.method == "iter_mut" && m.args.is_empty() {
                 return self.mutable_items(&m.receiver, &f.pat, &f.body, indexed);
             }
@@ -472,13 +518,34 @@ impl Machine<'_> {
                 return self.lines_loop(&f.pat, &f.body, f.span(), true);
             }
         }
+        let mut cur = &*f.expr;
+        let mut tail = vec![];
+        while let Expr::MethodCall(c) = cur {
+            if !matches!(c.method.to_string().as_str(), "take" | "skip") || c.args.len() != 1 {
+                break;
+            }
+            tail.push(c);
+            cur = &c.receiver;
+        }
+        let after_enum = !tail.is_empty() && Self::split_enumerate(cur).1;
         let Iteration {
             name,
             indices,
             indexed,
             borrowed,
             row_cells,
-        } = self.iteration(&f.expr, true)?;
+        } = self.iteration(if after_enum { cur } else { &f.expr }, true)?;
+        let (mut start, mut end) = (0usize, indices.len());
+        if after_enum {
+            for stage in tail.into_iter().rev() {
+                let n = self.index(&stage.args[0])?;
+                if stage.method == "skip" {
+                    start = start.saturating_add(n).min(end)
+                } else {
+                    end = end.min(start.saturating_add(n))
+                }
+            }
+        }
         let cell_kind = self.row_kind(&name, f.span())?;
         let s = f.span();
         let mode = if borrowed {
@@ -487,7 +554,7 @@ impl Machine<'_> {
             TupleItem::Owned
         };
         self.emit(s, Action::LoopStarted { depth: 1 })?;
-        for (j, i) in indices.into_iter().enumerate() {
+        for (j, i) in indices.into_iter().enumerate().take(end).skip(start) {
             self.pending = Inputs::default();
             self.emit(s, Action::LoopIteration)?;
             if self.variable(&name, s)?.shape.tuple_width().is_some() {

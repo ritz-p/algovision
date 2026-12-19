@@ -105,6 +105,18 @@ impl Machine<'_> {
         }
         let mut data = vec![];
         if let Expr::MethodCall(c) = cur {
+            if c.method == "to_owned"
+                && c.args.is_empty()
+                && matches!(&*c.receiver,Expr::MethodCall(split) if split.method=="split_off")
+                && matches!(&*m.receiver,Expr::MethodCall(it) if it.method=="into_iter"&&it.args.is_empty()&&std::ptr::eq(&*it.receiver,cur))
+            {
+                let (value, kind) = self.eval_shaped(&c.receiver)?;
+                if let (Value::Array(cells), Shape::Chars) = (value, kind) {
+                    return self.finish_characters(cells, m, hint, shape).map(Some);
+                }
+                return Err(err(s, "文字配列が必要です"));
+            }
+
             if c.method != "chars" {
                 return Ok(None);
             }

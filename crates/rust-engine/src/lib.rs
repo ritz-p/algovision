@@ -53,6 +53,7 @@ const MAX_EVENTS: usize = 60000;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_INT: i128 = u64::MAX as i128;
 const MIN_INT: i128 = i64::MIN as i128;
+mod adapters;
 mod btree;
 mod builtins;
 mod mutable_items;

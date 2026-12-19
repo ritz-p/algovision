@@ -117,6 +117,7 @@ pub fn allowed(tree: &UseTree) -> bool {
                     | "std::collections::BinaryHeap"
                     | "std::collections::VecDeque"
                     | "itertools::Itertools"
+                    | "superslice::Ext"
                     | "proconio::marker"
                     | "std::io::stdin"
                     | "std::io::Read"
@@ -130,6 +131,7 @@ pub fn allowed(tree: &UseTree) -> bool {
             UseTree::Glob(_) => matches!(
                 base,
                 "std::io::"
+                    | "superslice::"
                     | "proconio::marker::"
                     | "proconio::"
                     | "std::cmp::"

@@ -1,0 +1,104 @@
+use algovision_trace::Action;
+use rust_engine::execute;
+fn check(body: &str, expected: &str) {
+    let src = format!("fn main(){{{body}}}");
+    let events = execute(&src).unwrap_or_else(|e| panic!("{body} {e:?}"));
+    let out = events
+        .iter()
+        .filter_map(|e| {
+            if let Action::Output { text } = &e.action {
+                Some(text.as_str())
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("");
+    assert_eq!(out, expected, "{body}");
+}
+
+#[test]
+fn enum_skip() {
+    check(
+        r#"let a=vec!['a','b','c'];for (i,c) in a.iter().enumerate().skip(1).take(1){println!("{} {}",i,c);}"#,
+        "1 b",
+    )
+}
+#[test]
+fn joins() {
+    check(
+        r#"let a=vec![2,3,4];println!("{}",a.iter().skip(1).map(|v|v+1).join(","));"#,
+        "4,5",
+    )
+}
+#[test]
+fn ranges() {
+    check(
+        r#"let v=(1..=4).filter(|x|*x%2==0).map(|x|x*3).collect_vec();println!("{:?}",v);"#,
+        "[6, 12]",
+    )
+}
+#[test]
+fn flat() {
+    check(
+        r#"let a=vec![vec![2,3];2];println!("{} {}",a.iter().flatten().min().unwrap(),a.iter().flatten().copied().sum::<i64>());"#,
+        "2 10",
+    )
+}
+#[test]
+fn unique() {
+    check(
+        r#"let a=vec![3,1,3];println!("{} {}",a.iter().unique().count(),a.iter().map(|x|x+1).sorted().dedup().join(","));"#,
+        "2 2,4",
+    )
+}
+#[test]
+fn counts() {
+    check(
+        r#"let a=vec![2,1,2];let m=a.iter().counts();println!("{}",m[&2]);let mut n=0;for (_,k) in a.iter().counts(){n+=k;}println!("{}",n);"#,
+        "23",
+    )
+}
+#[test]
+fn perms() {
+    check(
+        r#"let a=vec!['a','a','b'];println!("{}",a.iter().permutations(3).unique().count());for (i,p) in a.iter().permutations(3).unique().enumerate(){if i==1{println!("{}",p.into_iter().collect::<String>());}}"#,
+        "3aba",
+    )
+}
+#[test]
+fn chars() {
+    check(
+        r#"let a="猫ab".chars().collect_vec();println!("{}",a[0]);for v in "abc".chars().permutations(2){println!("{}",v.iter().collect::<String>());break;}"#,
+        "猫ab",
+    )
+}
+#[test]
+fn bounds() {
+    check(
+        r#"let a=vec![1,2,2,5];println!("{} {}",a.lower_bound(&2),a.upper_bound(&2));"#,
+        "1 3",
+    )
+}
+
+#[test]
+fn string_join() {
+    check(
+        r#"let a=vec![2,3];println!("{}",a.iter().map(|x|format!("({x})")).join("|"));"#,
+        "(2)|(3)",
+    )
+}
+#[test]
+fn tuples() {
+    check(
+        r#"let a=vec![(1,2),(3,2),(4,5)];let v=a.iter().filter(|(_,n)|*n==2).collect_vec();println!("{}",v.len());"#,
+        "2",
+    )
+}
+#[test]
+fn split_chain() {
+    check(
+        r#"let mut a=vec!['a','b'];let t:String=a.split_off(1).to_owned().into_iter().collect();println!("{t}");"#,
+        "b",
+    )
+}

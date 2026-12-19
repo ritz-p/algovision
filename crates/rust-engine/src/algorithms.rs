@@ -388,6 +388,18 @@ impl Machine<'_> {
         f: Option<&syn::ExprForLoop>,
     ) -> Result<i128> {
         let s = m.span();
+        let unique = m.method == "unique";
+        let m = if unique {
+            let Expr::MethodCall(p) = &*m.receiver else {
+                return Err(err(s, "permutations が必要です"));
+            };
+            p
+        } else {
+            m
+        };
+        let indexed =
+            f.is_some_and(|f| matches!(&*f.expr,Expr::MethodCall(c) if c.method=="enumerate"));
+        let mut chars = false;
         let mut base = &*m.receiver;
         while let Expr::Paren(p) = base {
             base = &p.expr;
@@ -415,29 +427,104 @@ impl Machine<'_> {
             }
             values
         } else {
-            let it = self.iterator(base)?;
-            borrowed = it.borrowed;
-            if it.indexed
-                || it.indices.len() > MAX_ARRAY
-                || !matches!(
-                    self.variable(&it.name, s)?.shape,
-                    Shape::Plain | Shape::Reference
-                )
-            {
-                return Err(err(s, "列挙には整数配列が必要です"));
-            }
-            let mut values = Vec::with_capacity(it.indices.len());
-            for i in it.indices {
-                values.push(self.iter_read(&it.name, i, s)?);
-                if f.is_some() && self.profile.is_none() {
-                    reads.push(Origin {
-                        step: self.events.len(),
-                        ..Default::default()
-                    });
+            if let Expr::MethodCall(c) = base {
+                if c.method == "chars" && c.args.is_empty() {
+                    chars = true;
+                    let data = self
+                        .chars(c)?
+                        .chars()
+                        .map(|ch| ch as i128)
+                        .collect::<Vec<_>>();
+                    if data.len() > MAX_ARRAY {
+                        return Err(err(s, "列挙元は 8,192 要素までです"));
+                    }
+                    range_inputs = self.pending.clone();
+                    data
+                } else {
+                    self.permutation_values(
+                        base,
+                        s,
+                        f.is_some(),
+                        &mut borrowed,
+                        &mut chars,
+                        &mut reads,
+                    )?
                 }
+            } else {
+                self.permutation_values(
+                    base,
+                    s,
+                    f.is_some(),
+                    &mut borrowed,
+                    &mut chars,
+                    &mut reads,
+                )?
             }
-            values
         };
+        self.enumeration_body(
+            m,
+            f,
+            Selection {
+                values,
+                range_inputs,
+                reads,
+                unique,
+                indexed,
+                chars,
+                borrowed,
+            },
+        )
+    }
+    fn permutation_values(
+        &mut self,
+        base: &Expr,
+        s: Span,
+        body: bool,
+        borrowed: &mut bool,
+        chars: &mut bool,
+        reads: &mut Vec<Origin>,
+    ) -> Result<Vec<i128>> {
+        let it = self.iteration(base, true)?;
+        *borrowed = it.borrowed;
+        *chars = self.variable(&it.name, s)?.shape == Shape::Chars;
+        if it.indexed
+            || it.indices.len() > MAX_ARRAY
+            || !matches!(
+                self.variable(&it.name, s)?.shape,
+                Shape::Plain | Shape::Reference | Shape::Chars
+            )
+        {
+            return Err(err(s, "列挙には整数配列または文字配列が必要です"));
+        }
+        let mut values = Vec::with_capacity(it.indices.len());
+        for i in it.indices {
+            values.push(self.iter_read(&it.name, i, s)?);
+            if body && self.profile.is_none() {
+                reads.push(Origin {
+                    step: self.events.len(),
+                    ..Default::default()
+                });
+            }
+        }
+        Ok(values)
+    }
+    fn enumeration_body(
+        &mut self,
+        m: &ExprMethodCall,
+        f: Option<&syn::ExprForLoop>,
+        selection: Selection,
+    ) -> Result<i128> {
+        let Selection {
+            values,
+            range_inputs,
+            reads,
+            unique,
+            indexed,
+            chars,
+            borrowed,
+        } = selection;
+        let s = m.span();
+        let mut seen = std::collections::HashSet::new();
         let n = values.len();
         let permutations = m.method == "permutations";
         let k = match m.args.len() {
@@ -454,36 +541,52 @@ impl Machine<'_> {
         let mut count = 0;
         loop {
             self.emit(s, Action::LoopIteration)?;
-            count += 1;
-            if let Some(f) = f {
-                let bind = !matches!(*f.pat, Pat::Wild(_));
-                if bind {
-                    // The loop body may leave unrelated inputs behind. Rebuild
-                    // each row in selection order, even for duplicate values.
-                    self.pending = range_inputs.clone();
-                    if !reads.is_empty() {
-                        for &i in &indices {
-                            self.add_origin(reads[i]);
-                            self.pending.cells.push(vec![reads[i]]);
-                        }
-                    }
-                    let row = indices.iter().map(|&i| values[i]).collect();
-                    self.push_shaped_item(
-                        &f.pat,
-                        Value::Array(row),
-                        if borrowed {
-                            Shape::RefItems
-                        } else {
-                            Shape::Plain
-                        },
-                    )?;
-                    self.block(&f.body, false)?;
-                    self.leave_binding(s)?;
-                } else {
-                    self.scoped(&f.body, None, false)?;
+            if !unique || seen.insert(indices.iter().map(|&i| values[i]).collect::<Vec<_>>()) {
+                if seen.len().saturating_mul(k.max(1)) > 400000 {
+                    return Err(err(s, "重複除去の上限を超えました"));
                 }
-                if self.end_iteration() {
-                    break;
+                count += 1;
+                if let Some(f) = f {
+                    let bind = !matches!(*f.pat, Pat::Wild(_));
+                    if bind {
+                        // The loop body may leave unrelated inputs behind. Rebuild
+                        // each row in selection order, even for duplicate values.
+                        self.pending = range_inputs.clone();
+                        if !reads.is_empty() {
+                            for &i in &indices {
+                                self.add_origin(reads[i]);
+                                self.pending.cells.push(vec![reads[i]]);
+                            }
+                        }
+                        let row = indices.iter().map(|&i| values[i]).collect();
+                        let pat = self.start_item(&f.pat, indexed.then_some(count as usize - 1))?;
+                        if !matches!(pat, Pat::Wild(_)) {
+                            let (name, mutable) = binding(pat)?;
+                            self.declare(
+                                name,
+                                Variable {
+                                    value: Value::Array(row),
+                                    mutable,
+                                    fixed: false,
+                                    shape: if chars {
+                                        Shape::Chars
+                                    } else if borrowed {
+                                        Shape::RefItems
+                                    } else {
+                                        Shape::Plain
+                                    },
+                                },
+                                pat.span(),
+                            )?;
+                        }
+                        self.block(&f.body, false)?;
+                        self.leave_binding(s)?;
+                    } else {
+                        self.scoped(&f.body, None, false)?;
+                    }
+                    if self.end_iteration() {
+                        break;
+                    }
                 }
             }
             // Advance in source order. No factorial-size intermediate allocation.
@@ -520,4 +623,14 @@ impl Machine<'_> {
         }
         Ok(count)
     }
+}
+
+struct Selection {
+    values: Vec<i128>,
+    range_inputs: Inputs,
+    reads: Vec<Origin>,
+    unique: bool,
+    indexed: bool,
+    chars: bool,
+    borrowed: bool,
 }

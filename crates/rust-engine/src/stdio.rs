@@ -332,7 +332,7 @@ impl Machine<'_> {
                     return Err(err(s, "map のクロージャが必要です"));
                 };
                 if c.inputs.len() != 1 || !matches!(c.inputs[0], Pat::Wild(_)) {
-                    return Err(err(s, "範囲からの読み込みには |_| を使ってください"));
+                    return Ok(None);
                 }
                 let start = self.integer(
                     r.start

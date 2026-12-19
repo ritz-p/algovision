@@ -563,7 +563,7 @@ impl Machine<'_> {
         } else {
             None
         };
-        if combine.is_none() && !m.args.is_empty() {
+        if combine.is_none() && m.method != "join" && !m.args.is_empty() {
             return Err(err(s, "終端操作の引数が不正です"));
         }
         let mut stages = vec![];
@@ -651,6 +651,50 @@ impl Machine<'_> {
                 }
             }
         }
+        let mut flatten = source;
+        let mut copied = false;
+        if let Expr::MethodCall(c) = flatten {
+            if (c.method == "copied" || c.method == "cloned") && c.args.is_empty() {
+                copied = true;
+                flatten = &c.receiver
+            }
+        }
+        if let Expr::MethodCall(c) = flatten {
+            if c.method == "flatten" && c.args.is_empty() {
+                let Expr::MethodCall(it) = &*c.receiver else {
+                    return Err(err(s, "iter または into_iter が必要です"));
+                };
+                if !matches!(it.method.to_string().as_str(), "iter" | "into_iter")
+                    || !it.args.is_empty()
+                {
+                    return Err(err(s, "行列の反復が必要です"));
+                }
+                let name = ident(&it.receiver)?;
+                let len = match &self.variable(&name, s)? {
+                    Variable {
+                        value: Value::Matrix { data, .. },
+                        shape: Shape::Plain,
+                        ..
+                    } => data.len(),
+                    Variable {
+                        value: Value::Array(a),
+                        shape: Shape::Segments(RowKind::Numbers, _),
+                        ..
+                    } => a.len(),
+                    _ => return Err(err(s, "flatten は整数の行列に対応しています")),
+                };
+                matrix = Some((name, (0..len).collect(), it.method == "iter" && !copied));
+            }
+        }
+        let range = if let Some(it) = self.integer_range(source)? {
+            let data: Vec<_> = it.take(self.array_limit() + 1).collect();
+            if data.len() > self.array_limit() {
+                return Err(err(s, "反復範囲の上限を超えました"));
+            }
+            Some((data, self.pending.clone()))
+        } else {
+            None
+        };
         let flatten_rows = matrix.is_some();
         let pairs = self.pairs(source)?;
         let mut row_cells = false;
@@ -674,6 +718,8 @@ impl Machine<'_> {
                 ));
             }
             (String::new(), (0..p.len()).collect(), false)
+        } else if let Some((r, _)) = &range {
+            (String::new(), (0..r.len()).collect(), false)
         } else if let Some(rows) = matrix {
             rows
         } else {
@@ -687,6 +733,13 @@ impl Machine<'_> {
         for (index, arg) in counts.into_iter().rev() {
             stages[index].3 = self.index(arg)?;
         }
+        let separator = if m.method == "join" {
+            Some(self.text_value(&m.args[0])?)
+        } else {
+            None
+        };
+        let mut joined = String::new();
+        let mut first = true;
         // A method receiver (including its adapter arguments) precedes the fold seed.
         let mut acc_type = hint.and_then(scalars::IntType::named);
         let mut acc = if m.method == "fold" {
@@ -697,7 +750,7 @@ impl Machine<'_> {
         } else {
             None
         };
-        let ordinary = pairs.is_none() && !flatten_rows;
+        let ordinary = range.is_none() && pairs.is_none() && !flatten_rows;
         let compound = ordinary && self.is_composite(&name, s);
         let tuple = ordinary
             && matches!(
@@ -776,7 +829,10 @@ impl Machine<'_> {
             let mut item_type = self.number_type(source);
             let mut typed_item = typed;
             let mut compound_item = compound;
-            let mut x = if pair.is_some() || tuple || compound {
+            let mut x = if let Some((values, inputs)) = &range {
+                self.pending = inputs.clone();
+                values[i]
+            } else if pair.is_some() || tuple || compound {
                 0
             } else if let Value::Matrix { data, .. } = &self.variable(&name, s)?.value {
                 let value = data[i];
@@ -850,6 +906,27 @@ impl Machine<'_> {
                     self.retain_branch_type(m.span(), &c.body);
                 }
                 self.leave_binding(c.body.span())?;
+                if let Some(sep) = &separator {
+                    if last_map.is_some_and(|last| std::ptr::eq(last, *c)) {
+                        if !first {
+                            joined.push_str(sep)
+                        }
+                        first = false;
+                        match value {
+                            Value::Bool(x) => joined.push_str(if x { "true" } else { "false" }),
+                            Value::Float(x) => joined.push_str(&x.to_string()),
+                            Value::Character(x) => joined.push(x),
+                            Value::Text(x) => joined.push_str(&x),
+                            Value::Int(x) => joined.push_str(&x.to_string()),
+                            _ => return Err(err(s, "join の対象はスカラーです")),
+                        }
+                        if joined.len() > MAX_STDIN {
+                            return Err(err(s, "連結結果が長すぎます"));
+                        }
+                        keep = false;
+                        break;
+                    }
+                }
                 if op == "map" || op == "filter_map" {
                     compound_item = false;
                     if op == "map" && matches!(value, Value::Character(_)) {
@@ -998,6 +1075,9 @@ impl Machine<'_> {
             }
         }
         self.pending = outer;
+        if separator.is_some() {
+            return Ok(Value::Text(joined));
+        }
         if let Some(kind) = char_output {
             if m.method == "collect" {
                 self.pending.cells = cells;

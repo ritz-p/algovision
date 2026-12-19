@@ -410,3 +410,11 @@ fn main() {
 - `vec![HashMap::new(); n]`、`vec![BTreeSet::new(); n]` から添字で取り出したコレクションの挿入、検索、削除、長さの取得に対応します。入れ子の BTreeSet は整数キーを昇順で保持します。
 - 整数変数への `(l,r) = match t { ... };` は右辺全体を先に評価します。
 - 文字列の `contains`（文字・文字列）、`for c in s.chars().rev()`、`split_off` が使えます。分割位置は String では UTF-8 のバイト境界、整数・文字・bool の Vec では要素番号です。
+
+### 反復と競技プログラミング向けの拡張
+
+- `for (i, c) in s.iter().enumerate().skip(1)` は、スキップ前に付けた添字を維持します。`take` も組み合わせられます。
+- 整数範囲の `map`、`filter`、矩形・可変長の整数行に対する `flatten`、スカラーを返す `map(...).join(",")` に対応します。
+- `itertools::Itertools` の一部を組み込みで扱います。`collect_vec`、整数列の `counts`、整数・文字の `sorted`、`dedup`、`unique`、整数・文字の順列の列挙と `permutations(k).unique().count()` が対象です。順列の重複除去で保持する値は最大40万要素です。生成中にもステップ・時間の上限を適用します。
+- `superslice::Ext` または `superslice::*` を使う昇順整数列の `lower_bound(&x)` と `upper_bound(&x)` に対応します。整列済みであることは呼び出し側で確認してください。
+- 任意のクレートの読み込みや、上記のすべての連鎖・型の組み合わせには対応していません。

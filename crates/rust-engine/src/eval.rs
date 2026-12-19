@@ -389,13 +389,17 @@ impl Machine<'_> {
         }
         Ok(value)
     }
-    fn eval_into(
+    pub(super) fn eval_into(
         &mut self,
         e: &Expr,
         hint: Option<&str>,
         mut shape: Option<&mut Shape>,
     ) -> Result<Value> {
         if let Expr::MethodCall(m) = e {
+            if let Some(v) = self.adapters(m, hint, shape.as_deref_mut())? {
+                return Ok(v);
+            }
+
             if m.method == "split_off" && m.args.len() == 1 {
                 let name = ident(&m.receiver)?;
                 let at = self.index(&m.args[0])?;
@@ -1089,7 +1093,7 @@ impl Machine<'_> {
                     || m.method == "fold"
                     || m.method == "reduce"
                     || ((m.method == "sum" || m.method == "count")
-                        && matches!(&*m.receiver,Expr::MethodCall(c) if matches!(c.method.to_string().as_str(),"map"|"filter"|"filter_map"|"take_while"|"skip_while"|"skip"|"take"|"flat_map"))) =>
+                        && matches!(&*m.receiver,Expr::MethodCall(c) if matches!(c.method.to_string().as_str(),"map"|"filter"|"filter_map"|"take_while"|"skip_while"|"skip"|"take"|"flat_map"|"flatten")||matches!(c.method.to_string().as_str(),"copied"|"cloned")&&matches!(&*c.receiver,Expr::MethodCall(flat) if flat.method=="flatten"))) =>
             {
                 self.pipeline(m, hint, shape)
             }

@@ -21,6 +21,25 @@ impl Machine<'_> {
             return Err(err(s, "引数が正しくありません"));
         }
         let (v, kind) = self.eval_shaped(&m.receiver)?;
+        if op == "unwrap_or" && kind.borrowed_option() && matches!(v, Value::Optional(_)) {
+            let fallback = self.eval(composite::inner(&m.args[0]))?;
+            let Value::Optional(x) = v else {
+                unreachable!()
+            };
+            let value = match (kind, fallback) {
+                (Shape::RefCharOption, Value::Character(c)) => {
+                    eval::character(x.unwrap_or(c as i128), s)?
+                }
+                (Shape::RefBoolOption, Value::Bool(b)) => Value::Bool(x.map_or(b, |x| x != 0)),
+                (Shape::RefOption, Value::Int(n)) => Value::Int(x.unwrap_or(n)),
+                (Shape::RefOption, v) if x.is_none() => v,
+                _ => return Err(err(s, "Option の要素型が異なります")),
+            };
+            if let Some(out) = dest {
+                *out = Shape::Reference
+            }
+            return Ok(value);
+        }
         if op == "unwrap_or_default" && matches!(v, Value::Optional(None)) {
             if let Shape::Vacant(default) = kind {
                 if let Some(out) = dest {

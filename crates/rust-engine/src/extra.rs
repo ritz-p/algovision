@@ -198,13 +198,7 @@ impl Machine<'_> {
             if matches!(m.method.to_string().as_str(), "take" | "skip" | "step_by")
                 && m.args.len() == 1
             {
-                let Expr::Lit(l) = &m.args[0] else {
-                    return Err(err(e.span(), "反復回数には整数リテラルを指定してください"));
-                };
-                let syn::Lit::Int(k) = &l.lit else {
-                    return Err(err(e.span(), "整数が必要です"));
-                };
-                let count = k.base10_parse::<usize>().map_err(syntax)?;
+                let count = self.index(&m.args[0])?;
                 if m.method == "step_by" && count == 0 {
                     return Err(err(e.span(), "刻み幅は正数です"));
                 }
@@ -374,6 +368,9 @@ impl Machine<'_> {
             }
         }
         let (source, indexed) = Self::split_enumerate(&f.expr);
+        if let Some(w) = self.window_source(source)? {
+            return self.window_loop(w, f, indexed);
+        }
         if self.composite_loop(f, source, indexed)? {
             return Ok(());
         }

@@ -163,6 +163,13 @@ impl Machine<'_> {
                         .as_ref()
                         .filter(|i| i.diverge.is_none())
                         .ok_or_else(|| err(s, "未対応: let には初期値を指定してください"))?;
+                    if matches!(&*init.expr,Expr::MethodCall(m) if m.method=="windows") {
+                        if let Some(w) = self.window_source(&init.expr)? {
+                            let (name, _) = binding(&l.pat)?;
+                            self.frames.last_mut().unwrap().windows.insert(name, w);
+                            continue;
+                        }
+                    }
                     if let Pat::TupleStruct(t) = &l.pat {
                         if t.path.is_ident("__av_vec_fields") {
                             let Expr::Tuple(values) = &*init.expr else {

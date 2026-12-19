@@ -556,18 +556,8 @@ impl Machine<'_> {
                 }
                 if matches!(inner,Expr::MethodCall(c) if matches!(c.method.to_string().as_str(),"map"|"filter"|"filter_map"|"take_while"|"skip_while"))
                 {
-                    let Expr::Lit(lit) = &stage.args[0] else {
-                        return Err(err(s, "回数には整数リテラルが必要です"));
-                    };
-                    let syn::Lit::Int(k) = &lit.lit else {
-                        return Err(err(s, "回数には整数が必要です"));
-                    };
-                    stages.push((
-                        stage.method.to_string(),
-                        None,
-                        false,
-                        k.base10_parse::<usize>().map_err(syntax)?,
-                    ));
+                    let count = self.index(&stage.args[0])?;
+                    stages.push((stage.method.to_string(), None, false, count));
                     source = &stage.receiver;
                     continue;
                 }

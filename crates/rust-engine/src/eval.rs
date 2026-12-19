@@ -96,6 +96,15 @@ impl Machine<'_> {
         Ok(result)
     }
     fn operand(&mut self, e: &Expr, comparison: bool) -> Result<(Value, Shape, Option<Access>)> {
+        let mut e = e;
+        if comparison {
+            while let Expr::Reference(r) = e {
+                if r.mutability.is_some() {
+                    break;
+                }
+                e = &r.expr;
+            }
+        }
         let (value, kind) = self.eval_shaped(e)?;
         // Tuple literals and collection entries must compare in the same representation.
         let v = if comparison || kind == Shape::Set {
@@ -364,6 +373,29 @@ impl Machine<'_> {
         mut shape: Option<&mut Shape>,
     ) -> Result<Value> {
         if let Expr::MethodCall(m) = e {
+            if (m.method == "copied" || m.method == "cloned")
+                && m.args.is_empty()
+                && matches!(&*m.receiver,Expr::MethodCall(c) if self.is_sequence_get(c) || c.method=="first" || c.method=="last")
+            {
+                let (v, k) = self.eval_shaped(&m.receiver)?;
+                let owned = match k {
+                    Shape::RefCharOption => Shape::CharOption,
+                    Shape::RefBoolOption => Shape::BoolOption,
+                    Shape::RefTupleOption(n) => Shape::TupleOption(n),
+                    Shape::RefOption => Shape::Plain,
+                    _ => return Err(err(m.span(), "参照を持つ Option が必要です")),
+                };
+                if let Some(out) = shape {
+                    *out = owned;
+                }
+                return Ok(v);
+            }
+            if let Some(value) = self.sequence_lookup(m, shape.as_deref_mut())? {
+                return Ok(value);
+            }
+            if let Some(value) = self.window_method(m)? {
+                return Ok(value);
+            }
             if let Some(value) = self.composite_method(m)? {
                 // Owned map options use the same scalar representation
                 // as Some(n) and None. A lookup instead carries a borrowed payload.
@@ -383,7 +415,7 @@ impl Machine<'_> {
                 }
                 if let Some(out) = shape {
                     *out = match m.method.to_string().as_str() {
-                        "get" => Shape::RefOption,
+                        "get" | "last" | "first" => Shape::RefOption,
                         "clone" if matches!(&*m.receiver, Expr::Path(_)) => {
                             match &self.variable(&ident(&m.receiver)?, m.span())?.shape {
                                 kind @ (Shape::RefOption | Shape::Vacant(_)) => kind.clone(),
@@ -1034,7 +1066,7 @@ impl Machine<'_> {
                         | "err"
                         | "unwrap_err"
                 ) && !(m.method == "unwrap"
-                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"unwrap"|"unwrap_or"|"unwrap_or_default"|"clone"|"nth"|"to_digit"|"map"|"map_err"|"and_then"|"find"|"reduce"|"ok"|"ok_or"|"err"|"min"|"max"|"first"|"last"|"next"|"next_back"|"first_key_value"|"last_key_value"|"binary_search"|"binary_search_by"|"binary_search_by_key"))) =>
+                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !self.is_sequence_get(inner) && !matches!(inner.method.to_string().as_str(),"copied"|"cloned"|"unwrap"|"unwrap_or"|"unwrap_or_default"|"clone"|"nth"|"to_digit"|"map"|"map_err"|"and_then"|"find"|"reduce"|"ok"|"ok_or"|"err"|"min"|"max"|"first"|"last"|"next"|"next_back"|"first_key_value"|"last_key_value"|"binary_search"|"binary_search_by"|"binary_search_by_key"))) =>
             {
                 let value = self.variant_method(m, shape.as_deref_mut())?;
                 if let (Value::Array(row), Some(out)) = (&value, shape) {

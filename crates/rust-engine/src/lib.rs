@@ -26,6 +26,7 @@ mod flow;
 mod inference;
 mod ordered;
 mod priority;
+mod sequence;
 mod vec_ops;
 use algovision_trace::{Flow, Inputs, Origin};
 mod branches;
@@ -112,6 +113,7 @@ struct Variable {
 }
 #[derive(Default)]
 struct Frame {
+    windows: HashMap<String, sequence::Windows>,
     id: usize,
     moved: std::collections::HashSet<String>,
     reference_params: std::collections::HashSet<String>,
@@ -418,6 +420,7 @@ impl Machine<'_> {
             if frame.loans.get(&n).is_some_and(|loans| !loans.is_empty()) {
                 return Err(err(s, format!("{n} は借用中です")));
             }
+            frame.windows.remove(&n);
             if let Some(old) = frame.vars.remove(&n) {
                 if frame.reference_params.remove(&n) && old.mutable {
                     let last = frame.versions.get(&n).map(|writer| writer.last);

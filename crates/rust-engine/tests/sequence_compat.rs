@@ -1,0 +1,81 @@
+use algovision_trace::Action;
+use rust_engine::{execute, run_profile};
+
+fn check(src: &str, expected: &str) {
+    let events = execute(src).unwrap_or_else(|e| panic!("{:?}", e));
+    let output: String = events
+        .iter()
+        .filter_map(|e| match &e.action {
+            Action::Output { text } => Some(format!("{text}\n")),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(output, expected);
+    assert_eq!(
+        run_profile(src, "", Default::default()).unwrap().output,
+        expected
+    );
+}
+
+#[test]
+fn variable_counts() {
+    check(
+        r#"fn main(){let a=vec![1,2,3,4];let n=1;let k=2;
+ let x=a.iter().skip(n).take(k).sum::<i32>();
+ let b=a.iter().map(|&x|x*2).skip(n).take(k).collect::<Vec<_>>();
+ println!("{x} {b:?}");}"#,
+        "5 [4, 6]\n",
+    );
+}
+#[test]
+fn lookup() {
+    check(
+        r#"fn main(){let a=vec![2,3];let x=a.get(0).unwrap();let y=a.last().unwrap();
+ let c=vec!['猫'];let z=c.get(1).unwrap_or(&'?');let v=vec![(1,2),(3,4)];
+ let t=v.last().unwrap();println!("{} {} {} {}",*x,*y,*z,t.1);
+ if let Some(&item)=a.get(1){println!("{item}");}
+ }"#,
+        "2 3 ? 4\n3\n",
+    );
+}
+#[test]
+fn windows() {
+    check(
+        r#"fn main(){let a=vec![(2,3),(4,5),(7,6)];let win=a.windows(2);
+ for (i,w) in win.enumerate(){println!("{} {}",i,w[1].0-w[0].0);}
+ let b=vec![3,4,2];let n=b.windows(2).map(|w|w[0]+w[1]).sum::<i32>();
+ let ok=b.windows(2).any(|w|w[0]>w[1]);let empty=b.windows(9).count();
+ println!("{n} {ok} {empty}");}"#,
+        "0 2\n1 3\n13 true 0\n",
+    );
+    assert!(execute("fn main(){let a=vec![1];for w in a.windows(0){} }").is_err());
+}
+#[test]
+fn reference_comparisons_and_sort() {
+    check(
+        r#"fn main(){let mut a=vec![(1,1),(1,3),(0,4)];
+ a.sort_by(|x,y|x.0.cmp(&y.0).then_with(||y.1.cmp(&x.1)));
+ let b=vec![2,3,4];let p=4;let n=b.iter().filter(|x|x < &&p).count();
+ println!("{a:?} {n}");}"#,
+        "[(0, 4), (1, 3), (1, 1)] 2\n",
+    );
+}
+
+#[test]
+fn strings_in_tuple_sort() {
+    check(
+        r#"fn main(){let mut v=vec![(String::from("Z"),1),(String::from("A"),2),(String::from("A"),3)];
+ v.sort_by(|a,b|a.0.cmp(&b.0).then_with(||b.1.cmp(&a.1)));
+ println!("{} {} {}",v[0].0,v[0].1,v[2].0);}"#,
+        "A 3 Z\n",
+    );
+}
+#[test]
+fn empty_and_copied_lookup() {
+    check(
+        r#"fn main(){let a=vec![1,2];let b=a.get(9).copied().unwrap_or(8);
+ let last=a.iter().last().unwrap();let c=vec!['猫'];let d=c.first().copied().unwrap();
+ println!("{b} {} {d}",*last);}"#,
+        "8 2 猫\n",
+    );
+}

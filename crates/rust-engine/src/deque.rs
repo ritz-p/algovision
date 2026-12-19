@@ -287,6 +287,7 @@ impl Machine<'_> {
         borrowed: bool,
         kind: Shape,
     ) -> Result<()> {
+        let item_type = self.number_type(&f.expr);
         let pat = self.start_item(&f.pat, ordinal)?;
         let (pat, shape) = match pat {
             Pat::Reference(p) if borrowed => (&*p.pat, kind),
@@ -295,6 +296,13 @@ impl Machine<'_> {
         };
         if !matches!(pat, Pat::Wild(_)) {
             let (name, mutable) = binding(pat)?;
+            if let Some(ty) = item_type {
+                self.frames
+                    .last_mut()
+                    .unwrap()
+                    .integer_types
+                    .insert(name.clone(), ty);
+            }
             self.declare(
                 name,
                 Variable {

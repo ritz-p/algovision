@@ -533,6 +533,9 @@ impl Machine<'_> {
             {
                 frame.integer_types.insert(name.clone(), ty);
             }
+            if let Some(ty) = scalars::error_hint(declared) {
+                frame.error_types.insert(name.clone(), ty);
+            }
             let mut borrow = None;
             let (value, mutable, fixed, shape) = if let Type::Reference(t) = &*p.ty {
                 frame.reference_params.insert(name.clone());
@@ -641,7 +644,8 @@ impl Machine<'_> {
                     .get(&name)
                     .copied()
                     .map(scalars::IntType::name);
-                let (v, source) = self.initializer_with_hint(e, expected.as_deref())?;
+                let (v, source) =
+                    self.typed_initializer(e, expected.as_deref(), scalars::error_hint(declared))?;
                 let (v, layout) = checked(kind(&p.ty)?, v, &source, e.span())?;
                 if !matches!(layout, Shape::Plain | Shape::Tuple(_)) {
                     if let Expr::Path(_) = unparen(e) {
@@ -715,6 +719,7 @@ impl Machine<'_> {
         if let ReturnType::Type(_, t) = &f.sig.output {
             if matches!(&**t,Type::Path(p) if p.path.segments.last().is_some_and(|seg|seg.ident!="Vec"))
             {
+                frame.return_error = scalars::error_hint(t);
                 frame.return_type = scalars::binding_hint(t)
                     .as_deref()
                     .and_then(scalars::IntType::named);

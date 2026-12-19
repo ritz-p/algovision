@@ -724,6 +724,7 @@ impl Machine<'_> {
             } else {
                 None
             };
+            let mut item_type = self.number_type(source);
             let mut typed_item = typed;
             let mut compound_item = compound;
             let mut x = if pair.is_some() || tuple || compound {
@@ -772,12 +773,21 @@ impl Machine<'_> {
                         Value::Int(x)
                     };
                     self.closure_item(&c.inputs[0], value, borrowed, predicate)?;
+                    if let Some(ty) = item_type {
+                        let frame = self.frames.last_mut().unwrap();
+                        for n in frame.vars.keys() {
+                            frame.integer_types.insert(n.clone(), ty);
+                        }
+                    }
                 }
                 let (value, result_kind) = if chars && matches!(op.as_str(), "map" | "filter_map") {
                     self.eval_shaped(&c.body)?
                 } else {
                     (self.eval(&c.body)?, Shape::Plain)
                 };
+                if op == "map" || op == "filter_map" {
+                    item_type = self.number_type(&c.body);
+                }
                 self.leave_binding(c.body.span())?;
                 if op == "map" || op == "filter_map" {
                     compound_item = false;

@@ -993,10 +993,15 @@ impl Machine<'_> {
                 if c.args.len() != 1 {
                     return Err(err(s, "整数の引数が必要です"));
                 }
-                let (value, kind) = self.initializer_with_hint(
-                    &c.args[0],
-                    hint.filter(|h| scalars::IntType::named(h).is_some()),
-                )?;
+                let error = self.frames[self.base]
+                    .expected_error
+                    .map(scalars::IntType::name);
+                let payload = if ident(&c.func)? == "Err" {
+                    error.as_deref()
+                } else {
+                    hint.filter(|h| scalars::IntType::named(h).is_some())
+                };
+                let (value, kind) = self.initializer_with_hint(&c.args[0], payload)?;
                 if ident(&c.func)? == "Some" {
                     if let Value::Character(ch) = value {
                         if let Some(out) = shape {

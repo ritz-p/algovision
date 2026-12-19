@@ -238,7 +238,7 @@ impl Machine<'_> {
                 },
                 s,
             )?;
-            if let Some(kind) = stdio::type_name(ty)
+            if let Some(kind) = scalars::binding_hint(ty)
                 .as_deref()
                 .and_then(scalars::IntType::named)
             {

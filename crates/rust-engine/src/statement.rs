@@ -65,7 +65,12 @@ impl Machine<'_> {
             Pat::Type(t) => scalars::binding_hint(&t.ty),
             _ => None,
         };
-        let (value, mut shape) = self.initializer_with_hint(expr, hint.as_deref())?;
+        let error = if let Pat::Type(t) = pat {
+            scalars::error_hint(&t.ty)
+        } else {
+            None
+        };
+        let (value, mut shape) = self.typed_initializer(expr, hint.as_deref(), error)?;
         if shape == Shape::Plain && matches!(value, Value::Optional(None)) {
             if let Some(declared) = declared_char_option(pat) {
                 shape = declared;
@@ -236,7 +241,20 @@ impl Machine<'_> {
                             None
                         }
                         .or_else(|| self.number_type(&init.expr));
+                        let error = if let Pat::Type(t) = &l.pat {
+                            scalars::error_hint(&t.ty)
+                        } else {
+                            None
+                        }
+                        .or_else(|| self.error_type(&init.expr));
                         self.bind_local(name.clone(), variable, s)?;
+                        if let Some(error) = error {
+                            self.frames
+                                .last_mut()
+                                .unwrap()
+                                .error_types
+                                .insert(name.clone(), error);
+                        }
                         if let Some(kind) = ty {
                             self.frames
                                 .last_mut()
@@ -490,7 +508,13 @@ impl Machine<'_> {
                 let value = r
                     .expr
                     .as_ref()
-                    .map(|e| self.initializer_with_hint(e, hint.as_deref()))
+                    .map(|e| {
+                        self.typed_initializer(
+                            e,
+                            hint.as_deref(),
+                            self.frames[self.base].return_error,
+                        )
+                    })
                     .transpose()?;
                 self.returning = Some((s, value));
             }
@@ -498,7 +522,11 @@ impl Machine<'_> {
                 let hint = self.frames[self.base]
                     .return_type
                     .map(scalars::IntType::name);
-                let value = self.initializer_with_hint(e, hint.as_deref())?;
+                let value = self.typed_initializer(
+                    e,
+                    hint.as_deref(),
+                    self.frames[self.base].return_error,
+                )?;
                 self.returning = Some((s, Some(value)));
             }
             Expr::Call(c) => {
@@ -573,7 +601,10 @@ impl Machine<'_> {
             }
         }
         let expected = self.number_type(left).map(scalars::IntType::name);
+        let error = self.error_type(left);
+        let prev = std::mem::replace(&mut self.frames[self.base].expected_error, error);
         let (mut value, rhs_shape) = self.eval_shaped_with_hint(right, expected.as_deref())?;
+        self.frames[self.base].expected_error = prev;
         if let Expr::Unary(u) = left {
             if let (syn::UnOp::Deref(_), Expr::MethodCall(m)) = (&u.op, &*u.expr) {
                 let (name, index) = self.entry_slot(m)?;

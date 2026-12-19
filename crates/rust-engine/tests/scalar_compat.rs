@@ -155,3 +155,41 @@ fn main(){
         "0 8 255 255 8 255\n",
     );
 }
+
+#[test]
+fn input_elements_and_bindings() {
+    let src = r#"fn main(){input!{a:[u8;1],b:[[i8;1];1]}
+println!("{} {}",a[0].saturating_add(1),b[0][0].count_ones());}"#;
+    let events = rust_engine::execute_with_input(src, "255 -1").unwrap();
+    assert!(events
+        .iter()
+        .any(|e| matches!(&e.action,Action::Output{text} if text=="255 8")));
+    assert_eq!(
+        run_profile(src, "255 -1", Default::default())
+            .unwrap()
+            .output,
+        "255 8\n"
+    );
+    check(
+        r#"fn main(){
+let a=[255u8];for x in a{println!("{}",x.saturating_add(1));}
+let b=vec![-1i8];for &x in &b{println!("{}",x.count_ones());}
+for x in b.iter(){println!("{}",x.count_ones());}
+let z=a.iter().map(|&x|x.saturating_add(1)).sum::<u8>();println!("{z}");
+}"#,
+        "255\n8\n8\n255\n",
+    );
+}
+#[test]
+fn err_has_its_own_type() {
+    check(
+        r#"fn f()->Result<u8,i16>{Err("256".parse().unwrap_or_default())}
+fn main(){
+ let r:Result<u8,i16>=Err("256".parse().unwrap_or_default());
+ let n:Result<u8,i8>=Err("-1".parse().unwrap_or_default());
+ println!("{} {} {}",r.unwrap_err(),f().unwrap_err(),n.unwrap_err().count_ones());
+ if let Err(x)=n{println!("{}",x.count_ones());}
+}"#,
+        "256 256 8\n8\n",
+    );
+}

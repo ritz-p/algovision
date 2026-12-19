@@ -120,6 +120,9 @@ struct Frame {
     // A mutable binding can change which shared slice it points to, never its contents.
     shared_slices: std::collections::HashSet<String>,
     loans: HashMap<String, Vec<bool>>,
+    error_types: HashMap<String, scalars::IntType>,
+    return_error: Option<scalars::IntType>,
+    expected_error: Option<scalars::IntType>,
     return_type: Option<scalars::IntType>,
     branch_types: HashMap<std::ops::Range<usize>, scalars::IntType>,
     versions: HashMap<String, flow::Writers>,
@@ -431,6 +434,7 @@ impl Machine<'_> {
                         .or_insert((old.value, old.shape, last));
                 }
                 frame.integer_types.remove(&n);
+                frame.error_types.remove(&n);
                 frame.shared_slices.remove(&n);
                 frame.moved.remove(&n);
                 frame.loans.remove(&n);

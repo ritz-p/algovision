@@ -286,7 +286,11 @@ impl Machine<'_> {
         } else {
             self.eval_shaped(&m.expr)?
         };
-        let payload_type = self.number_type(&m.expr);
+        let payload_type = if matches!(subject, Value::Outcome(Err(_))) {
+            self.error_type(&m.expr)
+        } else {
+            self.number_type(&m.expr)
+        };
         for arm in &m.arms {
             let s = arm.pat.span();
             let mut bind = Vec::new();
@@ -451,7 +455,7 @@ impl Machine<'_> {
                 if let Some(ty) = payload_type {
                     if matches!(
                         subject,
-                        Value::Int(_) | Value::Optional(Some(_)) | Value::Outcome(Ok(_))
+                        Value::Int(_) | Value::Optional(Some(_)) | Value::Outcome(_)
                     ) {
                         self.frames
                             .last_mut()

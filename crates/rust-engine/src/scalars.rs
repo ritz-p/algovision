@@ -38,6 +38,12 @@ impl IntType {
 }
 
 pub(super) fn binding_hint(t: &syn::Type) -> Option<String> {
+    if let syn::Type::Slice(a) = t {
+        return binding_hint(&a.elem);
+    }
+    if let syn::Type::Reference(a) = t {
+        return binding_hint(&a.elem);
+    }
     if let syn::Type::Array(a) = t {
         return binding_hint(&a.elem);
     }
@@ -56,7 +62,63 @@ pub(super) fn binding_hint(t: &syn::Type) -> Option<String> {
     }
     stdio::type_name(t)
 }
+pub(super) fn error_hint(t: &syn::Type) -> Option<IntType> {
+    let syn::Type::Path(p) = t else { return None };
+    let seg = p.path.segments.last()?;
+    if seg.ident != "Result" {
+        return None;
+    }
+    let syn::PathArguments::AngleBracketed(args) = &seg.arguments else {
+        return None;
+    };
+    let syn::GenericArgument::Type(t) = args.args.get(1)? else {
+        return None;
+    };
+    IntType::named(&stdio::type_name(t)?)
+}
 impl Machine<'_> {
+    pub(super) fn error_type(&self, e: &Expr) -> Option<IntType> {
+        match e {
+            Expr::Path(_) => {
+                let n = ident(e).ok()?;
+                self.frames[self.base..]
+                    .iter()
+                    .rev()
+                    .find(|f| f.vars.contains_key(&n))?
+                    .error_types
+                    .get(&n)
+                    .copied()
+            }
+            Expr::Paren(p) => self.error_type(&p.expr),
+            Expr::Call(c) => {
+                let n = ident(&c.func).ok()?;
+                if n == "Err" {
+                    return self.number_type(c.args.first()?);
+                }
+                let f = self
+                    .local_functions
+                    .resolve(&n, c.func.span())
+                    .or_else(|| self.functions.get(&n).copied())?;
+                if let syn::ReturnType::Type(_, ty) = &f.sig.output {
+                    error_hint(ty)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+    pub(super) fn typed_initializer(
+        &mut self,
+        e: &Expr,
+        hint: Option<&str>,
+        error: Option<IntType>,
+    ) -> Result<(Value, Shape)> {
+        let prev = std::mem::replace(&mut self.frames[self.base].expected_error, error);
+        let value = self.initializer_with_hint(e, hint);
+        self.frames[self.base].expected_error = prev;
+        value
+    }
     fn block_type(&self, block: &syn::Block) -> Option<IntType> {
         if let syn::Stmt::Expr(e, None) = block.stmts.last()? {
             self.number_type(e)
@@ -103,6 +165,12 @@ impl Machine<'_> {
                 .copied()
                 .or_else(|| m.arms.iter().find_map(|a| self.number_type(&a.body))),
             Expr::Block(b) => self.block_type(&b.block),
+            Expr::Macro(m) if m.mac.path.is_ident("vec") => {
+                let g =
+                    proc_macro2::Group::new(proc_macro2::Delimiter::Bracket, m.mac.tokens.clone());
+                let row = syn::parse2::<Expr>(proc_macro2::TokenTree::Group(g).into()).ok()?;
+                self.number_type(&row)
+            }
             Expr::Array(a) => a.elems.iter().find_map(|v| self.number_type(v)),
             Expr::Repeat(a) => self.number_type(&a.expr),
             Expr::Group(g) => self.number_type(&g.expr),
@@ -130,7 +198,11 @@ impl Machine<'_> {
                 .number_type(&b.left)
                 .or_else(|| self.number_type(&b.right)),
             Expr::MethodCall(m) => match m.method.to_string().as_str() {
-                "len" => IntType::named("usize"),
+                "len" | "count" => IntType::named("usize"),
+                "err" | "unwrap_err" => self.error_type(&m.receiver),
+                "iter" | "into_iter" | "enumerate" | "skip" | "take" | "step_by" | "rev"
+                | "to_vec" | "as_slice" | "windows" | "filter" | "take_while" | "skip_while"
+                | "collect" => self.number_type(&m.receiver),
                 "count_ones" => IntType::named("u32"),
                 "saturating_sub" | "saturating_add" | "saturating_mul" | "checked_pow"
                 | "div_euclid" | "rem_euclid" | "abs" | "min" | "max" | "pow" | "unwrap"

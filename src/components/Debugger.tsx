@@ -21,6 +21,7 @@ import {
   isMap,
   cellLabel,
   firstDifference,
+  comparisonReady,
   type StepKind,
 } from "../playback/stepping";
 import { Compatibility } from "./Compatibility";
@@ -166,12 +167,13 @@ function CompareRun() {
     error?: string;
   }>();
   const ready = base && key === base.key && base.input === input;
+  const completed = comparisonReady(history.events.length, error?.message);
   const diff = useMemo(
     () =>
-      ready && base.history !== history && history.events.length
+      ready && base.history !== history && completed
         ? firstDifference(base.history.events, history.events)
         : undefined,
-    [ready, base, history],
+    [ready, base, history, completed],
   );
   const changed =
     diff ??
@@ -201,14 +203,14 @@ function CompareRun() {
           <button onClick={() => pin(undefined)}>解除</button>
           {!ready ? (
             "同じタブ・入力で比較できます"
-          ) : history === base.history || !history.events.length ? (
+          ) : history === base.history || !completed ? (
             "編集して再実行すると比較できます"
           ) : changed === undefined ? (
             "処理と値は同じです"
           ) : (
             <>
               <button
-                disabled={busy || s.comparing}
+                disabled={busy || s.comparing || !history.events.length}
                 onClick={() => {
                   useSession.setState({ route: undefined });
                   s.seek(Math.min(history.events.length, changed + 1));

@@ -1002,7 +1002,7 @@ impl Machine<'_> {
                         Expr::Block(b) => b.block.clone(),
                         other => syn::parse_quote!({ #other; }),
                     };
-                    return self.mutable_items(&it.receiver, &c.inputs[0], &body, false);
+                    return self.mutable_items(&it.receiver, &c.inputs[0], &body, false, true);
                 }
             }
         }

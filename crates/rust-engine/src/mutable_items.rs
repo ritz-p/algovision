@@ -6,7 +6,9 @@ impl Machine<'_> {
         pattern: &Pat,
         body: &syn::Block,
         indexed: bool,
+        closure: bool,
     ) -> Result<()> {
+        let ty = self.number_type(source);
         let name = ident(source)?;
         let s = source.span();
         let var = self.writable(&name, s)?;
@@ -52,6 +54,13 @@ impl Machine<'_> {
                 .push(true);
             let pat = self.start_item(pattern, indexed.then_some(i))?;
             let (item, _) = binding(pat)?;
+            if let Some(ty) = ty {
+                self.frames
+                    .last_mut()
+                    .unwrap()
+                    .integer_types
+                    .insert(item.clone(), ty);
+            }
             self.declare(
                 item.clone(),
                 Variable {
@@ -62,7 +71,15 @@ impl Machine<'_> {
                 },
                 pat.span(),
             )?;
+            let outer = if closure { self.returning.take() } else { None };
             self.scoped(body, None, false)?;
+            if closure {
+                self.check_control(s)?;
+                if matches!(self.returning, Some((_, Some(_)))) {
+                    return Err(err(s, "for_each は値を返せません"));
+                }
+                self.returning = outer;
+            }
             self.pending = Inputs::default();
             self.note(&item, None);
             let result = match &self.variable(&item, s)?.value {

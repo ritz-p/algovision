@@ -102,3 +102,33 @@ fn borrowed_mut_loop() {
         "[4, 5]",
     )
 }
+
+#[test]
+fn review_regressions() {
+    check(
+        r#"let a=BTreeSet::from([1]);let b=BTreeSet::from([2]);println!("{}",a<b);"#,
+        "true",
+    );
+    check(
+        r#"let mut a=vec![255u8];for x in a.iter_mut(){*x=x.saturating_add(1);}println!("{:?}",a);"#,
+        "[255]",
+    );
+    check(
+        r#"let mut a=vec![1,2];a.iter_mut().for_each(|x|{if *x==1{return;}*x+=1;});println!("{:?}",a);"#,
+        "[1, 3]",
+    );
+}
+#[test]
+fn splitted_origins() {
+    let e =
+        execute("fn main(){let n=7;let mut a=vec![n,n];let b=a.split_off(1);let x=b[0];}").unwrap();
+    let from = e
+        .iter()
+        .find(|e| matches!(&e.action,Action::ArrayCreated{name,..} if name=="a"))
+        .unwrap();
+    for (i, name) in ["a", "b"].iter().enumerate() {
+        let dest=e.iter().find(|e|matches!(&e.action,Action::VariableChanged{name:n,..}|Action::ArrayCreated{name:n,..} if n==name && e.step>from.step)).unwrap();
+        let cell = dest.flow.as_ref().unwrap().data.cells[0][0];
+        assert_eq!((cell.step, cell.index), (from.step, Some(i)));
+    }
+}

@@ -94,3 +94,7 @@ export function firstDifference(a: Event[], b: Event[]) {
     if (signature(a[i]) !== signature(b[i])) return i;
   return a.length === b.length ? undefined : Math.min(a.length, b.length);
 }
+
+export function comparisonReady(count: number, error?: string) {
+  return count > 0 || error !== undefined;
+}

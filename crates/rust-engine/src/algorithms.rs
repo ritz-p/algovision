@@ -531,6 +531,7 @@ impl Machine<'_> {
         let mut seen = std::collections::HashSet::new();
         let n = values.len();
         let permutations = m.method == "permutations";
+        let item_type = self.number_type(&m.receiver);
         let k = match m.args.len() {
             1 => self.index(&m.args[0])?,
             _ => return Err(err(s, "選ぶ個数を指定してください")),
@@ -566,6 +567,13 @@ impl Machine<'_> {
                         let pat = self.start_item(&f.pat, indexed.then_some(count as usize - 1))?;
                         if !matches!(pat, Pat::Wild(_)) {
                             let (name, mutable) = binding(pat)?;
+                            if let Some(ty) = item_type {
+                                self.frames
+                                    .last_mut()
+                                    .unwrap()
+                                    .integer_types
+                                    .insert(name.clone(), ty);
+                            }
                             self.declare(
                                 name,
                                 Variable {

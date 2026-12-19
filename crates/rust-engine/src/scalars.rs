@@ -49,7 +49,7 @@ pub(super) fn binding_hint(t: &syn::Type) -> Option<String> {
     }
     if let syn::Type::Path(p) = t {
         let seg = p.path.segments.last()?;
-        if seg.ident == "Result" || seg.ident == "Option" {
+        if matches!(seg.ident.to_string().as_str(), "Result" | "Option") {
             if let syn::PathArguments::AngleBracketed(args) = &seg.arguments {
                 if let Some(syn::GenericArgument::Type(syn::Type::Path(item))) = args.args.first() {
                     let name = item.path.get_ident()?.to_string();
@@ -61,6 +61,33 @@ pub(super) fn binding_hint(t: &syn::Type) -> Option<String> {
         }
     }
     stdio::type_name(t)
+}
+// A collection constructor needs its container name for collect(), while
+// subsequent element operations need the width of its type argument.
+pub(super) fn declared_integer(t: &syn::Type) -> Option<IntType> {
+    if let syn::Type::Reference(r) = t {
+        return declared_integer(&r.elem);
+    }
+    if let syn::Type::Path(p) = t {
+        let seg = p.path.segments.last()?;
+        if seg.ident == "VecDeque" {
+            if let syn::PathArguments::AngleBracketed(args) = &seg.arguments {
+                if let Some(syn::GenericArgument::Type(item)) = args.args.first() {
+                    return IntType::named(&stdio::type_name(item)?);
+                }
+            }
+        }
+    }
+    IntType::named(&binding_hint(t)?)
+}
+pub(super) fn tuple_annotation(t: &syn::Type) -> Option<Vec<Option<IntType>>> {
+    let syn::Type::Tuple(t) = t else { return None };
+    Some(
+        t.elems
+            .iter()
+            .map(|ty| binding_hint(ty).as_deref().and_then(IntType::named))
+            .collect(),
+    )
 }
 pub(super) fn error_hint(t: &syn::Type) -> Option<IntType> {
     let syn::Type::Path(p) = t else { return None };
@@ -143,6 +170,47 @@ impl Machine<'_> {
                 .insert(s.byte_range(), ty);
         }
     }
+    pub(super) fn tuple_widths(&self, e: &Expr) -> Option<Vec<Option<IntType>>> {
+        match e {
+            Expr::Tuple(t) => Some(t.elems.iter().map(|v| self.number_type(v)).collect()),
+            Expr::Paren(p) => self.tuple_widths(&p.expr),
+            Expr::Reference(r) => self.tuple_widths(&r.expr),
+            Expr::Path(_) => {
+                let name = ident(e).ok()?;
+                self.frames[self.base..]
+                    .iter()
+                    .rev()
+                    .find(|f| f.vars.contains_key(&name))?
+                    .tuple_types
+                    .get(&name)
+                    .cloned()
+            }
+            Expr::Call(c) => {
+                let n = ident(&c.func).ok()?;
+                let f = self
+                    .local_functions
+                    .resolve(&n, c.func.span())
+                    .or_else(|| self.functions.get(&n).copied())?;
+                if let syn::ReturnType::Type(_, ty) = &f.sig.output {
+                    tuple_annotation(ty)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+    pub(super) fn element_hint(&mut self, name: &str, arg: &Expr) -> Option<String> {
+        let known = self.number_type(arg);
+        let f = self.frames[self.base..]
+            .iter_mut()
+            .rev()
+            .find(|f| f.vars.contains_key(name))?;
+        if let Some(ty) = known {
+            f.integer_types.entry(name.to_owned()).or_insert(ty);
+        }
+        f.integer_types.get(name).copied().map(IntType::name)
+    }
     pub(super) fn number_type(&self, e: &Expr) -> Option<IntType> {
         match e {
             Expr::Path(p) => {
@@ -193,15 +261,34 @@ impl Machine<'_> {
                 if matches!(name.as_str(), "Some" | "Ok") {
                     return self.number_type(c.args.first()?);
                 }
+                if let Some(owner) = self.callable_owner(&name, c.func.span()) {
+                    let closure = owner.closures.get(&name)?;
+                    if let syn::ReturnType::Type(_, ty) = &closure.expr.output {
+                        return declared_integer(ty);
+                    }
+                    return self.frames[self.base]
+                        .branch_types
+                        .get(&c.span().byte_range())
+                        .copied();
+                }
                 let f = self
                     .local_functions
                     .resolve(&name, c.func.span())
                     .or_else(|| self.functions.get(&name).copied())?;
                 if let syn::ReturnType::Type(_, t) = &f.sig.output {
-                    IntType::named(&binding_hint(t)?)
+                    declared_integer(t)
                 } else {
                     None
                 }
+            }
+            Expr::Field(f) => {
+                let syn::Member::Unnamed(k) = &f.member else {
+                    return None;
+                };
+                self.tuple_widths(&f.base)?
+                    .get(k.index as usize)
+                    .copied()
+                    .flatten()
             }
             Expr::Index(i) => self.number_type(&i.expr),
             Expr::Paren(p) => self.number_type(&p.expr),
@@ -212,71 +299,70 @@ impl Machine<'_> {
             Expr::Binary(b) => self
                 .number_type(&b.left)
                 .or_else(|| self.number_type(&b.right)),
-            Expr::MethodCall(m) => {
-                match m.method.to_string().as_str() {
-                    "len" | "count" => IntType::named("usize"),
-                    "err" | "unwrap_err" => self.error_type(&m.receiver),
-                    "iter" | "into_iter" | "enumerate" | "skip" | "take" | "step_by" | "rev"
-                    | "to_vec" | "as_slice" | "windows" | "filter" | "take_while"
-                    | "skip_while" => self.number_type(&m.receiver),
-                    "min" | "max" if m.args.len() == 1 => self
-                        .number_type(&m.receiver)
-                        .or_else(|| self.number_type(&m.args[0])),
-                    "collect" | "sum" | "product" | "reduce" | "fold" | "min" | "max" => {
-                        stdio::generic(m)
-                            .as_deref()
-                            .and_then(IntType::named)
-                            .or_else(|| {
-                                self.frames[self.base]
-                                    .branch_types
-                                    .get(&m.span().byte_range())
-                                    .copied()
-                            })
-                            .or_else(|| {
-                                if m.method == "fold" {
-                                    self.number_type(m.args.first()?)
-                                } else {
-                                    self.number_type(&m.receiver)
-                                }
-                            })
-                    }
-                    "map" | "filter_map" | "and_then" => {
-                        if let Some(ty) = self.frames[self.base]
-                            .branch_types
-                            .get(&m.span().byte_range())
-                        {
-                            return Some(*ty);
-                        }
-                        if let Expr::Closure(c) = m.args.first()? {
-                            self.number_type(&c.body)
-                        } else {
-                            None
-                        }
-                    }
-                    "count_ones" | "to_digit" => IntType::named("u32"),
-                    "abs_diff" => self
-                        .number_type(&m.receiver)
-                        .or_else(|| self.number_type(m.args.first()?))
-                        .map(|mut t| {
-                            t.signed = false;
-                            t
-                        }),
-                    "bytes" | "as_bytes" => IntType::named("u8"),
-                    "saturating_sub" | "saturating_add" | "saturating_mul" | "div_euclid"
-                    | "rem_euclid" => self
-                        .number_type(&m.receiver)
-                        .or_else(|| self.number_type(m.args.first()?)),
-                    "checked_pow" | "abs" | "pow" | "unwrap" | "unwrap_or_default" | "ok"
-                    | "expect" | "clone" | "copied" | "cloned" | "get" | "last" | "first"
-                    | "find" | "ok_or" | "map_err" | "nth" | "next" | "pop" | "pop_front"
-                    | "pop_back" => self.number_type(&m.receiver),
-                    "unwrap_or" => self
-                        .number_type(&m.receiver)
-                        .or_else(|| self.number_type(m.args.first()?)),
-                    "parse" => IntType::named(&stdio::generic(m)?),
-                    _ => None,
+            Expr::MethodCall(m) => match m.method.to_string().as_str() {
+                "len" | "count" => IntType::named("usize"),
+                "err" | "unwrap_err" => self.error_type(&m.receiver),
+                "iter" | "into_iter" | "enumerate" | "skip" | "take" | "step_by" | "rev"
+                | "to_vec" | "as_slice" | "windows" | "filter" | "take_while" | "skip_while" => {
+                    self.number_type(&m.receiver)
                 }
-            }
+                "min" | "max" if m.args.len() == 1 => self
+                    .number_type(&m.receiver)
+                    .or_else(|| self.number_type(&m.args[0])),
+                "collect" | "sum" | "product" | "reduce" | "fold" | "min" | "max" => {
+                    stdio::generic(m)
+                        .as_deref()
+                        .and_then(IntType::named)
+                        .or_else(|| {
+                            self.frames[self.base]
+                                .branch_types
+                                .get(&m.span().byte_range())
+                                .copied()
+                        })
+                        .or_else(|| {
+                            if m.method == "fold" {
+                                self.number_type(m.args.first()?)
+                            } else {
+                                self.number_type(&m.receiver)
+                            }
+                        })
+                }
+                "map" | "filter_map" | "and_then" => {
+                    if let Some(ty) = self.frames[self.base]
+                        .branch_types
+                        .get(&m.span().byte_range())
+                    {
+                        return Some(*ty);
+                    }
+                    if let Expr::Closure(c) = m.args.first()? {
+                        self.number_type(&c.body)
+                    } else {
+                        None
+                    }
+                }
+                "count_ones" | "to_digit" => IntType::named("u32"),
+                "abs_diff" => self
+                    .number_type(&m.receiver)
+                    .or_else(|| self.number_type(m.args.first()?))
+                    .map(|mut t| {
+                        t.signed = false;
+                        t
+                    }),
+                "bytes" | "as_bytes" => IntType::named("u8"),
+                "saturating_sub" | "saturating_add" | "saturating_mul" | "div_euclid"
+                | "rem_euclid" => self
+                    .number_type(&m.receiver)
+                    .or_else(|| self.number_type(m.args.first()?)),
+                "checked_pow" | "abs" | "pow" | "unwrap" | "unwrap_or_default" | "ok"
+                | "expect" | "clone" | "copied" | "cloned" | "get" | "last" | "first" | "find"
+                | "remove" | "front" | "back" | "ok_or" | "map_err" | "nth" | "next" | "pop"
+                | "pop_front" | "pop_back" => self.number_type(&m.receiver),
+                "unwrap_or" => self
+                    .number_type(&m.receiver)
+                    .or_else(|| self.number_type(m.args.first()?)),
+                "parse" => IntType::named(&stdio::generic(m)?),
+                _ => None,
+            },
             _ => None,
         }
     }

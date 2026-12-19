@@ -77,7 +77,8 @@ impl Machine<'_> {
         s: Span,
     ) -> Result<()> {
         self.writable(&name, s)?;
-        let (value, kind) = self.initializer(expr)?;
+        let hint = self.element_hint(&name, expr);
+        let (value, kind) = self.initializer_with_hint(expr, hint.as_deref())?;
         if kind == Shape::Chars && self.variable(&name, s)?.shape == Shape::EmptyDeque {
             if let Value::Array(a) = value {
                 let items = a

@@ -70,7 +70,12 @@ impl Machine<'_> {
         } else {
             None
         };
-        let (value, mut shape) = self.typed_initializer(expr, hint.as_deref(), error)?;
+        let (value, mut shape) = match pat {
+            Pat::Type(t) if matches!(&*t.ty, syn::Type::Tuple(_)) => {
+                self.local_tuple(expr, scalars::tuple_annotation(&t.ty).as_deref())?
+            }
+            _ => self.typed_initializer(expr, hint.as_deref(), error)?,
+        };
         if shape == Shape::Plain && matches!(value, Value::Optional(None)) {
             if let Some(declared) = declared_char_option(pat) {
                 shape = declared;
@@ -237,27 +242,53 @@ impl Machine<'_> {
                             }
                         }
                     }
-                    if let Pat::Tuple(pattern) = &l.pat {
+                    let (local_pat, declared) = if let Pat::Type(t) = &l.pat {
+                        (&*t.pat, scalars::tuple_annotation(&t.ty))
+                    } else {
+                        (&l.pat, None)
+                    };
+                    if let Pat::Tuple(pattern) = local_pat {
                         self.pending = flow::expression(&init.expr);
-                        let init_value = self.initializer(&init.expr)?;
+                        let init_value = self.local_tuple(&init.expr, declared.as_deref())?;
+                        // Snapshot widths before a binding shadows one of the source names.
+                        let widths = declared.or_else(|| self.tuple_widths(&init.expr));
                         if let (Value::Composite(_), _) = &init_value {
                             self.bind_composite(
-                                &l.pat,
+                                local_pat,
                                 init_value.0,
                                 init_value.1 == Shape::Reference,
                                 true,
                             )?;
-                            continue;
+                        } else {
+                            let (
+                                Value::Array(values),
+                                kind @ (Shape::Tuple(_) | Shape::RefTuple(_)),
+                            ) = init_value
+                            else {
+                                return Err(err(s, "タプルが必要です"));
+                            };
+                            if let Some(path) = flow::binding_source(&init.expr) {
+                                self.capture_row(&ident(path)?);
+                            }
+                            self.unpack_items(
+                                pattern,
+                                &values,
+                                matches!(kind, Shape::RefTuple(_)),
+                            )?;
                         }
-                        let (Value::Array(values), kind @ (Shape::Tuple(_) | Shape::RefTuple(_))) =
-                            init_value
-                        else {
-                            return Err(err(s, "タプルが必要です"));
-                        };
-                        if let Some(path) = flow::binding_source(&init.expr) {
-                            self.capture_row(&ident(path)?);
+                        if let Some(widths) = widths {
+                            let frame = self.frames.last_mut().unwrap();
+                            for (p, width) in pattern.elems.iter().zip(widths) {
+                                let p = if let Pat::Reference(r) = p {
+                                    &*r.pat
+                                } else {
+                                    p
+                                };
+                                if let (Pat::Ident(id), Some(ty)) = (p, width) {
+                                    frame.integer_types.insert(id.ident.to_string(), ty);
+                                }
+                            }
                         }
-                        self.unpack_items(pattern, &values, matches!(kind, Shape::RefTuple(_)))?;
                         continue;
                     }
                     let (name, mut variable) = self.prepare_local(&l.pat, &init.expr, s)?;
@@ -267,9 +298,7 @@ impl Machine<'_> {
                         self.frames.last_mut().unwrap().shared_slices.insert(name);
                     } else {
                         let ty = if let Pat::Type(t) = &l.pat {
-                            scalars::binding_hint(&t.ty)
-                                .as_deref()
-                                .and_then(scalars::IntType::named)
+                            scalars::declared_integer(&t.ty)
                         } else {
                             None
                         }
@@ -280,7 +309,15 @@ impl Machine<'_> {
                             None
                         }
                         .or_else(|| self.error_type(&init.expr));
+                        let fields = declared.or_else(|| self.tuple_widths(&init.expr));
                         self.bind_local(name.clone(), variable, s)?;
+                        if let Some(fields) = fields {
+                            self.frames
+                                .last_mut()
+                                .unwrap()
+                                .tuple_types
+                                .insert(name.clone(), fields);
+                        }
                         if let Some(error) = error {
                             self.frames
                                 .last_mut()
@@ -1081,7 +1118,8 @@ impl Machine<'_> {
         let mut params = vec![];
         for arg in &m.args {
             if tuple_push {
-                let (v, kind) = self.initializer(arg)?;
+                let hint = self.element_hint(&name, arg);
+                let (v, kind) = self.initializer_with_hint(arg, hint.as_deref())?;
                 if let (Value::Array(row), Shape::Tuple(_)) = (&v, kind) {
                     return self.push_tuple(name, row.clone(), false, s);
                 }
@@ -1115,7 +1153,12 @@ impl Machine<'_> {
                 }
                 params.push(int(v, s)?);
             } else {
-                params.push(self.integer(arg)?);
+                if m.method == "push" {
+                    let hint = self.element_hint(&name, arg);
+                    params.push(int(self.eval_with_hint(arg, hint.as_deref())?, s)?);
+                } else {
+                    params.push(self.integer(arg)?);
+                }
             }
         }
         let limit = self.array_limit();

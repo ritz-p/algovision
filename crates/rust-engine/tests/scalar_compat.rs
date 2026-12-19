@@ -349,3 +349,43 @@ fn scalar_extrema_constrain_both_inputs_and_output() {
         "255 8 0 1 255\n",
     );
 }
+
+#[test]
+fn tuple_fields_keep_separate_widths_through_destructuring() {
+    check(
+        r#"fn main(){
+        let (x,)=(255u8,);
+        let pair=(-1i8,x);
+        let (x,y)=pair;
+        let (a,b):(u8,i16)=("256".parse().unwrap_or_default(),-1);
+        println!("{} {} {} {} {}",x.count_ones(),y.saturating_add(1),pair.0.count_ones(),a,b.count_ones());
+    }"#,
+        "8 255 8 0 16\n",
+    );
+}
+#[test]
+fn vector_mutations_constrain_inferred_element_parses() {
+    check(
+        r#"use std::collections::VecDeque;
+    fn main(){
+        let mut a:Vec<u8>=vec![];a.push("256".parse().unwrap_or_default());a.insert(0,"257".parse().unwrap_or_default());
+        let mut v=vec![];v.push(-1i8);v.push("128".parse().unwrap_or_default());
+        let mut q:VecDeque<u8>=VecDeque::new();q.push_back("256".parse().unwrap_or_default());
+        println!("{} {} {} {} {}",a[0],a[1],v[0].count_ones(),v[1],q.pop_front().unwrap());
+    }"#,
+        "0 0 8 0 0\n",
+    );
+}
+
+#[test]
+fn local_closure_parameters_and_capture_widths() {
+    check(
+        r#"fn main(){
+        let x=255u8;let f=|n:u8|->u8{x.saturating_add(n)};
+        let h=|z:i8|z;let k=|v:u8|v;
+        let y=f(1);let z=h(-1);let a=k("256".parse().unwrap_or_default());
+        println!("{} {} {}",y.saturating_add(1),z.count_ones(),a);
+    }"#,
+        "255 8 0\n",
+    );
+}

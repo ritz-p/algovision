@@ -581,10 +581,10 @@ impl Machine<'_> {
                 Type::Reference(r) => &*r.elem,
                 other => other,
             };
-            if let Some(ty) = scalars::binding_hint(declared)
-                .as_deref()
-                .and_then(scalars::IntType::named)
-            {
+            if let Some(fields) = scalars::tuple_annotation(declared) {
+                frame.tuple_types.insert(name.clone(), fields);
+            }
+            if let Some(ty) = scalars::declared_integer(declared) {
                 frame.integer_types.insert(name.clone(), ty);
             }
             if let Some(ty) = scalars::error_hint(declared) {

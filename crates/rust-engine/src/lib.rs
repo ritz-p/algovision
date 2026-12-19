@@ -116,6 +116,7 @@ struct Variable {
 }
 #[derive(Default)]
 struct Frame {
+    tuple_types: HashMap<String, Vec<Option<scalars::IntType>>>,
     integer_types: HashMap<String, scalars::IntType>,
     windows: HashMap<String, sequence::Windows>,
     id: usize,
@@ -454,6 +455,7 @@ impl Machine<'_> {
                         .entry(n.clone())
                         .or_insert((old.value, old.shape, last));
                 }
+                frame.tuple_types.remove(&n);
                 frame.integer_types.remove(&n);
                 frame.error_types.remove(&n);
                 frame.shared_slices.remove(&n);

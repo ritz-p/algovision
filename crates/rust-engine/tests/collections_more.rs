@@ -162,3 +162,11 @@ fn equal_writes_are_visible() {
         .unwrap();
     assert_eq!(back.flow.as_ref().unwrap().data.inputs[0].step, write.step);
 }
+
+#[test]
+fn split_keeps_integer_type() {
+    check(
+        r#"let mut a=vec![255u8];let b=a.split_off(0);println!("{}",b[0].saturating_add(1));"#,
+        "255",
+    );
+}

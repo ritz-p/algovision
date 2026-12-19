@@ -357,9 +357,8 @@ impl Machine<'_> {
                 "len" | "count" => IntType::named("usize"),
                 "err" | "unwrap_err" => self.error_type(&m.receiver),
                 "iter" | "into_iter" | "enumerate" | "skip" | "take" | "step_by" | "rev"
-                | "to_vec" | "as_slice" | "windows" | "filter" | "take_while" | "skip_while" => {
-                    self.number_type(&m.receiver)
-                }
+                | "split_off" | "iter_mut" | "to_vec" | "as_slice" | "windows" | "filter"
+                | "take_while" | "skip_while" => self.number_type(&m.receiver),
                 "min" | "max" if m.args.len() == 1 => self
                     .number_type(&m.receiver)
                     .or_else(|| self.number_type(&m.args[0])),

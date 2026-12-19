@@ -58,7 +58,7 @@ impl Machine<'_> {
             } else {
                 &m.args[0]
             };
-            let (fallback, layout) = self.initializer(arg)?;
+            let (fallback, layout) = self.initializer_with_hint(arg, payload)?;
             if let Some(out) = dest {
                 *out = if borrowed { Shape::Reference } else { layout };
             }
@@ -157,7 +157,7 @@ impl Machine<'_> {
                 return Ok(Value::Array(row));
             }
             (Value::Optional(None), "unwrap_or") => {
-                let (default, kind) = self.initializer(&m.args[0])?;
+                let (default, kind) = self.initializer_with_hint(&m.args[0], payload)?;
                 if matches!(default, Value::Int(_)) || matches!(kind, Shape::Tuple(_)) {
                     return Ok(default);
                 }
@@ -169,7 +169,12 @@ impl Machine<'_> {
             (Value::SomeTuple(_), "is_some") => return Ok(Value::Bool(true)),
             (Value::SomeTuple(_), "is_none") => return Ok(Value::Bool(false)),
             (Value::Optional(x), "ok_or") => {
-                return Ok(Value::Outcome(x.ok_or(self.integer(&m.args[0])?)))
+                let hint = self.frames[self.base]
+                    .expected_error
+                    .map(scalars::IntType::name);
+                let arg = &m.args[0];
+                let error = eval::int(self.eval_with_hint(arg, hint.as_deref())?, arg.span())?;
+                return Ok(Value::Outcome(x.ok_or(error)));
             }
             (Value::Outcome(x), "ok") => return Ok(Value::Optional(x.ok())),
             (Value::Outcome(x), "err") => return Ok(Value::Optional(x.err())),

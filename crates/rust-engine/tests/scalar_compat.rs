@@ -217,3 +217,17 @@ fn typed_collections_and_shifts() {
         "255 0 8\n",
     );
 }
+
+#[test]
+fn missing_payload_fallback_uses_its_declared_type() {
+    check(
+        r#"fn main(){
+ let n:u8=None.unwrap_or("256".parse().unwrap_or_default());
+ let k:Option<i8>=None;
+ let m=k.unwrap_or("128".parse().unwrap_or(-1));
+ let x:Result<u8,i8>=None.ok_or("128".parse().unwrap_or(-1));
+ println!("{} {} {}",n,m.count_ones(),x.unwrap_err().count_ones());
+ }"#,
+        "0 8 8\n",
+    );
+}

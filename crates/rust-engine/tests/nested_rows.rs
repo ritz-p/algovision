@@ -169,3 +169,23 @@ fn empty_rows_keep_type_and_untouched_origins() {
     );
     assert_eq!(cells[0][0].step, created("new"));
 }
+
+#[test]
+fn empty_appends_and_row_permutations() {
+    check(
+        r#"fn main(){let mut rows=vec![];rows.push(vec![true]);rows.push(vec![]);rows[1].push(false);println!("{}",rows[1][0]);}"#,
+        "false",
+    );
+    for op in ["reverse", "sort", "sort_unstable"] {
+        let events = execute(&format!(
+            "fn main(){{let mut rows=vec![vec![2,1]];rows[0].{op}();}}"
+        ))
+        .unwrap();
+        let change = events
+            .iter()
+            .find(|e| matches!(&e.action,Action::VariableChanged{name,..} if name=="rows"))
+            .unwrap();
+        let cells = &change.flow.as_ref().unwrap().data.cells;
+        assert_eq!((cells[0][0].index, cells[1][0].index), (Some(1), Some(0)));
+    }
+}

@@ -124,7 +124,7 @@ impl Machine<'_> {
             Shape::Tuple(_) | Shape::RefTuple(_) => *shape = Shape::Tuples,
             _ => (),
         }
-        if let Value::Array(row) = &value {
+        if let Value::Array(row) | Value::Matrix { data: row, .. } = &value {
             if let Some(source) = flow::binding_source(expr) {
                 self.capture_row(&ident(source)?);
             } else if matches!(expr, Expr::Call(_)) {

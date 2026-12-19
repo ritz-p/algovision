@@ -158,7 +158,24 @@ impl Machine<'_> {
             return self.local_tuple(e, Some(&types));
         }
         let hint = frame.return_type.map(IntType::name);
-        self.typed_initializer(e, hint.as_deref(), frame.return_error)
+        let map_return = frame.map_return;
+        let (value, mut shape) = self.typed_initializer(e, hint.as_deref(), frame.return_error)?;
+        if let Some(span) = map_return {
+            self.preserve_mapped_binding(e, &mut shape);
+            self.retain_branch_type(span, e);
+        }
+        Ok((value, shape))
+    }
+    pub(super) fn preserve_mapped_binding(&self, mut e: &Expr, shape: &mut Shape) {
+        while let Expr::Paren(p) = e {
+            e = &p.expr;
+        }
+        if ident(e)
+            .and_then(|name| self.variable(&name, e.span()))
+            .is_ok_and(|v| v.shape == Shape::Reference)
+        {
+            *shape = Shape::Reference;
+        }
     }
     pub(super) fn typed_initializer(
         &mut self,
@@ -277,7 +294,11 @@ impl Machine<'_> {
                 .get(&e.span().byte_range())
                 .copied()
                 .or_else(|| m.arms.iter().find_map(|a| self.number_type(&a.body))),
-            Expr::Block(b) => self.block_type(&b.block),
+            Expr::Block(b) => self.frames[self.base]
+                .branch_types
+                .get(&b.span().byte_range())
+                .copied()
+                .or_else(|| self.block_type(&b.block)),
             Expr::Macro(m) if m.mac.path.is_ident("vec") => {
                 let g =
                     proc_macro2::Group::new(proc_macro2::Delimiter::Bracket, m.mac.tokens.clone());

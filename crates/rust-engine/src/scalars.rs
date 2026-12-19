@@ -436,7 +436,7 @@ impl Machine<'_> {
                         None
                     }
                 }
-                "count_ones" | "to_digit" => IntType::named("u32"),
+                "count_ones" | "to_digit" | "val" => IntType::named("u32"),
                 "abs_diff" => self
                     .number_type(&m.receiver)
                     .or_else(|| self.number_type(m.args.first()?))

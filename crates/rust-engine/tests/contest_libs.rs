@@ -57,3 +57,12 @@ fn expression_shapes() {
         ["0", "0"]
     );
 }
+
+#[test]
+fn residues_keep_u32_width() {
+    let src = r#"use ac_library::ModInt998244353 as Mint;fn main(){
+    let x=Mint::new(1).val();
+    println!("{} {} {}",!Mint::new(1).val(),x.wrapping_sub(2),x.saturating_add(4294967295u32));
+    }"#;
+    assert_eq!(output(src), ["4294967294 4294967295 4294967295"]);
+}

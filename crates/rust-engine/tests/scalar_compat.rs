@@ -274,3 +274,30 @@ fn transforms_apply_expected_result_width_before_parsing() {
         "0 0 0 true\n",
     );
 }
+
+#[test]
+fn array_type_is_known_before_evaluating_elements() {
+    check(
+        r#"fn main(){
+        let a=["256".parse().unwrap_or_default(),0u8];
+        let limit=127i8;
+        let v=vec!["128".parse().unwrap_or_default(),limit];
+        let rows=[["256".parse().unwrap_or_default()],[1u8]];
+        println!("{} {} {}",a[0],v[0],rows[0][0]);
+    }"#,
+        "0 0 0\n",
+    );
+}
+#[test]
+fn error_projections_receive_the_expected_payload_type() {
+    check(
+        r#"fn main(){
+        let empty:Option<i32>=None;
+        let x:u8=empty.ok_or("256".parse().unwrap_or_default()).unwrap_err();
+        let y:Option<i8>=empty.ok_or("128".parse().unwrap_or_default()).err();
+        let z:u16=empty.ok_or("256".parse().unwrap_or_default()).unwrap_err();
+        println!("{} {} {}",x,y.unwrap(),z);
+    }"#,
+        "0 0 256\n",
+    );
+}

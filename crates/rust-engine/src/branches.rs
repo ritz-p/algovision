@@ -37,7 +37,17 @@ impl Machine<'_> {
             }
             _ => None,
         };
-        let (v, kind) = self.eval_shaped_with_hint(&m.receiver, payload)?;
+        let (v, kind) = if matches!(op.as_str(), "unwrap_err" | "err") {
+            let error = hint
+                .and_then(scalars::IntType::named)
+                .or_else(|| self.error_type(&m.receiver));
+            let prev = std::mem::replace(&mut self.frames[self.base].expected_error, error);
+            let result = self.eval_shaped_with_hint(&m.receiver, None);
+            self.frames[self.base].expected_error = prev;
+            result?
+        } else {
+            self.eval_shaped_with_hint(&m.receiver, payload)?
+        };
         if let (Shape::RefTupleOption(width), "unwrap_or") = (&kind, op.as_str()) {
             let arg = &m.args[0];
             let (fallback, ty) = self.initializer(composite::inner(arg))?;

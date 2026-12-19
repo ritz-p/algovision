@@ -1149,7 +1149,19 @@ impl Machine<'_> {
                 }
                 Ok(var.value.clone())
             }
-            Expr::Array(a) => self.list_shaped(a.elems.iter(), s, shape, hint),
+            Expr::Array(a) => {
+                // A later element can constrain an earlier parse, even in vec![].
+                // Inspect the syntax only, preserving left-to-right evaluation.
+                let inferred = if hint.is_none() {
+                    a.elems
+                        .iter()
+                        .find_map(|item| self.number_type(item))
+                        .map(scalars::IntType::name)
+                } else {
+                    None
+                };
+                self.list_shaped(a.elems.iter(), s, shape, hint.or(inferred.as_deref()))
+            }
             Expr::Call(c)
                 if c.args.is_empty()
                     && matches!(&*c.func,Expr::Path(p) if p.path.segments.len()==2 && p.path.segments[0].ident=="Vec" && p.path.segments[1].ident=="new") =>

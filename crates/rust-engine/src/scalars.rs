@@ -212,61 +212,71 @@ impl Machine<'_> {
             Expr::Binary(b) => self
                 .number_type(&b.left)
                 .or_else(|| self.number_type(&b.right)),
-            Expr::MethodCall(m) => match m.method.to_string().as_str() {
-                "len" | "count" => IntType::named("usize"),
-                "err" | "unwrap_err" => self.error_type(&m.receiver),
-                "iter" | "into_iter" | "enumerate" | "skip" | "take" | "step_by" | "rev"
-                | "to_vec" | "as_slice" | "windows" | "filter" | "take_while" | "skip_while" => {
-                    self.number_type(&m.receiver)
-                }
-                "collect" | "sum" | "product" | "reduce" | "fold" | "min" | "max" => {
-                    stdio::generic(m)
-                        .as_deref()
-                        .and_then(IntType::named)
-                        .or_else(|| {
-                            self.frames[self.base]
-                                .branch_types
-                                .get(&m.span().byte_range())
-                                .copied()
-                        })
-                        .or_else(|| {
-                            if m.method == "fold" {
-                                self.number_type(m.args.first()?)
-                            } else {
-                                self.number_type(&m.receiver)
-                            }
-                        })
-                }
-                "map" | "filter_map" | "and_then" => {
-                    if let Some(ty) = self.frames[self.base]
-                        .branch_types
-                        .get(&m.span().byte_range())
-                    {
-                        return Some(*ty);
+            Expr::MethodCall(m) => {
+                match m.method.to_string().as_str() {
+                    "len" | "count" => IntType::named("usize"),
+                    "err" | "unwrap_err" => self.error_type(&m.receiver),
+                    "iter" | "into_iter" | "enumerate" | "skip" | "take" | "step_by" | "rev"
+                    | "to_vec" | "as_slice" | "windows" | "filter" | "take_while"
+                    | "skip_while" => self.number_type(&m.receiver),
+                    "min" | "max" if m.args.len() == 1 => self
+                        .number_type(&m.receiver)
+                        .or_else(|| self.number_type(&m.args[0])),
+                    "collect" | "sum" | "product" | "reduce" | "fold" | "min" | "max" => {
+                        stdio::generic(m)
+                            .as_deref()
+                            .and_then(IntType::named)
+                            .or_else(|| {
+                                self.frames[self.base]
+                                    .branch_types
+                                    .get(&m.span().byte_range())
+                                    .copied()
+                            })
+                            .or_else(|| {
+                                if m.method == "fold" {
+                                    self.number_type(m.args.first()?)
+                                } else {
+                                    self.number_type(&m.receiver)
+                                }
+                            })
                     }
-                    if let Expr::Closure(c) = m.args.first()? {
-                        self.number_type(&c.body)
-                    } else {
-                        None
+                    "map" | "filter_map" | "and_then" => {
+                        if let Some(ty) = self.frames[self.base]
+                            .branch_types
+                            .get(&m.span().byte_range())
+                        {
+                            return Some(*ty);
+                        }
+                        if let Expr::Closure(c) = m.args.first()? {
+                            self.number_type(&c.body)
+                        } else {
+                            None
+                        }
                     }
+                    "count_ones" | "to_digit" => IntType::named("u32"),
+                    "abs_diff" => self
+                        .number_type(&m.receiver)
+                        .or_else(|| self.number_type(m.args.first()?))
+                        .map(|mut t| {
+                            t.signed = false;
+                            t
+                        }),
+                    "bytes" | "as_bytes" => IntType::named("u8"),
+                    "saturating_sub" | "saturating_add" | "saturating_mul" | "div_euclid"
+                    | "rem_euclid" => self
+                        .number_type(&m.receiver)
+                        .or_else(|| self.number_type(m.args.first()?)),
+                    "checked_pow" | "abs" | "pow" | "unwrap" | "unwrap_or_default" | "ok"
+                    | "expect" | "clone" | "copied" | "cloned" | "get" | "last" | "first"
+                    | "find" | "ok_or" | "map_err" | "nth" | "next" | "pop" | "pop_front"
+                    | "pop_back" => self.number_type(&m.receiver),
+                    "unwrap_or" => self
+                        .number_type(&m.receiver)
+                        .or_else(|| self.number_type(m.args.first()?)),
+                    "parse" => IntType::named(&stdio::generic(m)?),
+                    _ => None,
                 }
-                "count_ones" | "to_digit" => IntType::named("u32"),
-                "abs_diff" => self.number_type(&m.receiver).map(|mut t| {
-                    t.signed = false;
-                    t
-                }),
-                "bytes" | "as_bytes" => IntType::named("u8"),
-                "saturating_sub" | "saturating_add" | "saturating_mul" | "checked_pow"
-                | "div_euclid" | "rem_euclid" | "abs" | "pow" | "unwrap" | "unwrap_or_default"
-                | "ok" | "expect" | "clone" | "copied" | "cloned" | "get" | "last" | "first"
-                | "find" | "ok_or" | "map_err" | "nth" | "next" | "pop" | "pop_front"
-                | "pop_back" => self.number_type(&m.receiver),
-                "unwrap_or" => self
-                    .number_type(&m.receiver)
-                    .or_else(|| self.number_type(m.args.first()?)),
-                "parse" => IntType::named(&stdio::generic(m)?),
-                _ => None,
-            },
+            }
             _ => None,
         }
     }

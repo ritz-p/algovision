@@ -682,6 +682,15 @@ impl Machine<'_> {
             }
         }
         let s = e.span();
+        // A sibling expression can determine the width before we know which
+        // branch will run. Inspect the AST without evaluating the other arm.
+        let inferred =
+            if hint.is_none() && matches!(e, Expr::If(_) | Expr::Match(_) | Expr::Array(_)) {
+                self.number_type(e).map(scalars::IntType::name)
+            } else {
+                None
+            };
+        let hint = hint.or(inferred.as_deref());
         match e {
             Expr::If(branch) => self.if_value(branch, hint, shape),
             Expr::Path(p) if self.constant(&p.path).is_some() => {
@@ -778,7 +787,7 @@ impl Machine<'_> {
                 }
             }
             Expr::MethodCall(m) if m.method == "abs" && m.args.is_empty() => {
-                match self.eval(&m.receiver)? {
+                match self.eval_with_hint(&m.receiver, hint)? {
                     Value::Float(f) => numeric::float(f.abs(), s),
                     v => Ok(Value::Int(int(v, s)?.abs())),
                 }
@@ -786,8 +795,21 @@ impl Machine<'_> {
             Expr::MethodCall(m)
                 if (m.method == "abs_diff" || m.method == "pow") && m.args.len() == 1 =>
             {
-                let a = self.integer(&m.receiver)?;
-                let b = self.integer(&m.args[0])?;
+                let (a, b) = if m.method == "pow" {
+                    (
+                        int(self.eval_with_hint(&m.receiver, hint)?, s)?,
+                        int(self.eval_with_hint(&m.args[0], Some("u32"))?, s)?,
+                    )
+                } else {
+                    let ty = self
+                        .number_type(&m.receiver)
+                        .or_else(|| self.number_type(&m.args[0]))
+                        .map(scalars::IntType::name);
+                    (
+                        int(self.eval_with_hint(&m.receiver, ty.as_deref())?, s)?,
+                        int(self.eval_with_hint(&m.args[0], ty.as_deref())?, s)?,
+                    )
+                };
                 let value = if m.method == "pow" {
                     a.checked_pow(
                         u32::try_from(b)
@@ -804,9 +826,11 @@ impl Machine<'_> {
             Expr::MethodCall(m)
                 if (m.method == "min" || m.method == "max") && m.args.len() == 1 =>
             {
-                let left = self.integer(&m.receiver)?;
+                let inferred = self.number_type(e).map(scalars::IntType::name);
+                let width = hint.or(inferred.as_deref());
+                let left = int(self.eval_with_hint(&m.receiver, width)?, m.receiver.span())?;
                 let first = self.events.len();
-                let right = self.integer(&m.args[0])?;
+                let right = int(self.eval_with_hint(&m.args[0], width)?, m.args[0].span())?;
                 let last = self.events.len();
                 let take_left = if m.method == "min" {
                     left <= right
@@ -1149,19 +1173,7 @@ impl Machine<'_> {
                 }
                 Ok(var.value.clone())
             }
-            Expr::Array(a) => {
-                // A later element can constrain an earlier parse, even in vec![].
-                // Inspect the syntax only, preserving left-to-right evaluation.
-                let inferred = if hint.is_none() {
-                    a.elems
-                        .iter()
-                        .find_map(|item| self.number_type(item))
-                        .map(scalars::IntType::name)
-                } else {
-                    None
-                };
-                self.list_shaped(a.elems.iter(), s, shape, hint.or(inferred.as_deref()))
-            }
+            Expr::Array(a) => self.list_shaped(a.elems.iter(), s, shape, hint),
             Expr::Call(c)
                 if c.args.is_empty()
                     && matches!(&*c.func,Expr::Path(p) if p.path.segments.len()==2 && p.path.segments[0].ident=="Vec" && p.path.segments[1].ident=="new") =>

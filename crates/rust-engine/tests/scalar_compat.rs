@@ -322,3 +322,30 @@ fn extrema_retain_mapping_parameter_widths() {
         "255 8\n",
     );
 }
+
+#[test]
+fn infer_width_from_unselected_branches_without_running_them() {
+    check(
+        r#"fn main(){
+        let n=if true {"256".parse().unwrap_or_default()}else{0u8};
+        let k=match 1 {1=>"128".parse().unwrap_or_default(),_=>{println!("skipped");0i8}};
+        let m=if false {0u16} else if true {"65536".parse().unwrap_or_default()} else {0};
+        println!("{n} {k} {m}");
+    }"#,
+        "0 0 0\n",
+    );
+}
+#[test]
+fn scalar_extrema_constrain_both_inputs_and_output() {
+    check(
+        r#"fn main(){
+        let n=255.min(255u8).saturating_add(1);
+        let m=(-1).max(-2i8).count_ones();
+        let a="256".parse().unwrap_or_default().min(1u8);
+        let b=1u8.max("256".parse().unwrap_or_default());
+        let c=254.saturating_add(1u8).saturating_add(1);
+        println!("{n} {m} {a} {b} {c}");
+    }"#,
+        "255 8 0 1 255\n",
+    );
+}

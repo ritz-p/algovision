@@ -34,6 +34,9 @@ impl Default for Config {
 pub struct Snapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plane_rows: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row_offsets: Option<Vec<usize>>,
+    pub bools: bool,
     pub name: String,
     pub cols: usize,
     pub chars: bool,
@@ -69,7 +72,7 @@ impl Checkpoint {
     fn cost(&self) -> usize {
         self.arrays
             .iter()
-            .map(|a| a.data.len() + a.name.len() + 1)
+            .map(|a| a.data.len() + a.row_offsets.as_ref().map_or(0, Vec::len) + a.name.len() + 1)
             .sum::<usize>()
             + self
                 .scalars
@@ -147,7 +150,7 @@ impl Recorder {
         let mut vars = vec![];
         for frame in frames.iter().rev() {
             for (name, v) in &frame.vars {
-                if !frame.moved.contains(name) && !matches!(v.shape, Shape::Segments(..)) {
+                if !frame.moved.contains(name) {
                     vars.push((name, v, frame.id));
                 }
             }
@@ -177,25 +180,42 @@ impl Recorder {
                     continue;
                 }
             };
-            if data.len() > remaining || self.report.arrays.len() >= 64 {
+            let offsets = match &v.shape {
+                Shape::Segments(RowKind::Numbers | RowKind::Chars | RowKind::Bools, offsets) => {
+                    Some(offsets)
+                }
+                Shape::Segments(..) => {
+                    self.report.omitted += 1;
+                    continue;
+                }
+                _ => None,
+            };
+            let cost = data.len() + offsets.map_or(0, Vec::len);
+            if cost > remaining || self.report.arrays.len() >= 64 {
                 self.report.omitted += 1;
                 continue;
             }
-            remaining -= data.len();
+            remaining -= cost;
             self.report.arrays.push(Snapshot {
                 name,
-                plane_rows: if let Shape::Cube(h, _) = v.shape {
+                plane_rows: if let Shape::Cube(h, _, _) = v.shape {
                     Some(h)
                 } else {
                     None
                 },
-                cols: if let Shape::Cube(_, w) = v.shape {
+                cols: if let Shape::Cube(_, w, _) = v.shape {
                     w
                 } else {
                     *cols
                 },
                 data: data.clone(),
-                chars: v.shape.char_items(),
+                row_offsets: offsets.cloned(),
+                chars: v.shape.char_items()
+                    || matches!(v.shape, Shape::Segments(RowKind::Chars, _)),
+                bools: matches!(
+                    v.shape,
+                    Shape::Bools | Shape::Cube(_, _, true) | Shape::Segments(RowKind::Bools, _)
+                ),
             })
         }
     }

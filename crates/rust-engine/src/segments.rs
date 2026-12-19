@@ -37,8 +37,31 @@ impl Machine<'_> {
         let name = ident(&row.expr)?;
         let (r, address) = self.address_inputs(|vm| vm.index(&row.index))?;
         let (element, values) = if matches!(expr, Expr::Tuple(_)) {
-            let (to, w) = self.edge_pair(expr)?;
-            (RowKind::Weighted, vec![to, w])
+            let Expr::Tuple(t) = expr else { unreachable!() };
+            let (pair, kind) = self.tuple_value(t)?;
+            if kind == Shape::Composite {
+                let var = self.writable(&name, s)?;
+                let (Shape::Segments(RowKind::Numbers, off), Value::Array(a)) =
+                    (&var.shape, &var.value)
+                else {
+                    return Err(err(s, "行の要素型が一致しません"));
+                };
+                if !a.is_empty() || r >= off.len() - 1 {
+                    return Err(err(s, "行の要素型または添字が不正です"));
+                }
+                let mut rows = vec![composite::group(Form::Vector, vec![]); off.len() - 1];
+                rows[r] = composite::group(Form::Vector, vec![pair]);
+                var.value = composite::group(Form::Vector, rows);
+                var.shape = Shape::Composite;
+                return self.commit_composite(&name, s);
+            }
+            let Value::Array(p) = pair else {
+                return Err(err(s, "整数ペアが必要です"));
+            };
+            if p.len() != 2 {
+                return Err(err(s, "整数ペアが必要です"));
+            }
+            (RowKind::Weighted, p)
         } else {
             let hint = self.element_hint(&name, expr);
             match self.eval_with_hint(expr, hint.as_deref())? {
@@ -174,7 +197,9 @@ impl Machine<'_> {
     pub(super) fn row_kind(&self, name: &str, s: Span) -> Result<Shape> {
         Ok(match self.variable(name, s)?.shape {
             Shape::Chars | Shape::RefCharItems | Shape::Segments(RowKind::Chars, _) => Shape::Chars,
-            Shape::Bools | Shape::Segments(RowKind::Bools, _) => Shape::Bools,
+            Shape::Bools | Shape::Cube(_, _, true) | Shape::Segments(RowKind::Bools, _) => {
+                Shape::Bools
+            }
             Shape::Segments(RowKind::Weighted, _) => Shape::Pairs,
             _ => Shape::Plain,
         })

@@ -88,9 +88,10 @@ impl Machine<'_> {
                     Shape::Chars | Shape::Segments(RowKind::Chars | RowKind::Text, _),
                     Replacement::Decimal(t),
                 ) => character(t)? as i128,
-                (Shape::Bools | Shape::Segments(RowKind::Bools, _), Replacement::Bool(b)) => {
-                    i128::from(b)
-                }
+                (
+                    Shape::Bools | Shape::Cube(_, _, true) | Shape::Segments(RowKind::Bools, _),
+                    Replacement::Bool(b),
+                ) => i128::from(b),
                 (Shape::Map | Shape::RefKeyMap | Shape::OrderedMap, r) if i % 2 == 1 => number(r)?,
                 (
                     Shape::Plain
@@ -100,7 +101,7 @@ impl Machine<'_> {
                     | Shape::Deque
                     | Shape::Pairs
                     | Shape::Tuples
-                    | Shape::Cube(..)
+                    | Shape::Cube(_, _, false)
                     | Shape::Segments(RowKind::Numbers | RowKind::Weighted, _),
                     r,
                 ) => number(r)?,

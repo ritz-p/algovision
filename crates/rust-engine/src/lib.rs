@@ -7,6 +7,7 @@ mod containers;
 mod deque;
 mod input;
 mod iter_pairs;
+mod row_ops;
 mod segments;
 use segments::RowKind;
 mod recursive;
@@ -119,6 +120,7 @@ struct Variable {
 }
 #[derive(Default)]
 struct Frame {
+    fixed_rows: std::collections::HashSet<String>,
     tuple_types: HashMap<String, Vec<Option<scalars::IntType>>>,
     integer_types: HashMap<String, scalars::IntType>,
     windows: HashMap<String, sequence::Windows>,
@@ -278,7 +280,11 @@ impl Machine<'_> {
                 value: Value::Array(v),
                 ..
             } => v.len() * 16,
-            Action::ArrayCreated {
+            Action::VariableChanged {
+                value: Value::Matrix { data, .. },
+                ..
+            }
+            | Action::ArrayCreated {
                 value: Value::Matrix { data, .. },
                 ..
             } => data.len() * 16,
@@ -355,7 +361,7 @@ impl Machine<'_> {
                 }
                 _ if char_cell => Some("chars".into()),
                 Action::VariableChanged { name, .. } => match self.variable(name, s)?.shape {
-                    Shape::Bools
+                    Shape::Bools | Shape::Cube(_, _, true)
                         if matches!(
                             &a,
                             Action::VariableChanged {
@@ -492,6 +498,7 @@ impl Machine<'_> {
                 frame.integer_types.remove(&n);
                 frame.error_types.remove(&n);
                 frame.shared_slices.remove(&n);
+                frame.fixed_rows.remove(&n);
                 frame.moved.remove(&n);
                 frame.loans.remove(&n);
             }

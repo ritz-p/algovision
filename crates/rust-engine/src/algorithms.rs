@@ -17,14 +17,19 @@ fn inner(e: &Expr) -> &Expr {
 }
 
 impl Machine<'_> {
-    fn bind_row(&mut self, pat: &Pat, row: &[i128], chars: bool) -> Result<()> {
-        if chars && !matches!(pat, Pat::Wild(_)) {
+    fn bind_row(&mut self, pat: &Pat, row: &[i128], kind: &Shape) -> Result<()> {
+        if matches!(kind, Shape::Bools | Shape::Chars) && !matches!(pat, Pat::Wild(_)) {
             let shape = if matches!(pat, Pat::Reference(_)) {
                 Shape::Plain
             } else {
                 Shape::Reference
             };
-            return self.push_shaped_item(pat, eval::character(row[0], pat.span())?, shape);
+            let value = if *kind == Shape::Bools {
+                Value::Bool(row[0] != 0)
+            } else {
+                eval::character(row[0], pat.span())?
+            };
+            return self.push_shaped_item(pat, value, shape);
         }
         self.bind_elements(pat, row, false, true)
     }
@@ -83,6 +88,7 @@ impl Machine<'_> {
                 return match (a, b) {
                     ((Value::Text(a), _), (Value::Text(b), _)) => Ok(a.cmp(&b)),
                     ((Value::Character(a), _), (Value::Character(b), _)) => Ok(a.cmp(&b)),
+                    ((Value::Bool(a), _), (Value::Bool(b), _)) => Ok(a.cmp(&b)),
                     ((Value::Int(a), _), (Value::Int(b), _)) => Ok(a.cmp(&b)),
                     ((Value::Array(a), Shape::Tuple(n)), (Value::Array(b), Shape::Tuple(m)))
                         if n == m =>
@@ -135,6 +141,7 @@ impl Machine<'_> {
         }
         keys.push(match self.eval(e)? {
             Value::Character(c) => c as i128,
+            Value::Bool(b) => i128::from(b),
             v => eval::int(v, e.span())?,
         });
         Ok(keys)
@@ -203,9 +210,11 @@ impl Machine<'_> {
             self.composite_mut(&name, s)?.items = items;
             return self.commit_composite(&name, s);
         }
-        let chars = var.shape == Shape::Chars;
+        let kind = var.shape.clone();
         let (data, width) = match (&var.value, &var.shape) {
-            (Value::Array(a), Shape::Plain | Shape::Reference | Shape::Chars) => (a, 1),
+            (Value::Array(a), Shape::Plain | Shape::Reference | Shape::Bools | Shape::Chars) => {
+                (a, 1)
+            }
             (Value::Array(a), Shape::TupleVec(w)) => (a, *w),
             (Value::Matrix { data, cols }, Shape::Tuples | Shape::Pairs | Shape::Plain) => {
                 (data, *cols)
@@ -219,7 +228,7 @@ impl Machine<'_> {
                 let mut decorated = Vec::new();
                 for (i, row) in rows.iter().enumerate() {
                     self.pending = self.sort_inputs(&name, row, i, s)?;
-                    self.bind_row(&c.inputs[0], row, chars)?;
+                    self.bind_row(&c.inputs[0], row, &kind)?;
                     decorated.push((self.row_key(&c.body)?, i));
                     self.leave_binding(s)?;
                 }
@@ -234,9 +243,9 @@ impl Machine<'_> {
                         let first = self.sort_inputs(&name, row, i, s)?;
                         let second = self.sort_inputs(&name, &rows[order[mid]], order[mid], s)?;
                         self.pending = first;
-                        self.bind_row(&c.inputs[0], row, chars)?;
+                        self.bind_row(&c.inputs[0], row, &kind)?;
                         self.pending = second;
-                        self.bind_row(&c.inputs[1], &rows[order[mid]], chars)?;
+                        self.bind_row(&c.inputs[1], &rows[order[mid]], &kind)?;
                         let less = self.cmp_expr(&c.body)? == Ordering::Less;
                         self.leave_binding(s)?;
                         self.leave_binding(s)?;
@@ -292,7 +301,8 @@ impl Machine<'_> {
         if m.args.len() != 1 + usize::from(key) {
             return Err(err(s, "探索引数を確認してください"));
         }
-        let chars = self.variable(&name, s)?.shape == Shape::Chars;
+        let kind = self.variable(&name, s)?.shape.clone();
+        let chars = kind == Shape::Chars;
         let target = if key || m.method == "binary_search" {
             let needle = inner(&m.args[0]);
             let value = self.eval(needle)?;
@@ -345,7 +355,7 @@ impl Machine<'_> {
                 self.sequence_tuple(&name, mid, s)?
             };
             let cmp = if let Some(c) = c {
-                self.bind_row(&c.inputs[0], &row, chars)?;
+                self.bind_row(&c.inputs[0], &row, &kind)?;
                 let cmp = if partition {
                     let matches = self.condition(&c.body)?;
                     self.add_origin(Origin {

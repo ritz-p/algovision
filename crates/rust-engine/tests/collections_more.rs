@@ -170,3 +170,29 @@ fn split_keeps_integer_type() {
         "255",
     );
 }
+
+#[test]
+fn guard_boundary() {
+    let events=execute("fn main(){let mut a=vec![1,2];a.iter_mut().for_each(|x|{if *x==1{return;}*x+=1;});let y=a[1];}").unwrap();
+    let y = events
+        .iter()
+        .find(|e| matches!(&e.action,Action::VariableDeclared{name,..} if name=="y"))
+        .unwrap();
+    assert!(y.flow.as_ref().unwrap().guard.is_none());
+    assert!(execute(
+        "fn main(){let mut a=vec![1,2];let mut sum=0;a.iter_mut().for_each(move |x|{sum+=*x;});}"
+    )
+    .is_err());
+}
+#[test]
+fn split_mutable_references() {
+    check(
+        r#"fn tail(v:&mut Vec<i64>)->Vec<i64>{v.split_off(1)}let mut v=vec![1,2];let b=tail(&mut v);println!("{:?} {:?}",v,b);"#,
+        "[1] [2]",
+    );
+    check(
+        r#"fn end(s:&mut String)->String{s.split_off(1)}let mut v=String::from("a猫");let b=end(&mut v);println!("{} {}",v,b);"#,
+        "a 猫",
+    );
+    assert!(execute("fn main(){fn tail(v:&mut [i64])->Vec<i64>{v.split_off(1)}let mut a=vec![1,2];let b=tail(&mut a);}").is_err());
+}

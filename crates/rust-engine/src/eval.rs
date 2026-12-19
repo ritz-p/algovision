@@ -423,14 +423,20 @@ impl Machine<'_> {
                 let at = self.index(&m.args[0])?;
                 let var = self.writable(&name, m.span())?;
                 let (part, kind) = match (&mut var.value, &var.shape) {
-                    (Value::Text(t), Shape::Plain) if t.is_char_boundary(at) => {
+                    (Value::Text(t), Shape::Plain | Shape::Reference) if t.is_char_boundary(at) => {
                         (Value::Text(t.split_off(at)), Shape::Plain)
                     }
-                    (Value::Array(a), kind @ (Shape::Chars | Shape::Plain | Shape::Bools))
-                        if !var.fixed && at <= a.len() =>
-                    {
-                        (Value::Array(a.split_off(at)), kind.clone())
-                    }
+                    (
+                        Value::Array(a),
+                        kind @ (Shape::Chars | Shape::Plain | Shape::Bools | Shape::Reference),
+                    ) if !var.fixed && at <= a.len() => (
+                        Value::Array(a.split_off(at)),
+                        if *kind == Shape::Reference {
+                            Shape::Plain
+                        } else {
+                            kind.clone()
+                        },
+                    ),
                     _ => {
                         return Err(err(
                             m.span(),

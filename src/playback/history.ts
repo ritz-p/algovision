@@ -243,7 +243,7 @@ export function apply(s: State, e: Event) {
 }
 // A batch never escapes between checkpoints. Alternate two private buffers
 // so the last two versions survive, without cloning every intermediate write.
-class ReplayBatch {
+export class ReplayBatch {
   // Index buffers by binding identity so interleaving a[i] and b[i] doesn't
   // force full copies of both arrays on every write. Never retain dead scopes.
   private owned = new WeakMap<

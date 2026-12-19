@@ -1,3 +1,4 @@
+import { parseCell } from "../playback/dataPoint";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownToLine,
@@ -34,9 +35,9 @@ const steps = [
   ["cursor", "カーソル行まで", "Ctrl+F10", TextCursorInput],
 ] as const;
 export function Debugger() {
-  const { history, step, busy, mode } = useSession();
+  const { history, step, busy, mode, cell, dataHits, resumed } = useSession();
   const [message, notify] = useState("");
-  const [panel, show] = useState<"change" | "compat">();
+  const [panel, show] = useState<"change" | "compat" | "data">();
   function move(kind: StepKind) {
     const s = useSession.getState();
     if (s.busy || s.comparing) return;
@@ -87,7 +88,7 @@ export function Debugger() {
   }, []);
   useEffect(() => notify(""), [step, history]);
   if (mode !== "デバッグ") return null;
-  function open(which: "change" | "compat") {
+  function open(which: "change" | "compat" | "data") {
     useSession.getState().pauseForInput();
     show(which);
   }
@@ -129,6 +130,14 @@ export function Debugger() {
           </button>
         ))}
         <button
+          disabled={busy}
+          title="データブレークポイント"
+          aria-label="データブレークポイント"
+          onClick={() => open("data")}
+        >
+          {cell ? cellName(cell) + " · " + dataHits.length : "要素で停止"}
+        </button>
+        <button
           title="値を変更して再実行"
           disabled={
             busy || !history.events.some((e) => e.kind === "LineExecuted")
@@ -143,6 +152,14 @@ export function Debugger() {
         </button>
       </div>
       <CompareRun />
+      {resumed !== undefined && step === resumed && step > 0 && (
+        <div className="debug-notice" role="status">
+          編集前の位置に近い {history.events[step - 1]?.line}{" "}
+          行目で停止しました。{" "}
+          <button onClick={() => useSession.getState().seek(0)}>先頭へ</button>
+        </div>
+      )}
+      {panel === "data" && <DataDialog close={close} />}
       {message && (
         <div className="debug-notice" role="status">
           {message}
@@ -479,6 +496,109 @@ function Experiment({ close }: { close: () => void }) {
               .vars.map((x) => x.name + " = " + variableText(x))
               .join("\n")}
           </pre>
+        </>
+      )}
+    </dialog>
+  );
+}
+
+function cellName(c: NonNullable<ReturnType<typeof parseCell>>) {
+  return (
+    c.name +
+    "[" +
+    c.row +
+    "]" +
+    (c.column === undefined ? "" : "[" + c.column + "]")
+  );
+}
+function DataDialog({ close }: { close: () => void }) {
+  const { history, step, cell, dataHits, monitor, seek } = useSession();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [value, set] = useState(cell ? cellName(cell) : "");
+  const point = parseCell(value);
+  const vars = history
+    .at(step)
+    .vars.filter((v) => Array.isArray(v.value) && !v.movedTo && !isMap(v));
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  return (
+    <dialog
+      className="debug-dialog"
+      ref={dialog}
+      onCancel={close}
+      aria-label="データブレークポイント"
+    >
+      <div className="debug-title">
+        <strong>配列の要素で停止</strong>
+        <button onClick={close}>閉じる</button>
+      </div>
+      <p>
+        指定した位置の値が変わったとき、追加・削除されたときに停止します。逆再生でも有効です。別のファイルを開くと解除されます。
+      </p>
+      <form
+        className="debug-line"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (point) {
+            monitor(point);
+            close();
+          }
+        }}
+      >
+        <input
+          autoFocus
+          aria-label="監視する要素"
+          list="data-cells"
+          value={value}
+          onChange={(e) => set(e.target.value)}
+          placeholder="a[2] または grid[1][0]"
+        />
+        <datalist id="data-cells">
+          {vars.map((v) => (
+            <option
+              key={v.scope + v.name}
+              value={v.name + (v.cols || v.rowOffsets ? "[0][0]" : "[0]")}
+            />
+          ))}
+        </datalist>
+        <button disabled={!point}>設定</button>
+        <button
+          type="button"
+          disabled={!cell}
+          onClick={() => {
+            monitor();
+            close();
+          }}
+        >
+          解除
+        </button>
+      </form>
+      {value && !point && (
+        <p role="alert">
+          変数名と数字の添字を 1 個または 2 個指定してください。
+        </p>
+      )}
+      {cell && (
+        <>
+          <p>
+            {cellName(cell)} の変化　{dataHits.length} 件
+          </p>
+          <div className="cond-hits">
+            {dataHits.slice(0, 200).map((n) => (
+              <button
+                key={n}
+                onClick={() => {
+                  seek(n);
+                  close();
+                }}
+              >
+                #{n} · {history.events[n - 1].line} 行
+              </button>
+            ))}
+          </div>
         </>
       )}
     </dialog>

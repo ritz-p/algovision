@@ -1,3 +1,4 @@
+import { heapPair } from "../playback/types";
 import { useMemo, useState } from "react";
 import { useSession } from "../store";
 import { MapDialog, TraceControls } from "./TraceMaps";
@@ -63,7 +64,9 @@ export function Structures({
         )}
         {!!rangesAtStep.length && <em> 担当区間 {rangesAtStep.join(" ↔ ")}</em>}
         {heap
-          ? "　（距離, 頂点）をヒープ順に表示"
+          ? s.charKeys
+            ? "　（文字, 整数）をヒープ順に表示"
+            : "　（距離, 頂点）をヒープ順に表示"
           : s.kind === "Union-Find"
             ? "　添字 → 親"
             : "　担当区間は 0 始まりの半開区間。ノードを選ぶと次の参照・更新に移動します。"}
@@ -96,7 +99,7 @@ export function Structures({
                   </small>
                   <strong>
                     {heap
-                      ? "(" + value + ", " + data[i + 1] + ")"
+                      ? heapPair(data, i, s.charKeys)
                       : s.kind === "Union-Find"
                         ? value < 0
                           ? "根 · " + -value + " 個"

@@ -446,3 +446,9 @@ fn main() {
 - 整数・文字・bool の行を空の Vec に push し、添字で行を置換できます。行ごとの contains、insert、pop、sort、sort_by、reverse、整数行の合計に対応します。可変長行は最大 8,192 行です。
 - 可変長の配列、集合、マップを要素とする Vec と、配列や集合を含むタプルは、変更ごとに複合値を記録します。深い入れ子での更新やメソッド連鎖には未対応の組み合わせがあります。
 - 三次元 bool 配列は整数の三次元配列と同じく直方体が対象です。整数と bool のペアや Option の配列は複合値として読み書きできます。
+
+### マップと最小ヒープ
+
+- 整数のマップは `let count = map.entry(key).or_insert(0); *count += 1;` に対応します。配列への `get_mut(&key).unwrap().push(x)`、`entry` 経由の配列への追加・集合への挿入も扱います。
+- 整数の `BTreeMap` で `let mut it = m.range(lo..hi);` とすると、範囲内の要素を保存し、`next()` と `next_back()` で両端から消費します。配列を値とするマップの `range_mut` では行の読み出しに対応します。行の書き戻しと借用検査には未対応です。
+- `BinaryHeap` は整数の `Reverse(x)`、ペア全体を昇順にする `Reverse((d, i))`、同じ距離なら大きい添字から取り出す `(Reverse(d), i)` に対応します。文字と添字のペアは `let Reverse((c, i)) = heap.pop().unwrap();` で取り出せます。

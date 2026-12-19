@@ -420,6 +420,36 @@ impl Machine<'_> {
             return Ok(v);
         }
         if let Expr::MethodCall(m) = e {
+            if m.method == "peek" || m.method == "pop" {
+                let kind = ident(&m.receiver).ok().and_then(|n| {
+                    let v = self.variable(&n, m.span()).ok()?;
+                    match (&v.shape, m.method == "peek") {
+                        (Shape::MinScalar, false) => Some(Shape::Plain),
+                        (Shape::MinPairs | Shape::FirstReverse, true) => {
+                            Some(Shape::RefTupleOption(2))
+                        }
+                        (
+                            Shape::MinScalar | Shape::MinChars | Shape::MinRefChars | Shape::Heap,
+                            true,
+                        ) => Some(Shape::RefOption),
+                        _ => None,
+                    }
+                });
+                if let Some(kind) = kind {
+                    if let Some(out) = shape {
+                        *out = kind;
+                    }
+                    return self
+                        .container_method(m, false)?
+                        .ok_or_else(|| err(m.span(), "値がありません"));
+                }
+            }
+            if let Some(v) = self.projected_map(m, shape.as_deref_mut())? {
+                return Ok(v);
+            }
+            if let Some(v) = self.range_step(m, shape.as_deref_mut())? {
+                return Ok(v);
+            }
             if let Some(v) = self.row_operation(m, shape.as_deref_mut())? {
                 return Ok(v);
             }
@@ -497,7 +527,7 @@ impl Machine<'_> {
 
             if (m.method == "copied" || m.method == "cloned")
                 && m.args.is_empty()
-                && (matches!(&*m.receiver,Expr::MethodCall(c) if self.is_sequence_get(c) || c.method=="first" || c.method=="last" || c.method=="front" || c.method=="back")
+                && (matches!(&*m.receiver,Expr::MethodCall(c) if self.is_sequence_get(c) || c.method=="first" || c.method=="last" || c.method=="front" || c.method=="back" || c.method=="peek")
                     || ident(&m.receiver).is_ok_and(|n| {
                         self.variable(&n, m.span()).is_ok_and(|v| {
                             v.shape.borrowed_option() || matches!(v.shape, Shape::RefTupleOption(_))
@@ -571,7 +601,9 @@ impl Machine<'_> {
                         }
                         "clone" if matches!(&*m.receiver, Expr::Path(_)) => {
                             match &self.variable(&ident(&m.receiver)?, m.span())?.shape {
-                                kind @ (Shape::RefOption | Shape::Vacant(_)) => kind.clone(),
+                                kind @ (Shape::RefOption
+                                | Shape::NestedOrdered(_)
+                                | Shape::Vacant(_)) => kind.clone(),
                                 _ => composite::item_kind(&value),
                             }
                         }
@@ -749,6 +781,9 @@ impl Machine<'_> {
                                 *dest = if matches!(
                                     self.variable(&items.name, m.span())?.shape,
                                     Shape::OrderedSet(_)
+                                        | Shape::OrderedMap
+                                        | Shape::Map
+                                        | Shape::RefKeyMap
                                 ) && (items.borrowed
                                     || matches!(&*m.receiver, Expr::Path(_)))
                                 {
@@ -1092,6 +1127,11 @@ impl Machine<'_> {
                     | Shape::OrderedMap
                     | Shape::Set
                     | Shape::Heap
+                    | Shape::MinPairs
+                    | Shape::MinScalar
+                    | Shape::FirstReverse
+                    | Shape::MinChars
+                    | Shape::MinRefChars
                     | Shape::Tuple(_)
                     | Shape::OrderedSet(_)
                     | Shape::TupleDeque(_)
@@ -1183,6 +1223,14 @@ impl Machine<'_> {
                             *dest = Shape::Tuple(w);
                         }
                         Ok(v)
+                    }
+                    Expr::Field(f)
+                        if ident(&f.base).is_ok_and(|n| {
+                            self.variable(&n, s)
+                                .is_ok_and(|v| matches!(v.shape, Shape::RefTuple(_)))
+                        }) =>
+                    {
+                        self.eval(&u.expr)
                     }
                     Expr::Index(i)
                         if self.variable(&ident(&i.expr)?, s)?.shape.borrowed_items() =>
@@ -1580,16 +1628,17 @@ impl Machine<'_> {
                     .ok_or_else(|| err(s, "値がありません"))?;
                 if let Some(dest) = shape {
                     if let Value::Array(a) = &value {
-                        *dest = if inner.method == "get" {
+                        *dest = if inner.method == "peek" || inner.method == "get" {
                             Shape::RefTuple(a.len())
                         } else {
                             Shape::Tuple(a.len())
                         };
-                    } else if inner.method == "get"
-                        && matches!(
-                            self.variable(&ident(&inner.receiver)?, s)?.shape,
-                            Shape::OrderedSet(_)
-                        )
+                    } else if inner.method == "peek"
+                        || inner.method == "get"
+                            && matches!(
+                                self.variable(&ident(&inner.receiver)?, s)?.shape,
+                                Shape::OrderedSet(_)
+                            )
                     {
                         *dest = Shape::Reference;
                     }
@@ -1599,7 +1648,7 @@ impl Machine<'_> {
             Expr::MethodCall(m)
                 if m.method == "is_empty"
                     || m.method == "contains_key"
-                    || matches!(&*m.receiver,Expr::Path(_) if matches!(self.variable(&ident(&m.receiver)?,s)?.shape,Shape::OrderedMap|Shape::OrderedSet(_)|Shape::Map | Shape::RefKeyMap|Shape::Heap|Shape::MinPairs|Shape::Set|Shape::Record(_))) =>
+                    || matches!(&*m.receiver,Expr::Path(_) if matches!(self.variable(&ident(&m.receiver)?,s)?.shape,Shape::OrderedMap|Shape::OrderedSet(_)|Shape::Map | Shape::RefKeyMap|Shape::Heap|Shape::MinScalar|Shape::MinChars|Shape::MinRefChars|Shape::FirstReverse|Shape::MinPairs|Shape::Set|Shape::Record(_))) =>
             {
                 let result = self
                     .container_method(m, false)?

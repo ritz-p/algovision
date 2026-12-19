@@ -90,6 +90,7 @@ pub(super) fn vacant_shape(v: &Value, shape: &Shape) -> Shape {
     }
     match shape {
         Shape::Vacant(_) => shape.clone(),
+        Shape::NestedOrdered(Some(default)) => Shape::Vacant(default.clone()),
         _ => Shape::Composite,
     }
 }
@@ -300,11 +301,29 @@ impl Machine<'_> {
         if var.fixed || !matches!(&var.value,Value::Array(v) if v.is_empty()) {
             return Err(err(s, "異なる要素型は混在できません"));
         }
-        var.shape = Shape::Composite;
+        var.shape = if var.shape == Shape::OrderedMap {
+            Shape::NestedOrdered(None)
+        } else {
+            Shape::Composite
+        };
         var.value = group(form, items);
         self.commit_composite(name, s)
     }
     pub(super) fn commit_composite(&mut self, name: &str, s: Span) -> Result<()> {
+        if matches!(self.variable(name, s)?.shape, Shape::NestedOrdered(_)) {
+            let c = self.composite_mut(name, s)?;
+            let pairs = c.items.as_mut_slice().as_chunks_mut::<2>().0;
+            if pairs.iter().any(|r| !matches!(r[0], Value::Int(_))) {
+                return Err(err(s, "整数キーが必要です"));
+            }
+            pairs.sort_by_key(|r| {
+                if let Value::Int(x) = r[0] {
+                    x
+                } else {
+                    unreachable!()
+                }
+            });
+        }
         let value = &self.variable(name, s)?.value;
         if cells(value) > self.array_limit() || calls::cost(value) > self.budget {
             return Err(err(
@@ -410,8 +429,24 @@ impl Machine<'_> {
         indexed: bool,
     ) -> Result<bool> {
         let mut cur = source;
+        let mut bounds = None;
         let (mut rev, mut borrowed, mut copy, mut projection) = (false, false, false, None);
         while let Expr::MethodCall(m) = cur {
+            if (m.method == "range_mut" || m.method == "range") && m.args.len() == 1 {
+                let Ok(n) = ident(&m.receiver) else {
+                    return Ok(false);
+                };
+                if !matches!(self.variable(&n, m.span())?.shape, Shape::NestedOrdered(_)) {
+                    return Ok(false);
+                }
+                if m.method == "range_mut" {
+                    self.writable(&n, m.span())?;
+                }
+                bounds = Some(self.numeric_bounds(&m.args[0])?);
+                borrowed = true;
+                cur = &m.receiver;
+                break;
+            }
             if !m.args.is_empty() {
                 return Ok(false);
             }
@@ -462,6 +497,11 @@ impl Machine<'_> {
                 .as_chunks::<2>()
                 .0
                 .iter()
+                .filter(|pair| {
+                    bounds
+                        .as_ref()
+                        .is_none_or(|r| matches!(pair[0],Value::Int(x) if r.contains(&x)))
+                })
                 .map(|pair| match projection {
                     Some(i) => pair[i].clone(),
                     None => group(Form::Tuple, pair.to_vec()),

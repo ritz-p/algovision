@@ -86,27 +86,49 @@ impl Visit<'_> for Names {
         }
     }
     fn visit_macro(&mut self, m: &syn::Macro) {
-        fn collect(names: &mut Names, tokens: proc_macro2::TokenStream) {
-            for token in tokens {
-                match token {
-                    proc_macro2::TokenTree::Ident(id) => {
-                        names.record(id.to_string());
+        if m.path.is_ident("vec") {
+            let mut group =
+                proc_macro2::Group::new(proc_macro2::Delimiter::Bracket, m.tokens.clone());
+            group.set_span(m.span());
+            if let Ok(array) = syn::parse2::<Expr>(proc_macro2::TokenTree::Group(group).into()) {
+                self.visit_expr(&array);
+            }
+            return;
+        }
+        let Ok(args) = eval::args(m) else { return };
+        if ["format", "println", "print"]
+            .iter()
+            .any(|n| m.path.is_ident(n))
+        {
+            if let Some(Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(fmt),
+                ..
+            })) = args.first()
+            {
+                let text = fmt.value();
+                let mut rest = text.as_str();
+                while let Some(i) = rest.find(['{', '}']) {
+                    rest = &rest[i..];
+                    if rest.starts_with("{{") || rest.starts_with("}}") {
+                        rest = &rest[2..];
+                        continue;
                     }
-                    proc_macro2::TokenTree::Literal(lit) => {
-                        if let Ok(t) = syn::parse_str::<syn::LitStr>(&lit.to_string()) {
-                            for field in t.value().split('{').skip(1) {
-                                if let Some(name) = field.split(['}', ':']).next() {
-                                    names.record(name.to_owned());
-                                }
-                            }
-                        }
+                    let Some((field, suffix)) =
+                        rest.strip_prefix('{').and_then(|r| r.split_once('}'))
+                    else {
+                        break;
+                    };
+                    let key = field.split_once(':').map_or(field, |p| p.0);
+                    if !key.is_empty() {
+                        self.record(key.to_owned())
                     }
-                    proc_macro2::TokenTree::Group(g) => collect(names, g.stream()),
-                    _ => (),
+                    rest = suffix;
                 }
             }
         }
-        collect(self, m.tokens.clone())
+        for arg in &args {
+            self.visit_expr(arg);
+        }
     }
 }
 impl Machine<'_> {

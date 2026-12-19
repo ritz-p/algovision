@@ -225,6 +225,14 @@ pub(super) fn checked(kind: Kind, mut v: Value, actual: &Shape, s: Span) -> Resu
         };
     }
     if let Kind::Typed(form, kinds) = &kind {
+        if let (Form::Queue, Shape::Vacant(default), [item]) = (form, actual, kinds.as_slice()) {
+            if !item.accepts(default) {
+                return Err(mismatch());
+            }
+            if matches!(&v,Value::Composite(c) if c.form==Form::Queue&&c.items.is_empty()) {
+                return Ok((v, actual.clone()));
+            }
+        }
         if matches!(
             (form, actual, kinds.as_slice()),
             (

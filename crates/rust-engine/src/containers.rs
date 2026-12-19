@@ -367,7 +367,13 @@ impl Machine<'_> {
                         "HashSet::new" => return Ok((Value::Array(vec![]), Shape::Set)),
                         "HashMap::new" => return Ok((Value::Array(vec![]), Shape::Map)),
                         "VecDeque::new" => {
-                            return Ok((Value::Array(vec![]), deque::kind(&p.path)?))
+                            let shape = deque::kind(&p.path)?;
+                            let value = if matches!(shape, Shape::Vacant(_)) {
+                                composite::group(Form::Queue, vec![])
+                            } else {
+                                Value::Array(vec![])
+                            };
+                            return Ok((value, shape));
                         }
                         _ => (),
                     }

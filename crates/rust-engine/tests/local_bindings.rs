@@ -147,3 +147,28 @@ fn closure_argument_layout() {
     assert_eq!(args.len(), 2);
     assert!(args.iter().all(|a| a.kind.as_deref() == Some("Vec<char>")));
 }
+
+#[test]
+fn literal_braces_are_not_captures() {
+    check(
+        r#"fn main(){
+ let x=vec![1];let y=x;
+ let f=||println!("{{x}}");f();
+ let b=42;let h=||println!("{{{b}}} {}","{x}");h();
+}"#,
+        "{x}\n{42} {x}\n",
+    );
+}
+#[test]
+fn typed_empty_queues() {
+    check(
+        r#"use std::collections::VecDeque;
+fn size(q:VecDeque<String>)->usize{q.len()}
+fn make()->VecDeque<String>{VecDeque::<String>::new()}
+fn main(){
+ println!("{}",size(VecDeque::<String>::new()));
+ let mut q=make();q.push_back(String::from("hi"));println!("{}",q.pop_back().unwrap());
+}"#,
+        "0\nhi\n",
+    );
+}

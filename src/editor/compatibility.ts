@@ -76,10 +76,11 @@ export async function scan(
   alive = () => true,
 ): Promise<Report> {
   const all = new Map(files.map((f) => [f.path, f]));
-  const plans = candidates(files).flatMap((f) => {
+  const unique = [...all.values()];
+  const plans = candidates(unique).flatMap((f) => {
     const stem = f.path.slice(0, -3);
     const prefix = stem + ".cases/";
-    const paired = files
+    const paired = unique
       .filter((x) => x.path.startsWith(prefix) && x.path.endsWith(".in"))
       .map((x) => ({
         f,

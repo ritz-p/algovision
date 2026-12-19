@@ -190,7 +190,7 @@ function CaseGroup({
   const oversized = (c: TestCase) =>
     byteLength(c.stdin) > maxCaseInput ||
     byteLength(c.expected) > maxCaseOutput;
-  async function save(next: TestCase[]) {
+  async function save(next: TestCase[], patch: Partial<Settings> = {}) {
     setItems(next);
     const version = ++revision.current;
     saving(true);
@@ -199,7 +199,12 @@ function CaseGroup({
         throw Error(
           "標準入力は4 MiB、期待出力は1 MiB以内です。未保存の変更があります。",
         );
-      await saveCases(key, next);
+      await saveCases(key, next, {
+        mode: mode ?? "exact",
+        epsilon,
+        fast: preferFast,
+        ...patch,
+      });
       if (version === revision.current) warn("");
     } catch (e) {
       if (version === revision.current)
@@ -575,7 +580,9 @@ function CaseGroup({
               disabled={running}
               value={mode}
               onChange={(e) => {
-                setMode(e.target.value as CompareOptions["mode"]);
+                const mode = e.target.value as Settings["mode"];
+                setMode(mode);
+                void save(items, { mode });
                 mark([]);
                 show([]);
               }}
@@ -596,6 +603,7 @@ function CaseGroup({
                   disabled={running}
                   onChange={(e) => {
                     setEpsilon(e.target.value);
+                    void save(items, { epsilon: e.target.value });
                     mark([]);
                     show([]);
                   }}
@@ -622,6 +630,7 @@ function CaseGroup({
                 disabled={running || large}
                 onChange={(e) => {
                   speed(e.target.checked);
+                  void save(items, { fast: e.target.checked });
                   mark([]);
                   show([]);
                 }}

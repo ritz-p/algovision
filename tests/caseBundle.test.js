@@ -27,6 +27,12 @@ it("evaluates all input/output pairs separately with stable names", async () => 
     "abc/a.cases/2.in": "y",
     "abc/a.cases/2.out": "no",
   }).map(([path, t]) => ({ path, size: t.length, read: async () => t }));
+  files.unshift({
+    ...files[1],
+    read: async () => {
+      throw Error("obsolete");
+    },
+  });
   const report = await scan(files, async () => ({
     Ok: [{ kind: "Output", text: "ok" }],
   }));

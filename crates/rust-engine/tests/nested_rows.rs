@@ -306,3 +306,84 @@ fn row_contains_records_scalar_dependencies() {
                 && matches!(&e.action,Action::VariableDeclared{name,..} if name=="needle"))));
     }
 }
+
+#[test]
+fn named_row_append_keeps_separate_origins() {
+    for init in ["vec![]", "vec![vec![];1]"] {
+        let events = execute(&format!(
+            "fn main(){{let mut rows={init};let mut row=vec![1,2];row[1]=3;rows.push(row);}}"
+        ))
+        .unwrap();
+        let original = events
+            .iter()
+            .find(|e| matches!(&e.action,Action::ArrayCreated{name,..} if name=="row"))
+            .unwrap();
+        let write = events
+            .iter()
+            .find(|e| matches!(&e.action,Action::ArrayWrite{name,..} if name=="row"))
+            .unwrap();
+        let change = events
+            .iter()
+            .find(|e| matches!(&e.action,Action::VariableChanged{name,..} if name=="rows"))
+            .unwrap();
+        let cells = &change.flow.as_ref().unwrap().data.cells;
+        assert_eq!(
+            (cells[0][0].step, cells[1][0].step),
+            (original.step, write.step)
+        );
+    }
+}
+#[test]
+fn row_pop_loop_guards_only_its_body() {
+    let events = execute(
+        "fn main(){let mut rows=vec![vec![1]];while let Some(x)=rows[0].pop(){let y=1;}let z=0;}",
+    )
+    .unwrap();
+    let guard = events
+        .iter()
+        .find(|e| matches!(e.action, Action::ConditionEvaluated { result: true }))
+        .unwrap()
+        .step;
+    let dependency = |n: &str| {
+        events
+            .iter()
+            .find(|e| matches!(&e.action,Action::VariableDeclared{name,..} if name==n))
+            .unwrap()
+            .flow
+            .as_ref()
+            .unwrap()
+            .guard
+    };
+    assert_eq!(dependency("y"), Some(guard));
+    assert_eq!(dependency("z"), None);
+}
+#[test]
+fn light_profile_keeps_resized_rows() {
+    let report = rust_engine::run_profile(
+        "fn main(){let mut rows=vec![vec![1,2],vec![3,4]];rows[0].pop();for _ in 0..300{let n=1;}rows[0].pop();}",
+        "",
+        rust_engine::Config {
+            light: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let a = report.arrays.iter().find(|a| a.name == "rows").unwrap();
+    assert_eq!(a.data, [3, 4]);
+    assert_eq!(a.row_offsets.as_deref(), Some(&[0, 0, 2][..]));
+    assert!(report
+        .checkpoints
+        .iter()
+        .flat_map(|c| &c.arrays)
+        .any(|a| a.name == "rows" && a.row_offsets.as_deref() == Some(&[0, 1, 3][..])));
+}
+
+#[test]
+fn light_profile_keeps_char_and_bool_rows() {
+    let report=rust_engine::run_profile("fn main(){let mut flags=vec![vec![];2];flags[0]=vec![true];let mut letters=vec![vec![];2];letters[1].insert(0,'猫');}","",rust_engine::Config{light:true,..Default::default()}).unwrap();
+    let flags = report.arrays.iter().find(|a| a.name == "flags").unwrap();
+    let letters = report.arrays.iter().find(|a| a.name == "letters").unwrap();
+    assert!(flags.bools && letters.chars);
+    assert_eq!(flags.row_offsets.as_deref(), Some(&[0, 1, 1][..]));
+    assert_eq!(letters.row_offsets.as_deref(), Some(&[0, 0, 1][..]));
+}

@@ -12,6 +12,8 @@ export const defaults = {
 };
 export type Snapshot = {
   plane_rows?: number;
+  row_offsets?: number[];
+  bools?: boolean;
   name: string;
   cols: number;
   chars: boolean;
@@ -51,6 +53,7 @@ export async function profile(
   return result.Ok;
 }
 export function guess(a: Snapshot) {
+  if (a.row_offsets) return "可変長配列";
   if (!a.cols) return "配列";
   if (a.chars || /^(grid|board|maze|field)$/i.test(a.name)) return "グリッド";
   if (/^(dp\d*|ways|memo|cost|scores?)$/i.test(a.name)) return "DP 表";
@@ -69,6 +72,22 @@ export function guess(a: Snapshot) {
   return "行列";
 }
 export function windowed(a: Snapshot, row: number, col: number, plane = 0) {
+  const offsets = a.row_offsets;
+  if (offsets) {
+    const first = Math.min(
+      Math.max(0, Math.floor(row)),
+      Math.max(0, offsets.length - 2),
+    );
+    const left = Math.max(0, Math.floor(col));
+    return offsets
+      .slice(first, Math.min(first + 10, offsets.length - 1))
+      .map((base, j) => {
+        const offset = base + left;
+        return a.data
+          .slice(offset, Math.min(offset + 12, offsets[first + j + 1]))
+          .map((value, i) => ({ value, index: offset + i }));
+      });
+  }
   const width = a.cols || 12;
   const h =
     a.plane_rows ?? (a.cols ? Math.ceil(a.data.length / width) : a.data.length);

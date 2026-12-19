@@ -491,6 +491,7 @@ impl Machine<'_> {
                             },
                         )?;
                         let Some(x) = v else { break };
+                        let outer = self.guard.replace(self.events.len());
                         self.emit(s, Action::LoopIteration)?;
                         let value = match k {
                             Shape::CharOption => eval::character(x, s)?,
@@ -500,6 +501,9 @@ impl Machine<'_> {
                         self.push_binding(pat, value)?;
                         self.block(&w.body, false)?;
                         self.leave_binding(s)?;
+                        if self.returning.is_none() {
+                            self.guard = outer;
+                        }
                         if self.end_iteration() {
                             break;
                         }
@@ -1157,7 +1161,7 @@ impl Machine<'_> {
             let Value::Array(row) = v else {
                 return Err(err(s, "配列の行が必要です"));
             };
-            return self.append_row(&name, row, k, s);
+            return self.append_row(&name, row, k, &m.args[0], s);
         }
         let tuple_push = m.method == "push"
             && m.args.len() == 1
@@ -1260,7 +1264,7 @@ impl Machine<'_> {
                         kind,
                         Shape::Plain | Shape::Chars | Shape::Bools | Shape::Reference
                     ) {
-                        return self.append_row(&name, row, kind, s);
+                        return self.append_row(&name, row, kind, arg, s);
                     }
                     let item = composite::normalize_item(Value::Array(row), &kind);
                     if matches!(item, Value::Composite(_)) {

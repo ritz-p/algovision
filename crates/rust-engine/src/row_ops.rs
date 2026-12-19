@@ -62,6 +62,7 @@ impl Machine<'_> {
         name: &str,
         row: Vec<i128>,
         shape: Shape,
+        source: &Expr,
         s: Span,
     ) -> Result<()> {
         let mut next = match shape {
@@ -72,6 +73,9 @@ impl Machine<'_> {
         };
         let cap = self.array_limit();
         if self.profile.is_none() {
+            if let Some(path) = flow::binding_source(source) {
+                self.capture_row(&ident(path)?);
+            }
             let mut appended = std::mem::take(&mut self.pending.cells);
             if appended.len() != row.len() {
                 appended = vec![self.pending.inputs.clone(); row.len()]

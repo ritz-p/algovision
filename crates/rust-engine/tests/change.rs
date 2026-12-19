@@ -102,3 +102,34 @@ fn respect_shadowing() {
         ["4", "8"]
     );
 }
+
+#[test]
+fn substitute_typed_cells_and_strings() {
+    for (init, expr, i, input, want) in [
+        ("String::from(\"a\")", "x", None, "  猫", "  猫"),
+        ("'a'", "x", None, "🦀", "🦀"),
+        ("vec![vec![1,2],vec![3,4]]", "x[1][0]", Some(2), "9", "9"),
+        ("(2,3)", "x.1", Some(1), "7", "7"),
+        ("vec!['x','y']", "x[0]", Some(0), "あ", "あ"),
+        (
+            "VecDeque::new();x.push_back((2,3))",
+            "x.pop_front().unwrap().1",
+            Some(1),
+            "7",
+            "7",
+        ),
+        ("HashMap::new();x.insert(2,3)", "x[&2]", Some(1), "7", "7"),
+    ] {
+        let src = format!("fn main(){{let mut x={init};\nprintln!(\"{{}}\",{expr});}}");
+        let events = execute(&src).unwrap_or_else(|e| panic!("{src} {e:?}"));
+        let step = events.iter().find(|e| e.at.line == 2).unwrap().step;
+        let patch = Change {
+            index: i,
+            value: Replacement::Decimal(input.into()),
+            ..change(step, "x", 0)
+        };
+        let out =
+            execute_with_change(&src, "", Some(patch)).unwrap_or_else(|e| panic!("{src} {e:?}"));
+        assert_eq!(output(&out), [want], "{src}");
+    }
+}

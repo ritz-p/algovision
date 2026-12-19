@@ -12,11 +12,15 @@ import { useSession } from "../store";
 import { History } from "../playback/history";
 import { stdout } from "../editor/inputLab";
 import { variableText } from "../playback/types";
-import { labels } from "../playback/describe";
+import { keyOf } from "../editor/workspace";
+import { detail, labels } from "../playback/describe";
 import {
   destination,
   statement,
   editable,
+  isMap,
+  cellLabel,
+  firstDifference,
   type StepKind,
 } from "../playback/stepping";
 import { Compatibility } from "./Compatibility";
@@ -41,7 +45,9 @@ export function Debugger() {
       next === undefined
         ? kind === "cursor"
           ? line + " 行目はこの先にありません"
-          : "呼び出し元がありません"
+          : kind === "out"
+            ? "呼び出し元がありません"
+            : "前の該当箇所がありません"
         : "",
     );
     if (next !== undefined) {
@@ -55,20 +61,24 @@ export function Debugger() {
         useSession.getState().mode !== "デバッグ" ||
         document.querySelector("dialog[open]") ||
         useSession.getState().comparing ||
-        e.altKey
+        (e.altKey && e.key !== "F10" && e.key !== "F11")
       )
         return;
       if (e.key !== "F10" && e.key !== "F11") return;
       e.preventDefault();
       e.stopPropagation();
       move(
-        e.key === "F10"
-          ? e.ctrlKey
-            ? "cursor"
-            : "over"
-          : e.shiftKey
-            ? "out"
-            : "into",
+        e.altKey
+          ? e.key === "F10"
+            ? "backOver"
+            : "backOut"
+          : e.key === "F10"
+            ? e.ctrlKey
+              ? "cursor"
+              : "over"
+            : e.shiftKey
+              ? "out"
+              : "into",
       );
     }
     window.addEventListener("keydown", key, true);
@@ -101,6 +111,22 @@ export function Debugger() {
             <span>{label.replace("ステップ", "")}</span>
           </button>
         ))}
+        {(
+          [
+            ["backOver", "逆オーバー", "Alt+F10"],
+            ["backOut", "逆アウト", "Alt+F11"],
+            ["previousTrue", "前の条件成立", ""],
+          ] as const
+        ).map(([kind, label, key]) => (
+          <button
+            key={kind}
+            title={label + " " + key}
+            disabled={busy || !step}
+            onClick={() => move(kind)}
+          >
+            {label}
+          </button>
+        ))}
         <button
           title="値を変更して再実行"
           disabled={
@@ -115,6 +141,7 @@ export function Debugger() {
           互換性
         </button>
       </div>
+      <CompareRun />
       {message && (
         <div className="debug-notice" role="status">
           {message}
@@ -126,6 +153,80 @@ export function Debugger() {
   );
 }
 
+function CompareRun() {
+  const s = useSession();
+  const { history, source, error, busy, sample, inputs } = s;
+  const key = keyOf(s, sample),
+    input = inputs[sample];
+  const [base, pin] = useState<{
+    history: History;
+    source: string;
+    key: string;
+    input: string;
+    error?: string;
+  }>();
+  const ready = base && key === base.key && base.input === input;
+  const diff = useMemo(
+    () =>
+      ready && base.history !== history && history.events.length
+        ? firstDifference(base.history.events, history.events)
+        : undefined,
+    [ready, base, history],
+  );
+  const changed =
+    diff ??
+    (base?.error !== error?.message ? history.events.length : undefined);
+  const describe = (h: History, code: string, err?: string) => {
+    const e = h.events[changed ?? -1];
+    return e
+      ? e.line +
+          " 行 " +
+          code.split("\n")[e.line - 1]?.trim() +
+          "　" +
+          (detail(e) || labels[e.kind])
+      : (err ?? "終了");
+  };
+  return (
+    <div className="debug-actions">
+      <button
+        disabled={busy || !history.events.length}
+        onClick={() =>
+          pin({ history, source, input, key, error: error?.message })
+        }
+      >
+        {base ? "基準を更新" : "比較用に実行履歴を保持"}
+      </button>
+      {base && (
+        <>
+          <button onClick={() => pin(undefined)}>解除</button>
+          {!ready ? (
+            "同じタブ・入力で比較できます"
+          ) : history === base.history || !history.events.length ? (
+            "編集して再実行すると比較できます"
+          ) : changed === undefined ? (
+            "処理と値は同じです"
+          ) : (
+            <>
+              <button
+                disabled={busy || s.comparing}
+                onClick={() => {
+                  useSession.setState({ route: undefined });
+                  s.seek(Math.min(history.events.length, changed + 1));
+                }}
+              >
+                最初の差 #{changed + 1}
+              </button>
+              <code>
+                前 {describe(base.history, base.source, base.error)} → 今{" "}
+                {describe(history, source, error?.message)}
+              </code>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
 function Experiment({ close }: { close: () => void }) {
   const { history, source, step, inputs, sample, error } = useSession();
   const lines = useMemo(() => source.split("\n"), [source]);
@@ -152,9 +253,23 @@ function Experiment({ close }: { close: () => void }) {
     dialog.current!.showModal();
   }, []);
   const v = vars[selected];
-  const old = Array.isArray(v?.value) ? v.value[index] : v?.value;
-  const change =
-    typeof old === "boolean"
+  const slot = v && isMap(v) ? index * 2 + 1 : index;
+  const raw = Array.isArray(v?.value) ? v.value[slot] : v?.value;
+  const char = v?.type.includes("char") || v?.type === "Vec<String>";
+  const string = v?.type === "String" || char;
+  const old =
+    Array.isArray(v?.value) && typeof raw === "number"
+      ? char
+        ? String.fromCodePoint(raw)
+        : v.type.includes("bool")
+          ? Boolean(raw)
+          : raw
+      : raw;
+  const change = string
+    ? char && [...text].length !== 1
+      ? undefined
+      : text
+    : typeof old === "boolean"
       ? text === "true"
         ? true
         : text === "false"
@@ -185,7 +300,7 @@ function Experiment({ close }: { close: () => void }) {
         step: at,
         name: v.name,
         scope: v.scope,
-        index: Array.isArray(v.value) ? index : undefined,
+        index: Array.isArray(v.value) ? slot : undefined,
         value: change,
       });
       const events = "Ok" in r ? r.Ok : (r.Err.history ?? []);
@@ -284,11 +399,13 @@ function Experiment({ close }: { close: () => void }) {
                 reset();
               }}
             >
-              {v.value.map((_, i) => (
-                <option key={i} value={i}>
-                  [{i}]
-                </option>
-              ))}
+              {v.value
+                .slice(0, isMap(v) ? v.value.length / 2 : v.value.length)
+                .map((_, i) => (
+                  <option key={i} value={i}>
+                    {cellLabel(v, isMap(v) ? i * 2 + 1 : i)}
+                  </option>
+                ))}
             </select>
           )}
           <code>{String(old)} → </code>
@@ -296,16 +413,20 @@ function Experiment({ close }: { close: () => void }) {
             aria-label="変更後の値"
             disabled={busy}
             placeholder={
-              typeof old === "boolean"
-                ? "true / false"
-                : v.type === "f64"
-                  ? "小数"
-                  : "整数"
+              string
+                ? char
+                  ? "1文字"
+                  : "文字列（引用符なし）"
+                : typeof old === "boolean"
+                  ? "true / false"
+                  : v.type === "f64"
+                    ? "小数"
+                    : "整数"
             }
             value={text}
             onChange={(e) => {
               reset();
-              edit(e.target.value.trim());
+              edit(string ? e.target.value : e.target.value.trim());
             }}
           />
           <button
@@ -317,9 +438,7 @@ function Experiment({ close }: { close: () => void }) {
           </button>
         </div>
       ) : (
-        <p>
-          この位置に変更可能な整数・bool・整数配列がありません。別の文を選んでください。
-        </p>
+        <p>この位置に変更可能な変数がありません。別の文を選んでください。</p>
       )}
       {msg && <p role="alert">{msg}</p>}
       {result && (

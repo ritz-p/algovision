@@ -402,3 +402,11 @@ fn main() {
 - `fn dfs(g: &Vec<Vec<usize>>, u: usize, seen: &mut Vec<bool>)` のように、行ごとに長さが異なる隣接リストと訪問済みフラグを再帰関数に渡せます。関数内で行に追加した要素も呼び出し元に反映されます。
 - `Vec<char>`、`&[char]`、`&[bool]`、二次元の数値・文字・真偽値配列、`&HashMap<usize, Vec<usize>>`、`HashSet<(usize, usize)>`、`VecDeque<(String, usize)>` などに対応します。`&str` の引数には文字列リテラルや `&s[l..r]` も渡せます。
 - `f64` の引数と戻り値は有限値のみです。`i128` と `u128` は実行エンジンの整数範囲（i64::MIN ～ u64::MAX、u128 は非負）で扱います。128 ビット全域の計算や Rust の型検査全体は再現しません。
+
+### 参照・コレクションと文字列
+
+- `for k in &a { if let Some(v) = m.get(k) { ... } }` のように、既存の参照を整数マップや集合のキーにできます。
+- `for (i,x) in a.iter_mut().enumerate() { *x += i; }`、`for x in &mut a`、`rows.iter_mut().for_each(|row| row.sort_unstable())` は要素または行を更新します。行の長さを変える操作には対応していません。
+- `vec![HashMap::new(); n]`、`vec![BTreeSet::new(); n]` から添字で取り出したコレクションの挿入、検索、削除、長さの取得に対応します。入れ子の BTreeSet は整数キーを昇順で保持します。
+- 整数変数への `(l,r) = match t { ... };` は右辺全体を先に評価します。
+- 文字列の `contains`（文字・文字列）、`for c in s.chars().rev()`、`split_off` が使えます。分割位置は String では UTF-8 のバイト境界、整数・文字・bool の Vec では要素番号です。

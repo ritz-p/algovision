@@ -53,10 +53,8 @@ impl Machine<'_> {
             }
             ("push" | "insert", 1, false) => self.integer(&m.args[0])?,
             ("contains" | "remove", 1, false) if shape == Shape::Set => {
-                let Expr::Reference(r) = &m.args[0] else {
-                    return Err(err(s, "キーを &key の形で指定してください"));
-                };
-                match self.typed_value(&r.expr)? {
+                let key = self.key_ref(&m.args[0])?;
+                match self.typed_value(key)? {
                     Value::Int(k) => k,
                     _ if self.array(n, s)?.is_empty() => {
                         if op == "remove" {
@@ -381,6 +379,23 @@ impl Machine<'_> {
             }
         }
         let (source, indexed) = Self::split_enumerate(&f.expr);
+        if let Expr::MethodCall(m) = source {
+            if m.method == "iter_mut" && m.args.is_empty() {
+                return self.mutable_items(&m.receiver, &f.pat, &f.body, indexed);
+            }
+            if m.method == "rev" && m.args.is_empty() {
+                if let Expr::MethodCall(c) = &*m.receiver {
+                    if c.method == "chars" {
+                        return self.character_loop(f, c, indexed, true);
+                    }
+                }
+            }
+        }
+        if let Expr::Reference(r) = source {
+            if r.mutability.is_some() {
+                return self.mutable_items(&r.expr, &f.pat, &f.body, indexed);
+            }
+        }
         if let Some(w) = self.window_source(source)? {
             return self.window_loop(w, f, indexed);
         }
@@ -430,7 +445,7 @@ impl Machine<'_> {
         }
         if let Expr::MethodCall(m) = source {
             if m.method == "chars" {
-                return self.character_loop(f, m, indexed);
+                return self.character_loop(f, m, indexed, false);
             }
         }
         if !indexed {

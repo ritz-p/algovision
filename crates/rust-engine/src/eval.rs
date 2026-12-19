@@ -396,6 +396,62 @@ impl Machine<'_> {
         mut shape: Option<&mut Shape>,
     ) -> Result<Value> {
         if let Expr::MethodCall(m) = e {
+            if m.method == "split_off" && m.args.len() == 1 {
+                let name = ident(&m.receiver)?;
+                let at = self.index(&m.args[0])?;
+                let var = self.writable(&name, m.span())?;
+                let (part, kind) = match (&mut var.value, &var.shape) {
+                    (Value::Text(t), Shape::Plain) if t.is_char_boundary(at) => {
+                        (Value::Text(t.split_off(at)), Shape::Plain)
+                    }
+                    (Value::Array(a), kind @ (Shape::Chars | Shape::Plain | Shape::Bools))
+                        if !var.fixed && at <= a.len() =>
+                    {
+                        (Value::Array(a.split_off(at)), kind.clone())
+                    }
+                    _ => {
+                        return Err(err(
+                            m.span(),
+                            "split_off の範囲・UTF-8 の文字境界と型を確認してください",
+                        ))
+                    }
+                };
+                let value = var.value.clone();
+                self.emit(
+                    m.span(),
+                    Action::VariableChanged {
+                        name: name.clone(),
+                        value,
+                    },
+                )?;
+                self.note(&name, None);
+                if let Some(dest) = shape {
+                    *dest = kind
+                }
+                return Ok(part);
+            }
+            if m.method == "contains"
+                && m.args.len() == 1
+                && (ident(&m.receiver).is_ok_and(|n| {
+                    self.variable(&n, m.span())
+                        .is_ok_and(|v| matches!(v.value, Value::Text(_)))
+                }) || matches!(
+                    &*m.receiver,
+                    Expr::Lit(syn::ExprLit {
+                        lit: syn::Lit::Str(_),
+                        ..
+                    })
+                ))
+            {
+                let text = self.text_value(&m.receiver)?;
+                let arg = self.eval(composite::inner(&m.args[0]))?;
+                return Ok(Value::Bool(match arg {
+                    Value::Character(c) => text.contains(c),
+                    Value::Text(t) => text.contains(&t),
+                    _ => return Err(err(m.span(), "文字または文字列が必要です")),
+                }));
+            }
+
             if (m.method == "copied" || m.method == "cloned")
                 && m.args.is_empty()
                 && (matches!(&*m.receiver,Expr::MethodCall(c) if self.is_sequence_get(c) || c.method=="first" || c.method=="last" || c.method=="front" || c.method=="back")
@@ -441,6 +497,18 @@ impl Machine<'_> {
                             _ => (),
                         }
                     }
+                }
+                if matches!(&*m.receiver, Expr::Index(_))
+                    && matches!(m.method.to_string().as_str(), "get" | "insert" | "remove")
+                {
+                    if let Some(out) = shape {
+                        *out = if m.method == "get" {
+                            Shape::RefOption
+                        } else {
+                            composite::item_kind(&value)
+                        }
+                    }
+                    return Ok(value);
                 }
                 if let Some(out) = shape {
                     *out = match m.method.to_string().as_str() {
@@ -852,6 +920,29 @@ impl Machine<'_> {
                 };
                 if iter.method != "iter" || !iter.args.is_empty() {
                     return Err(err(s, "join は iter() に対応しています"));
+                }
+                if let Expr::Index(i) = &*iter.receiver {
+                    if ident(&i.expr).is_ok_and(|n| self.is_composite(&n, s)) {
+                        let v = self.eval(&iter.receiver)?;
+                        let Value::Composite(c) = v else {
+                            return Err(err(s, "集合が必要です"));
+                        };
+                        if c.form != Form::OrderedSet {
+                            return Err(err(s, "BTreeSet が必要です"));
+                        }
+                        let separator = self.text_value(&m.args[0])?;
+                        let mut text = String::new();
+                        for (j, x) in c.items.into_iter().enumerate() {
+                            if j > 0 {
+                                text.push_str(&separator)
+                            }
+                            text.push_str(&int(x, s)?.to_string());
+                            if text.len() > MAX_STDIN {
+                                return Err(err(s, "連結結果が長すぎます"));
+                            }
+                        }
+                        return Ok(Value::Text(text));
+                    }
                 }
                 if let Some((name, row)) = self.row_iterator(&m.receiver)? {
                     let Value::Array(data) = self.read_segment(&name, row, s)? else {
@@ -1355,7 +1446,9 @@ impl Machine<'_> {
                 let Expr::MethodCall(inner) = &*m.receiver else {
                     return Err(err(s, "未対応の unwrap です"));
                 };
-                if ident(&inner.receiver).is_ok_and(|n| self.is_composite(&n, s)) {
+                if ident(&inner.receiver).is_ok_and(|n| self.is_composite(&n, s))
+                    || matches!(&*inner.receiver,Expr::Index(i) if ident(&i.expr).is_ok_and(|n| self.is_composite(&n,s)))
+                {
                     let value = self
                         .composite_method(inner)?
                         .ok_or_else(|| err(s, "取り出す値がありません"))?;

@@ -412,8 +412,12 @@ impl Machine<'_> {
         f: &syn::ExprForLoop,
         m: &syn::ExprMethodCall,
         indexed: bool,
+        reverse: bool,
     ) -> Result<()> {
-        let text = self.chars(m)?;
+        let mut text = self.chars(m)?;
+        if reverse {
+            text = text.chars().rev().collect()
+        }
         let inputs = self.pending.clone();
         self.emit(f.span(), Action::LoopStarted { depth: 1 })?;
         for (i, ch) in text.chars().enumerate() {

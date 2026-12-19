@@ -98,7 +98,15 @@ impl Machine<'_> {
                 if !self.is_composite(&n, s)
                     || !matches!(
                         op.as_str(),
-                        "insert" | "remove" | "contains" | "len" | "is_empty" | "push" | "clone"
+                        "insert"
+                            | "remove"
+                            | "get"
+                            | "contains_key"
+                            | "contains"
+                            | "len"
+                            | "is_empty"
+                            | "push"
+                            | "clone"
                     )
                 {
                     return Ok(None);
@@ -250,6 +258,17 @@ impl Machine<'_> {
         let items = &mut c.items;
         let mut result = Value::Optional(None);
         match (c.form, op.as_str(), args.len()) {
+            (Form::OrderedSet, "insert", 1) => {
+                let Value::Int(x) = args[0] else {
+                    return Err(bad());
+                };
+                let p = items.partition_point(|v| matches!(v,Value::Int(n) if *n<x));
+                let new = items.get(p) != Some(&args[0]);
+                if new {
+                    items.insert(p, Value::Int(x))
+                }
+                result = Value::Bool(new);
+            }
             (Form::Set, "insert", 1) => {
                 let key = args.remove(0);
                 let new = !items.contains(&key);
@@ -258,7 +277,7 @@ impl Machine<'_> {
                 }
                 result = Value::Bool(new);
             }
-            (Form::Set, "remove", 1) => {
+            (Form::Set | Form::OrderedSet, "remove", 1) => {
                 let found = items.iter().position(|v| v == &args[0]);
                 if let Some(i) = found {
                     items.remove(i);

@@ -141,7 +141,7 @@ impl Machine<'_> {
             ("pop_first" | "pop_last", 0) => (vec![], Inputs::default()),
             ("insert" | "get" | "contains" | "remove", 1)
                 if (op == "get" || !unwrap)
-                    && (op == "insert" || matches!(m.args[0], Expr::Reference(_))) =>
+                    && (op == "insert" || self.key_ref(&m.args[0]).is_ok()) =>
             {
                 let pair = self.address_inputs(|vm| vm.set_key(&m.args[0], width))?;
                 width = pair.0.len();

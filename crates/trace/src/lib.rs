@@ -38,6 +38,7 @@ pub enum Form {
     Vector,
     Queue,
     Set,
+    OrderedSet,
     Map,
     Some,
 }
@@ -66,7 +67,7 @@ impl Composite {
         let (open, close) = match self.form {
             Form::Tuple => ("(", ")"),
             Form::Vector | Form::Queue => ("[", "]"),
-            Form::Set | Form::Map => ("{", "}"),
+            Form::Set | Form::OrderedSet | Form::Map => ("{", "}"),
             Form::Some => ("Some(", ")"),
         };
         let mut out = open.to_string();

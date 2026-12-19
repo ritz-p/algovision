@@ -187,6 +187,10 @@ pub(super) fn normalize_item(value: Value, kind: &Shape) -> Value {
         (Value::Array(a), Shape::Tuple(_) | Shape::RefTuple(_)) => {
             group(Form::Tuple, a.into_iter().map(Value::Int).collect())
         }
+        (Value::Array(a), Shape::Map) => group(Form::Map, a.into_iter().map(Value::Int).collect()),
+        (Value::Array(a), Shape::OrderedSet(0 | 1)) => {
+            group(Form::OrderedSet, a.into_iter().map(Value::Int).collect())
+        }
         (Value::Array(a), Shape::Set) => group(Form::Set, a.into_iter().map(Value::Int).collect()),
         (v, _) => v,
     }
@@ -406,7 +410,9 @@ impl Machine<'_> {
                     None => group(Form::Tuple, pair.to_vec()),
                 })
                 .collect(),
-            Form::Vector | Form::Queue | Form::Set if projection.is_none() => c.items.clone(),
+            Form::Vector | Form::Queue | Form::Set | Form::OrderedSet if projection.is_none() => {
+                c.items.clone()
+            }
             _ => return Err(err(s, "反復できるコレクションが必要です")),
         };
         if rev {

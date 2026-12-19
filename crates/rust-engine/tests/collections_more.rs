@@ -1,0 +1,104 @@
+use algovision_trace::Action;
+use rust_engine::execute;
+fn check(body: &str, expected: &str) {
+    let src = format!("fn main(){{{body}}}");
+    let events = execute(&src).unwrap_or_else(|e| panic!("{body} {e:?}"));
+    let out = events
+        .iter()
+        .filter_map(|e| {
+            if let Action::Output { text } = &e.action {
+                Some(text.as_str())
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("");
+    assert_eq!(out, expected, "{body}");
+}
+
+#[test]
+fn refs() {
+    check(
+        r#"let mut m=HashMap::new();m.insert(1,9);let mut s=HashSet::new();s.insert(1);let a=vec![1];for k in &a{if let Some(x)=m.get(k){println!("{} {}",x,s.contains(k));}}"#,
+        "9 true",
+    )
+}
+#[test]
+fn tuple() {
+    check(
+        r#"let mut l=1;let mut r=2;let t=1;(l,r)=match t{1=>(r,l),_=>(0,0)};println!("{} {}",l,r);"#,
+        "2 1",
+    )
+}
+#[test]
+fn mutable() {
+    check(
+        r#"let mut a=vec![2,4,6];for (i,x) in a.iter_mut().enumerate(){*x+=i;if i==1{break;}}println!("{:?}",a);"#,
+        "[2, 5, 6]",
+    )
+}
+#[test]
+fn rows() {
+    check(
+        r#"let mut a=vec![vec![];2];a[1].push(7);a[1].push(4);a.iter_mut().for_each(|v|v.sort_unstable());println!("{:?}",a);"#,
+        "[[], [4, 7]]",
+    )
+}
+#[test]
+fn strings() {
+    check(
+        r#"let mut s=String::from("ab猫");println!("{} {}",s.contains('猫'),s.contains("ab"));let t=s.split_off(1);for c in t.chars().rev(){print!("{c}");}println!("{}",s);"#,
+        "true true猫ba",
+    );
+    assert!(execute("fn main(){let mut s=String::from(\"猫\");let x=s.split_off(1);}").is_err());
+}
+
+#[test]
+fn nested_sets() {
+    check(
+        r#"let mut a=vec![BTreeSet::new();2];a[1].insert(3);a[1].insert(1);a[1].insert(3);println!("{} {} {}",a[0].len(),a[1].contains(&1),a[1].iter().join(" "));"#,
+        "0 true 1 3",
+    )
+}
+#[test]
+fn nested_maps() {
+    check(
+        r#"let mut m:Vec<HashMap<usize,usize>>=vec![HashMap::new();2];m[0].insert(2,6);m[0].insert(2,9);println!("{} {} {}",m[1].len(),m[0].contains_key(&2),m[0].get(&2).unwrap());"#,
+        "0 true 9",
+    )
+}
+#[test]
+fn ref_rejects() {
+    assert!(execute("fn main(){let a=vec![1];for x in a.iter_mut(){*x+=1;}}").is_err());
+    assert!(execute("fn main(){let mut a=vec![1];for x in a.iter_mut(){a.push(3);}}").is_err())
+}
+
+#[test]
+fn iter_rows() {
+    check(
+        r#"let mut a=vec![vec![2,1];2];for row in a.iter_mut(){row.sort();}println!("{:?}",a);"#,
+        "[[1, 2], [1, 2]]",
+    )
+}
+#[test]
+fn vec_split() {
+    check(
+        r#"let mut a=vec!['a','b','c'];let t=a.split_off(1);println!("{} {}",a[0],t[0]);"#,
+        "a b",
+    )
+}
+#[test]
+fn btree_ref() {
+    check(
+        r#"let mut a=BTreeSet::new();a.insert(3);let v=vec![3];for x in &v{println!("{}",a.contains(x));}"#,
+        "true",
+    )
+}
+#[test]
+fn borrowed_mut_loop() {
+    check(
+        r#"let mut a=vec![3,4];for x in &mut a{*x+=1;}println!("{:?}",a);"#,
+        "[4, 5]",
+    )
+}

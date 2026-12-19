@@ -421,11 +421,25 @@ impl Machine<'_> {
         }
         Err(err(s, "構造体のフィールドが見つかりません"))
     }
-    pub fn map_key(&mut self, e: &Expr) -> Result<i128> {
+    pub(super) fn key_ref<'e>(&self, e: &'e Expr) -> Result<&'e Expr> {
         if let Expr::Reference(r) = e {
-            return self.integer(&r.expr);
+            return Ok(&r.expr);
+        }
+        if let Ok(n) = ident(e) {
+            if self.reference_param(&n)
+                || matches!(
+                    self.variable(&n, e.span())?.shape,
+                    Shape::Reference | Shape::DoubleRef | Shape::RefTuple(_)
+                )
+            {
+                return Ok(e);
+            }
         }
         Err(err(e.span(), "キーを &key の形で指定してください"))
+    }
+    pub fn map_key(&mut self, e: &Expr) -> Result<i128> {
+        let key = self.key_ref(e)?;
+        self.integer(key)
     }
     pub fn map_index(&self, name: &str, k: i128, s: Span) -> Result<Option<usize>> {
         Ok(self
@@ -551,13 +565,11 @@ impl Machine<'_> {
                 && !unwrap
                 && matches!(op.as_str(), "contains_key" | "get" | "remove")
             {
-                let Expr::Reference(r) = &args[0] else {
-                    return Err(err(s, "キーを &key の形で指定してください"));
-                };
+                let key = self.key_ref(&args[0])?;
                 if op == "remove" {
                     self.writable(&name, s)?;
                 }
-                self.typed_value(&r.expr)?;
+                self.typed_value(key)?;
                 return Ok(Some(if op == "get" || op == "remove" {
                     Value::Optional(None)
                 } else {
@@ -664,7 +676,7 @@ pub(super) fn queue_loop(w: &syn::ExprWhile) -> Option<(&syn::Pat, &syn::ExprMet
         "pop_front" | "pop_back" | "pop_first" | "pop_last" | "pop" | "next" => {
             call.args.is_empty()
         }
-        "get" | "remove" => call.args.len() == 1 && matches!(&call.args[0], Expr::Reference(_)),
+        "get" | "remove" => call.args.len() == 1,
         _ => false,
     };
     if pat.path.is_ident("Some") && pat.elems.len() == 1 && supported {

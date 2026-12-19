@@ -79,9 +79,14 @@ impl Machine<'_> {
 
     // A row copied into a matrix needs the writers at the time of the copy.
     // Limit this expansion to array elements rather than every array read.
-    fn eval_element(&mut self, expr: &Expr, shape: &mut Shape) -> Result<Value> {
+    fn eval_element(
+        &mut self,
+        expr: &Expr,
+        shape: &mut Shape,
+        hint: Option<&str>,
+    ) -> Result<Value> {
         if let Expr::Paren(p) = expr {
-            return self.eval_element(&p.expr, shape);
+            return self.eval_element(&p.expr, shape, hint);
         }
         if let Expr::Struct(_) = expr {
             return Ok(self.initializer(expr)?.0);
@@ -96,7 +101,7 @@ impl Machine<'_> {
             return Ok(value);
         }
         let before = self.events.len();
-        let (value, kind) = self.eval_shaped(expr)?;
+        let (value, kind) = self.eval_shaped_with_hint(expr, hint)?;
         if kind == Shape::CharOption {
             return composite::stored_char_option(value, expr.span());
         }
@@ -135,13 +140,14 @@ impl Machine<'_> {
     }
 
     pub fn list<'a>(&mut self, items: impl Iterator<Item = &'a Expr>, s: Span) -> Result<Value> {
-        self.list_shaped(items, s, None)
+        self.list_shaped(items, s, None, None)
     }
     pub fn list_shaped<'a>(
         &mut self,
         items: impl Iterator<Item = &'a Expr>,
         s: Span,
         shape: Option<&mut Shape>,
+        hint: Option<&str>,
     ) -> Result<Value> {
         let mut typed = vec![];
         let mut total = 0;
@@ -152,7 +158,7 @@ impl Machine<'_> {
         for expr in items {
             let outer = std::mem::take(&mut self.pending);
             let mut kind = Shape::Plain;
-            let value = self.eval_element(expr, &mut kind)?;
+            let value = self.eval_element(expr, &mut kind, hint)?;
             if matches!(
                 value,
                 Value::Text(_) | Value::Optional(_) | Value::Float(_) | Value::Composite(_)
@@ -225,7 +231,12 @@ impl Machine<'_> {
             None => Value::Array(values),
         })
     }
-    pub fn repeat(&mut self, r: &syn::ExprRepeat, shape: Option<&mut Shape>) -> Result<Value> {
+    pub fn repeat(
+        &mut self,
+        r: &syn::ExprRepeat,
+        shape: Option<&mut Shape>,
+        hint: Option<&str>,
+    ) -> Result<Value> {
         if matches!(&*r.expr,Expr::Path(p) if p.path.is_ident("None"))
             || matches!(&*r.expr,Expr::Call(c) if matches!(&*c.func,Expr::Path(p) if matches!(input::path(&p.path).as_str(),"HashSet::new"|"std::collections::HashSet::new"|"Some")))
         {
@@ -240,7 +251,7 @@ impl Machine<'_> {
             return Ok(composite::group(Form::Vector, vec![v; n]));
         }
         let mut kind = Shape::Plain;
-        let v = self.eval_element(&r.expr, &mut kind)?;
+        let v = self.eval_element(&r.expr, &mut kind, hint)?;
         if let Some(dest) = shape {
             *dest = kind;
         } else if kind == Shape::Chars {

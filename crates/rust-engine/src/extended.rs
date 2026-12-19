@@ -335,12 +335,15 @@ impl Machine<'_> {
         self.push_shaped_item(p, value, shape)
     }
     pub(super) fn push_shaped_item(&mut self, p: &Pat, value: Value, shape: Shape) -> Result<()> {
-        let (name, mutable) = value_arg(p)?;
         self.sequence += 1;
         self.frames.push(Frame {
             id: self.sequence,
             ..Default::default()
         });
+        if matches!(p, Pat::Wild(_)) {
+            return Ok(());
+        }
+        let (name, mutable) = value_arg(p)?;
         self.declare(
             name,
             Variable {
@@ -703,6 +706,15 @@ impl Machine<'_> {
         let mut total = 0i128;
         let mut outer = std::mem::take(&mut self.pending);
         let mut stop = false;
+        let target = stdio::generic(m)
+            .as_deref()
+            .and_then(scalars::IntType::named)
+            .or_else(|| hint.and_then(scalars::IntType::named))
+            .map(scalars::IntType::name);
+        let last_map = stages
+            .iter()
+            .find(|(op, ..)| op == "map" || op == "filter_map")
+            .and_then(|(_, c, ..)| *c);
         for i in indices {
             if stages
                 .iter()
@@ -780,13 +792,27 @@ impl Machine<'_> {
                         }
                     }
                 }
-                let (value, result_kind) = if chars && matches!(op.as_str(), "map" | "filter_map") {
-                    self.eval_shaped(&c.body)?
+                let output_hint = if last_map.is_some_and(|last| std::ptr::eq(last, *c))
+                    && matches!(
+                        m.method.to_string().as_str(),
+                        "collect" | "sum" | "product" | "min" | "max"
+                    ) {
+                    target.as_deref()
                 } else {
-                    (self.eval(&c.body)?, Shape::Plain)
+                    None
+                };
+                let (value, result_kind) = if chars && matches!(op.as_str(), "map" | "filter_map") {
+                    self.eval_shaped_with_hint(&c.body, output_hint)?
+                } else {
+                    (self.eval_with_hint(&c.body, output_hint)?, Shape::Plain)
                 };
                 if op == "map" || op == "filter_map" {
                     item_type = self.number_type(&c.body);
+                }
+                if last_map.is_some_and(|last| std::ptr::eq(last, *c))
+                    && matches!(m.method.to_string().as_str(), "collect" | "sum" | "product")
+                {
+                    self.retain_branch_type(m.span(), &c.body);
                 }
                 self.leave_binding(c.body.span())?;
                 if op == "map" || op == "filter_map" {

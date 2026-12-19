@@ -193,3 +193,27 @@ fn main(){
         "256 256 8\n8\n",
     );
 }
+
+#[test]
+fn typed_collections_and_shifts() {
+    check(
+        r#"fn main(){
+ let a:[u8;1]=["256".parse().unwrap_or_default()];
+ let b:Vec<i8>=vec!["128".parse().unwrap_or(-1);2];
+
+ let n=1<<8u8;
+ let k:i16="256".parse().unwrap_or_default()+1;
+ println!("{} {} {:b} {}",a[0],b[0].count_ones(),n,k);
+}"#,
+        "0 8 100000000 257\n",
+    );
+    check(
+        r#"fn main(){
+ let a=[0];let b=a.iter().map(|_|255u8).collect::<Vec<u8>>();
+ let c=a.iter().map(|_|"256".parse().unwrap_or_default()).collect::<Vec<u8>>();
+ let d=a.iter().map(|_|-1i8).collect::<Vec<_>>();
+ println!("{} {} {}",b[0].saturating_add(1),c[0],d[0].count_ones());
+}"#,
+        "255 0 8\n",
+    );
+}

@@ -254,7 +254,7 @@ impl Machine<'_> {
                 let expr = syn::parse2::<Expr>(proc_macro2::TokenTree::Group(group).into())
                     .map_err(syntax)?;
                 if matches!(&expr, Expr::Array(_)) {
-                    return self.initializer(&expr);
+                    return self.initializer_with_hint(&expr, hint);
                 }
                 if let Expr::Repeat(r) = &expr {
                     let empty = matches!(&*r.expr,Expr::Macro(m) if m.mac.path.is_ident("vec") && m.mac.tokens.is_empty())

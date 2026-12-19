@@ -95,8 +95,13 @@ impl Machine<'_> {
         self.pending = Inputs::default();
         Ok(result)
     }
-    fn operand(&mut self, e: &Expr, comparison: bool) -> Result<(Value, Shape, Option<Access>)> {
-        let (value, kind) = self.eval_shaped(e)?;
+    fn operand(
+        &mut self,
+        e: &Expr,
+        comparison: bool,
+        hint: Option<&str>,
+    ) -> Result<(Value, Shape, Option<Access>)> {
+        let (value, kind) = self.eval_shaped_with_hint(e, hint)?;
         // Tuple literals and collection entries must compare in the same representation.
         let v = if comparison || kind == Shape::Set {
             composite::normalize_item(value, &kind)
@@ -119,14 +124,28 @@ impl Machine<'_> {
         };
         Ok((v, kind, at))
     }
-    fn binary(&mut self, b: &syn::ExprBinary) -> Result<Value> {
+    fn binary(&mut self, b: &syn::ExprBinary, hint: Option<&str>) -> Result<Value> {
         let s = b.span();
         let comparison = matches!(
             b.op,
             B::Gt(_) | B::Lt(_) | B::Ge(_) | B::Le(_) | B::Eq(_) | B::Ne(_)
         );
         let outer = comparison.then(|| std::mem::take(&mut self.pending));
-        let (lhs, lhs_shape, left) = self.operand(&b.left, comparison)?;
+        let shift = matches!(b.op, B::Shl(_) | B::Shr(_));
+        let inferred = self
+            .number_type(&b.left)
+            .or_else(|| {
+                if shift {
+                    None
+                } else {
+                    self.number_type(&b.right)
+                }
+            })
+            .map(scalars::IntType::name);
+        let expected = inferred
+            .as_deref()
+            .or_else(|| hint.filter(|h| !comparison && scalars::IntType::named(h).is_some()));
+        let (lhs, lhs_shape, left) = self.operand(&b.left, comparison, expected)?;
         // Fenwick's low bit is independent of the width of the unsigned type.
         // Do not approximate wrapping_neg() for arbitrary expressions.
         if let (B::BitAnd(_), Expr::Path(p), Expr::MethodCall(m)) = (&b.op, &*b.left, &*b.right) {
@@ -151,7 +170,8 @@ impl Machine<'_> {
             }
             _ => (),
         }
-        let (rhs, rhs_shape, right) = self.operand(&b.right, comparison)?;
+        let (rhs, rhs_shape, right) =
+            self.operand(&b.right, comparison, if shift { None } else { expected })?;
         if let (Value::Float(a), Value::Float(c)) = (&lhs, &rhs) {
             if !comparison {
                 return numeric::float_math(&b.op, *a, *c, s);
@@ -976,7 +996,7 @@ impl Machine<'_> {
                 syn::UnOp::Not(_) => Ok(Value::Bool(!boolean(self.eval(&u.expr)?, s)?)),
                 _ => Err(err(s, "未対応の単項演算です")),
             },
-            Expr::Binary(b) => self.binary(b),
+            Expr::Binary(b) => self.binary(b, hint),
             Expr::Tuple(t) => {
                 let (value, kind) = self.tuple_value(t)?;
                 if let Some(out) = shape {
@@ -1073,7 +1093,7 @@ impl Machine<'_> {
                 }
                 Ok(var.value.clone())
             }
-            Expr::Array(a) => self.list_shaped(a.elems.iter(), s, shape),
+            Expr::Array(a) => self.list_shaped(a.elems.iter(), s, shape, hint),
             Expr::Call(c)
                 if c.args.is_empty()
                     && matches!(&*c.func,Expr::Path(p) if p.path.segments.len()==2 && p.path.segments[0].ident=="Vec" && p.path.segments[1].ident=="new") =>
@@ -1097,7 +1117,7 @@ impl Machine<'_> {
                     .map_err(syntax)?;
                 self.eval_into(&array, hint, shape)
             }
-            Expr::Repeat(r) => self.repeat(r, shape),
+            Expr::Repeat(r) => self.repeat(r, shape, hint),
             Expr::Field(f) => {
                 if let syn::Member::Unnamed(k) = &f.member {
                     let base = if let Expr::Index(row) = &*f.base {

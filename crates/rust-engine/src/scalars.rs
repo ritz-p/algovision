@@ -194,6 +194,9 @@ impl Machine<'_> {
             Expr::Index(i) => self.number_type(&i.expr),
             Expr::Paren(p) => self.number_type(&p.expr),
             Expr::Unary(u) => self.number_type(&u.expr),
+            Expr::Binary(b) if matches!(b.op, syn::BinOp::Shl(_) | syn::BinOp::Shr(_)) => {
+                self.number_type(&b.left)
+            }
             Expr::Binary(b) => self
                 .number_type(&b.left)
                 .or_else(|| self.number_type(&b.right)),
@@ -201,8 +204,32 @@ impl Machine<'_> {
                 "len" | "count" => IntType::named("usize"),
                 "err" | "unwrap_err" => self.error_type(&m.receiver),
                 "iter" | "into_iter" | "enumerate" | "skip" | "take" | "step_by" | "rev"
-                | "to_vec" | "as_slice" | "windows" | "filter" | "take_while" | "skip_while"
-                | "collect" => self.number_type(&m.receiver),
+                | "to_vec" | "as_slice" | "windows" | "filter" | "take_while" | "skip_while" => {
+                    self.number_type(&m.receiver)
+                }
+                "collect" | "sum" | "product" | "reduce" | "fold" => stdio::generic(m)
+                    .as_deref()
+                    .and_then(IntType::named)
+                    .or_else(|| {
+                        self.frames[self.base]
+                            .branch_types
+                            .get(&m.span().byte_range())
+                            .copied()
+                    })
+                    .or_else(|| {
+                        if m.method == "fold" {
+                            self.number_type(m.args.first()?)
+                        } else {
+                            self.number_type(&m.receiver)
+                        }
+                    }),
+                "map" | "filter_map" => {
+                    if let Expr::Closure(c) = m.args.first()? {
+                        self.number_type(&c.body)
+                    } else {
+                        None
+                    }
+                }
                 "count_ones" => IntType::named("u32"),
                 "saturating_sub" | "saturating_add" | "saturating_mul" | "checked_pow"
                 | "div_euclid" | "rem_euclid" | "abs" | "min" | "max" | "pow" | "unwrap"

@@ -825,11 +825,17 @@ impl Machine<'_> {
                     && self.segment_name(&i.expr).is_some()
                     && matches!(value, Value::Array(_))
                 {
-                    if self.row_kind(&n, s)? != rhs_shape {
+                    if self.row_kind(&n, s)? != rhs_shape
+                        && !(rhs_shape == Shape::Plain
+                            && matches!(&value,Value::Array(a) if a.is_empty()))
+                    {
                         return Err(err(s, "行の型が一致しません"));
                     }
                     let r = self.index(&i.index)?;
                     if let Value::Array(row) = value {
+                        if let Some(src) = flow::binding_source(right) {
+                            self.capture_row(&ident(src)?);
+                        }
                         return self.replace_row(&n, r, row, s);
                     }
                 }

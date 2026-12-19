@@ -139,3 +139,33 @@ fn sort_bool_row_and_repeat_tuple() {
         "truefalse false",
     );
 }
+
+#[test]
+fn empty_rows_keep_type_and_untouched_origins() {
+    check(
+        r#"fn main(){let mut a=vec![vec![true]];a[0]=vec![];a[0].push(false);println!("{}",a[0][0]);let mut c=vec![vec!['x']];c[0]=vec![];c[0].push('z');println!("{}",c[0][0]);}"#,
+        "falsez",
+    );
+    let events=execute("fn main(){let mut rows=vec![vec![1],vec![2]];let new=vec![3,4];rows[0]=new;let x=rows[1][0];}").unwrap();
+    let created = |n: &str| {
+        events
+            .iter()
+            .find(|e| matches!(&e.action,Action::ArrayCreated{name,..} if name==n))
+            .unwrap()
+            .step
+    };
+    let cells = &events
+        .iter()
+        .find(|e| matches!(&e.action,Action::VariableChanged{name,..} if name=="rows"))
+        .unwrap()
+        .flow
+        .as_ref()
+        .unwrap()
+        .data
+        .cells;
+    assert_eq!(
+        (cells[2][0].step, cells[2][0].index),
+        (created("rows"), Some(1))
+    );
+    assert_eq!(cells[0][0].step, created("new"));
+}

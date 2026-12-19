@@ -267,16 +267,19 @@ impl Facts<'_> {
 pub fn annotate(blocks: &HashMap<usize, &Block>, events: &mut [Event]) {
     // Resolve shadowed names by call ID and combine recursive invocations of
     // the same definition before inferring its local visualization hints.
-    let mut stack = vec![blocks[&0]];
+    let mut stack = vec![blocks.get(&0).copied()];
     let mut groups: HashMap<usize, (&Block, Vec<&mut Event>)> = HashMap::new();
     for event in events {
         match &event.action {
-            Action::FunctionEntered { id, .. } => stack.push(blocks[id]),
+            Action::FunctionEntered { id, .. } => stack.push(blocks.get(id).copied()),
             Action::FunctionReturned { .. } => {
                 stack.pop();
             }
             _ => {
-                let block = stack[stack.len() - 1];
+                // Local closures own their expressions and have no borrowed function block.
+                let Some(block) = stack.last().copied().flatten() else {
+                    continue;
+                };
                 let key = block.brace_token.span.open().byte_range().start;
                 groups
                     .entry(key)

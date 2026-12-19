@@ -138,7 +138,15 @@ export function apply(s: State, e: Event) {
     case "ArrayRemove":
     case "ArrayWrite":
     case "ArraySwap": {
-      const idx = s.vars.findLastIndex((v) => v.name === e.name);
+      // An entry alias may still refer to a map hidden by an inner let.
+      const scoped =
+        e.kind === "VariableChanged"
+          ? s.vars.findLastIndex(
+              (v) => v.name === e.name && v.scope === e.scope,
+            )
+          : -1;
+      const idx =
+        scoped >= 0 ? scoped : s.vars.findLastIndex((v) => v.name === e.name);
       const old = s.vars[idx];
       if (!old) throw new Error("変数の宣言が履歴にありません");
       const next: Variable = {

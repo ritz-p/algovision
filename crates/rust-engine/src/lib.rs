@@ -1,5 +1,6 @@
 //! Bounded evaluator. Only main is an entry point; no code generation.
 mod change;
+mod closures;
 pub use change::{Change, Replacement};
 mod calls;
 mod containers;
@@ -106,6 +107,7 @@ fn trace_char_option(code: Option<i128>) -> Value {
             .and_then(char::from_u32),
     )
 }
+#[derive(Clone)]
 struct Variable {
     shape: Shape,
     value: Value,
@@ -121,6 +123,9 @@ struct Frame {
     reference_params: std::collections::HashSet<String>,
     // A mutable binding can change which shared slice it points to, never its contents.
     shared_slices: std::collections::HashSet<String>,
+    binding_positions: HashMap<String, usize>,
+    closures: HashMap<String, std::rc::Rc<closures::LocalClosure>>,
+    entries: HashMap<String, (String, i128, usize)>,
     loans: HashMap<String, Vec<bool>>,
     error_types: HashMap<String, scalars::IntType>,
     return_error: Option<scalars::IntType>,
@@ -140,6 +145,8 @@ struct Machine<'a> {
     stdin: input::Cursor,
     pending: Inputs,
     guard: Option<usize>,
+    // Resolve map writes through the borrow owner even when a local shadows it.
+    entry_owner: Option<usize>,
     links: HashMap<String, Vec<usize>>,
     records: HashMap<String, Vec<String>>,
     functions: HashMap<String, &'a syn::ItemFn>,
@@ -355,7 +362,9 @@ impl Machine<'_> {
             step,
             flow,
             at: location(s),
-            scope: self.frames.last().map_or(0, |f| f.id),
+            scope: self
+                .entry_owner
+                .unwrap_or_else(|| self.frames.last().map_or(0, |f| f.id)),
             action: a,
         });
         if self.change.as_ref().is_some_and(|c| c.step == step) {
@@ -367,7 +376,7 @@ impl Machine<'_> {
         let frame = self.frames[self.base..]
             .iter()
             .rev()
-            .find(|f| f.vars.contains_key(n))
+            .find(|f| self.entry_owner.is_none_or(|owner| f.id == owner) && f.vars.contains_key(n))
             .ok_or_else(|| err(s, format!("変数 {n} が見つかりません")))?;
         if frame.moved.contains(n) {
             return Err(err(
@@ -422,12 +431,19 @@ impl Machine<'_> {
         }
     }
     fn bind_local(&mut self, n: String, v: Variable, s: Span) -> Result<()> {
+        self.clear_binding(&n, s)?;
+        self.declare(n, v, s)
+    }
+    fn clear_binding(&mut self, name: &str, s: Span) -> Result<()> {
+        let n = name.to_owned();
         // The initializer and its input origins have already been evaluated.
         // Only replace the current block's binding, never an enclosing one.
         if let Some(frame) = self.frames.last_mut() {
             if frame.loans.get(&n).is_some_and(|loans| !loans.is_empty()) {
                 return Err(err(s, format!("{n} は借用中です")));
             }
+            frame.closures.remove(&n);
+            frame.entries.remove(&n);
             frame.preserve_windows(&n);
             frame.windows.remove(&n);
             if let Some(old) = frame.vars.remove(&n) {
@@ -445,7 +461,7 @@ impl Machine<'_> {
                 frame.loans.remove(&n);
             }
         }
-        self.declare(n, v, s)
+        Ok(())
     }
     fn declare(&mut self, n: String, v: Variable, s: Span) -> Result<()> {
         if n.len() > 80 {
@@ -470,6 +486,7 @@ impl Machine<'_> {
         if f.vars.contains_key(&n) {
             return Err(err(s, "未対応: 同じスコープでの変数の再宣言"));
         }
+        f.binding_positions.insert(n.clone(), s.byte_range().start);
         f.vars.insert(n, v);
         self.emit(s, action)
     }
@@ -563,6 +580,7 @@ fn run(
         constants: HashMap::new(),
         constant_types: HashMap::new(),
         change,
+        entry_owner: None,
         budget: if profile.is_some() {
             64 * 1024 * 1024
         } else {

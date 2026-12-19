@@ -248,17 +248,39 @@ it("文字の Option の型と値を宣言・代入・巻き戻しで復元す�
   const read = (step, name) => h.at(step).vars.find((v) => v.name === name);
   const last = changes[2].step;
   expect(read(last, "opt")).toMatchObject({
-    type: "Option<char>", value: "Some('🦀')", previous: "None",
+    type: "Option<char>",
+    value: "Some('🦀')",
+    previous: "None",
   });
   expect(read(last, "found")).toMatchObject({
-    type: "Option<&char>", value: "Some('猫')",
+    type: "Option<&char>",
+    value: "Some('猫')",
   });
-  expect(read(last, "empty")).toMatchObject({ type: "Option<char>", value: "None" });
-  expect(read(last, "number")).toMatchObject({ type: "Option<int>", value: "Some(29483)" });
+  expect(read(last, "empty")).toMatchObject({
+    type: "Option<char>",
+    value: "None",
+  });
+  expect(read(last, "number")).toMatchObject({
+    type: "Option<int>",
+    value: "Some(29483)",
+  });
   expect(read(changes[1].step, "opt")).toMatchObject({
-    type: "Option<char>", value: "None", previous: "Some('猫')",
+    type: "Option<char>",
+    value: "None",
+    previous: "Some('猫')",
   });
   expect(read(changes[0].step, "opt")).toMatchObject({
-    type: "Option<char>", value: "Some('猫')",
+    type: "Option<char>",
+    value: "Some('猫')",
   });
+});
+
+it("同名の変数があっても参照先のマップだけを更新する", () => {
+  const events = execute(
+    'use std::collections::BTreeMap;fn main(){let mut m=BTreeMap::new();m.insert(1,10);let v=m.get_mut(&1).unwrap();{let m=0;*v+=1;println!("{m}");}println!("{}",m[&1]);}',
+  );
+  const h = new History(events);
+  const first = events.find((e) => e.kind === "Output");
+  const maps = h.at(first.step).vars.filter((v) => v.name === "m");
+  expect(maps.map((v) => v.value)).toEqual([[1, 11], 0]);
 });

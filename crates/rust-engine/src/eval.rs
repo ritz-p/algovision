@@ -1028,7 +1028,8 @@ impl Machine<'_> {
             {
                 let inferred = self.number_type(e).map(scalars::IntType::name);
                 let width = hint.or(inferred.as_deref());
-                let left = int(self.eval_with_hint(&m.receiver, width)?, m.receiver.span())?;
+                let (receiver, receiver_shape) = self.eval_shaped_with_hint(&m.receiver, width)?;
+                let left = int(receiver, m.receiver.span())?;
                 let first = self.events.len();
                 let arg = if let Expr::Reference(r) = &m.args[0] {
                     &*r.expr
@@ -1036,10 +1037,7 @@ impl Machine<'_> {
                     &m.args[0]
                 };
                 let right = int(self.eval_with_hint(arg, width)?, arg.span())?;
-                if ident(&m.receiver).is_ok_and(|n| {
-                    self.variable(&n, s)
-                        .is_ok_and(|v| v.shape == Shape::Reference)
-                }) {
+                if receiver_shape == Shape::Reference {
                     if let Some(out) = shape {
                         *out = Shape::Reference
                     }

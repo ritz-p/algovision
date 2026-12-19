@@ -278,6 +278,9 @@ impl Machine<'_> {
                         },
                     }
                 } else {
+                    if let Some(name) = input::path(&p.path).strip_prefix("crate::") {
+                        return self.constant_types.get(name).copied();
+                    }
                     IntType::named(&p.path.segments.iter().rev().nth(1)?.ident.to_string())
                 }
             }

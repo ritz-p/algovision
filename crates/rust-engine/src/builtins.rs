@@ -42,6 +42,8 @@ impl Machine<'_> {
             if name == "PI" {
                 return Some(Value::Float(std::f64::consts::PI));
             }
+        } else if let Some(name) = input::path(p).strip_prefix("crate::") {
+            return self.constants.get(name).cloned();
         } else if matches!(
             input::path(p).as_str(),
             "std::f64::consts::PI" | "f64::consts::PI" | "core::f64::consts::PI"

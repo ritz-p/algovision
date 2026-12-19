@@ -267,3 +267,38 @@ fn append_through_ref() {
     )
     .is_err());
 }
+
+#[test]
+fn constructor_uses_definition_scope() {
+    check(
+        r#"const N:usize=2;struct S{x:usize}impl S{fn new()->Self{Self{x:N}}}fn main(){const N:usize=9;let s=S::new();println!("{} {}",s.x,N);}"#,
+        "2 9",
+    );
+}
+#[test]
+fn min_max_on_reference_expressions() {
+    check(
+        r#"fn main(){let a=vec![3];let n=4;let r=a.first().unwrap().min(&n);println!("{}",*r);let z=a.first().unwrap().max(&n);println!("{}",*z);}"#,
+        "34",
+    );
+}
+#[test]
+fn constants_in_char_ranges() {
+    check(
+        r#"const START:char='a';fn main(){for c in START..='c'{print!("{}",c);}let a=(START..'d').collect::<Vec<char>>();println!("{}",a[1]);}"#,
+        "abcb",
+    );
+}
+#[test]
+fn discarded_fields_do_not_extend_next_span() {
+    let events =
+        rust_engine::execute_with_input("fn main(){input!{_:usize,x:usize,_:usize}}", "99 7 55")
+            .unwrap_or_else(|e| panic!("{:?}", e.error));
+    assert_eq!(
+        events
+            .iter()
+            .filter_map(|e| e.input_span)
+            .collect::<Vec<_>>(),
+        [[3, 4]]
+    );
+}

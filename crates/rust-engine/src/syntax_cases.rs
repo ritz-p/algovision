@@ -22,7 +22,8 @@ impl Machine<'_> {
             return Ok(None);
         };
         if !matches!(unparen(start),Expr::Lit(l) if matches!(l.lit,syn::Lit::Char(_)))
-            && !ident(start).is_ok_and(|n| {
+            && !matches!(unparen(start),Expr::Path(p) if matches!(self.constant(&p.path),Some(Value::Character(_))))
+            && !ident(unparen(start)).is_ok_and(|n| {
                 self.variable(&n, start.span())
                     .is_ok_and(|v| matches!(v.value, Value::Character(_)))
             })

@@ -527,7 +527,7 @@ impl Machine<'_> {
                 Type::Reference(r) => &*r.elem,
                 other => other,
             };
-            if let Some(ty) = stdio::type_name(declared)
+            if let Some(ty) = scalars::binding_hint(declared)
                 .as_deref()
                 .and_then(scalars::IntType::named)
             {
@@ -636,7 +636,12 @@ impl Machine<'_> {
                     (value, change, fixed, layout)
                 }
             } else {
-                let (v, source) = self.initializer(e)?;
+                let expected = frame
+                    .integer_types
+                    .get(&name)
+                    .copied()
+                    .map(scalars::IntType::name);
+                let (v, source) = self.initializer_with_hint(e, expected.as_deref())?;
                 let (v, layout) = checked(kind(&p.ty)?, v, &source, e.span())?;
                 if !matches!(layout, Shape::Plain | Shape::Tuple(_)) {
                     if let Expr::Path(_) = unparen(e) {

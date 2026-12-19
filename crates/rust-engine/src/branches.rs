@@ -21,8 +21,20 @@ impl Machine<'_> {
         if m.args.len() != usize::from(op == "unwrap_or" || op == "ok_or") {
             return Err(err(s, "引数が正しくありません"));
         }
+        let inferred = self
+            .number_type(&m.receiver)
+            .or_else(|| {
+                if op == "unwrap_or" {
+                    self.number_type(m.args.first()?)
+                } else {
+                    None
+                }
+            })
+            .map(scalars::IntType::name);
         let payload = match op.as_str() {
-            "unwrap" | "unwrap_or" | "unwrap_or_default" | "ok" | "ok_or" => hint,
+            "unwrap" | "unwrap_or" | "unwrap_or_default" | "ok" | "ok_or" => {
+                hint.or(inferred.as_deref())
+            }
             _ => None,
         };
         let (v, kind) = self.eval_shaped_with_hint(&m.receiver, payload)?;
@@ -182,7 +194,7 @@ impl Machine<'_> {
             _ => return Err(err(s, "Option / Result のメソッドを確認してください")),
         };
         if let Some(arg) = m.args.first() {
-            let default = self.integer(arg)?;
+            let default = eval::int(self.eval_with_hint(arg, payload)?, arg.span())?;
             return Ok(Value::Int(value.unwrap_or(default)));
         }
         value
@@ -274,6 +286,7 @@ impl Machine<'_> {
         } else {
             self.eval_shaped(&m.expr)?
         };
+        let payload_type = self.number_type(&m.expr);
         for arm in &m.arms {
             let s = arm.pat.span();
             let mut bind = Vec::new();
@@ -435,6 +448,18 @@ impl Machine<'_> {
                 )?;
             }
             for ((name, mutable), x) in bind {
+                if let Some(ty) = payload_type {
+                    if matches!(
+                        subject,
+                        Value::Int(_) | Value::Optional(Some(_)) | Value::Outcome(Ok(_))
+                    ) {
+                        self.frames
+                            .last_mut()
+                            .unwrap()
+                            .integer_types
+                            .insert(name.clone(), ty);
+                    }
+                }
                 self.declare(
                     name,
                     Variable {

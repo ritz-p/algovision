@@ -120,3 +120,22 @@ fn parse_fallback_and_euclidean_width() {
     );
     assert!(execute("fn main(){let x=(-128i8).rem_euclid(-1);}").is_err());
 }
+
+#[test]
+fn widths_in_patterns_and_arguments() {
+    check(
+        r#"fn inc(n:u8)->u8{n.saturating_add(1)}
+ fn main(){
+ let a=match "255".parse::<u8>(){Ok(x)=>x.saturating_add(1),Err(_)=>0};
+ let b=1u8.saturating_add("256".parse().unwrap_or_default());
+ let c=3u8.checked_pow("4294967296".parse().unwrap_or(1)).unwrap();
+ let d=inc("256".parse().unwrap_or(254)).saturating_add(1);
+ let e="256".parse().unwrap_or(5u8);
+ let mut f:i8=1;
+ f="128".parse().unwrap_or(-1);
+ println!("{a} {b} {c} {d} {e} {}",f.count_ones());
+ if let Some(v)=Some(255u8){println!("{}",v.saturating_add(1));}
+ }"#,
+        "255 1 3 255 5 8\n255\n",
+    );
+}

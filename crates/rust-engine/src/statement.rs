@@ -562,7 +562,8 @@ impl Machine<'_> {
                 }
             }
         }
-        let (mut value, rhs_shape) = self.eval_shaped(right)?;
+        let expected = self.number_type(left).map(scalars::IntType::name);
+        let (mut value, rhs_shape) = self.eval_shaped_with_hint(right, expected.as_deref())?;
         if let Expr::Unary(u) = left {
             if let (syn::UnOp::Deref(_), Expr::MethodCall(m)) = (&u.op, &*u.expr) {
                 let (name, index) = self.entry_slot(m)?;

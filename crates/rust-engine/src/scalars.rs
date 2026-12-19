@@ -22,6 +22,9 @@ impl IntType {
         };
         Some(Self { bits, signed })
     }
+    pub(super) fn name(self) -> String {
+        format!("{}{}", if self.signed { 'i' } else { 'u' }, self.bits)
+    }
     fn limits(self) -> (i128, i128) {
         if self.bits == 128 {
             return (if self.signed { i128::MIN } else { 0 }, i128::MAX);
@@ -75,6 +78,22 @@ impl Machine<'_> {
                 self.number_type(c.args.first()?)
             }
             Expr::Cast(c) => IntType::named(&stdio::type_name(&c.ty)?),
+            Expr::Reference(r) => self.number_type(&r.expr),
+            Expr::Call(c) => {
+                let name = ident(&c.func).ok()?;
+                if matches!(name.as_str(), "Some" | "Ok") {
+                    return self.number_type(c.args.first()?);
+                }
+                let f = self
+                    .local_functions
+                    .resolve(&name, c.func.span())
+                    .or_else(|| self.functions.get(&name).copied())?;
+                if let syn::ReturnType::Type(_, t) = &f.sig.output {
+                    IntType::named(&binding_hint(t)?)
+                } else {
+                    None
+                }
+            }
             Expr::Index(i) => self.number_type(&i.expr),
             Expr::Paren(p) => self.number_type(&p.expr),
             Expr::Unary(u) => self.number_type(&u.expr),
@@ -86,9 +105,11 @@ impl Machine<'_> {
                 "count_ones" => IntType::named("u32"),
                 "saturating_sub" | "saturating_add" | "saturating_mul" | "checked_pow"
                 | "div_euclid" | "rem_euclid" | "abs" | "min" | "max" | "pow" | "unwrap"
-                | "unwrap_or" | "unwrap_or_default" | "ok" | "expect" | "clone" => {
-                    self.number_type(&m.receiver)
-                }
+                | "unwrap_or_default" | "ok" | "expect" | "clone" | "copied" | "cloned" | "get"
+                | "last" | "first" => self.number_type(&m.receiver),
+                "unwrap_or" => self
+                    .number_type(&m.receiver)
+                    .or_else(|| self.number_type(m.args.first()?)),
                 "parse" => IntType::named(&stdio::generic(m)?),
                 _ => None,
             },
@@ -191,16 +212,20 @@ impl Machine<'_> {
                 Value::Outcome(value.ok_or(0))
             }
             (_, n) if (n == 0 && matches!(op, "count_ones" | "is_negative" | "is_positive")) || (n == 1 && arithmetic) => {
-                let x = self.integer(recv)?;
-                let ty = self
-                    .number_type(recv)
-                    .or_else(|| if arithmetic {hint.and_then(IntType::named)}else{None})
-                    .unwrap_or(IntType { bits: 64, signed: x < 0 });
+                let expected=self.number_type(recv)
+                  .or_else(||if arithmetic{hint.and_then(IntType::named)}else{None})
+                  .or_else(||if arithmetic && op!="checked_pow" {self.number_type(m.args.first()?)}else{None});
+                let inferred=expected.map(IntType::name);
+                let x=eval::int(self.eval_with_hint(recv,inferred.as_deref())?,recv.span())?;
+                let ty=expected.unwrap_or(IntType{bits:64,signed:x<0});
                 let (lo, hi) = ty.limits();
                 if !(lo..=hi).contains(&x) {
                     return Err(err(s, "整数型の範囲外です"));
                 }
-                let y = if m.args.is_empty() { 0 } else { self.integer(&m.args[0])? };
+                let y=if let Some(arg)=m.args.first(){
+ let expected=if op=="checked_pow"{Some("u32")}else{inferred.as_deref()};
+ eval::int(self.eval_with_hint(arg,expected)?,arg.span())?
+}else{0};
                 if op != "checked_pow" && !(lo..=hi).contains(&y) {
                     return Err(err(s, "整数型の範囲外です"));
                 }

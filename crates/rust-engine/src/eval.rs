@@ -990,7 +990,10 @@ impl Machine<'_> {
                 if c.args.len() != 1 {
                     return Err(err(s, "整数の引数が必要です"));
                 }
-                let (value, kind) = self.initializer(&c.args[0])?;
+                let (value, kind) = self.initializer_with_hint(
+                    &c.args[0],
+                    hint.filter(|h| scalars::IntType::named(h).is_some()),
+                )?;
                 if ident(&c.func)? == "Some" {
                     if let Value::Character(ch) = value {
                         if let Some(out) = shape {

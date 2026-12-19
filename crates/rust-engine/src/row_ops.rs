@@ -58,6 +58,19 @@ impl Machine<'_> {
         if v.fixed {
             return Err(err(s, "固定長配列の行は追加できません"));
         }
+        if let Value::Matrix { data, cols } = &v.value {
+            let kind = match v.shape {
+                Shape::Chars => RowKind::Chars,
+                Shape::Bools => RowKind::Bools,
+                Shape::Plain => RowKind::Numbers,
+                _ => return Err(err(s, "行の要素型が一致しません")),
+            };
+            if *cols == 0 || data.len() / cols >= MAX_ARRAY || data.len() + row.len() > cap {
+                return Err(err(s, "行数または要素数が上限を超えました"));
+            }
+            v.shape = Shape::Segments(kind, (0..=data.len() / cols).map(|i| i * cols).collect());
+            v.value = Value::Array(data.clone());
+        }
         if v.shape == Shape::Plain && matches!(&v.value,Value::Array(a) if a.is_empty()) {
             v.shape = Shape::Segments(next, vec![0]);
         }
@@ -314,30 +327,42 @@ impl Machine<'_> {
         Ok(Some(result))
     }
     pub(super) fn sort_rows(&mut self, name: &str, s: Span) -> Result<()> {
+        if self.profile.is_none() {
+            self.capture_row(name);
+        }
+        let mut cells = std::mem::take(&mut self.pending.cells);
         let v = self.writable(name, s)?;
-        match (&mut v.shape, &mut v.value) {
-            (Shape::Segments(kind, off), Value::Array(data))
-                if !matches!(kind, RowKind::Weighted) =>
-            {
-                let mut rows = off
-                    .windows(2)
-                    .map(|r| data[r[0]..r[1]].to_vec())
-                    .collect::<Vec<_>>();
-                rows.sort();
-                data.clear();
-                for (i, row) in rows.into_iter().enumerate() {
-                    data.extend(row);
-                    off[i + 1] = data.len();
-                }
+        let (data, mut ranges, mut offsets) = match (&mut v.shape, &mut v.value) {
+            (Shape::Segments(k, off), Value::Array(data)) if *k != RowKind::Weighted => {
+                let ranges = off.windows(2).map(|r| r[0]..r[1]).collect::<Vec<_>>();
+                (data, ranges, Some(off))
             }
-            (Shape::Plain | Shape::Chars | Shape::Bools, Value::Matrix { data, cols }) => {
-                let mut rows = data.chunks(*cols).collect::<Vec<_>>();
-                rows.sort();
-                *data = rows.concat();
+            (Shape::Plain | Shape::Chars | Shape::Bools, Value::Matrix { data, cols })
+                if *cols > 0 =>
+            {
+                let ranges = (0..data.len())
+                    .step_by(*cols)
+                    .map(|start| start..start + *cols)
+                    .collect::<Vec<_>>();
+                (data, ranges, None)
             }
             _ => return Err(err(s, "行のソートに対応していない型です")),
+        };
+        ranges.sort_by(|a, b| data[a.clone()].cmp(&data[b.clone()]));
+        let mut sorted = Vec::with_capacity(data.len());
+        let mut origins = Vec::with_capacity(cells.len());
+        for (i, row) in ranges.into_iter().enumerate() {
+            sorted.extend_from_slice(&data[row.clone()]);
+            if !cells.is_empty() {
+                origins.extend(cells[row].iter_mut().map(std::mem::take))
+            }
+            if let Some(off) = &mut offsets {
+                off[i + 1] = sorted.len();
+            }
         }
+        *data = sorted;
         let value = v.value.clone();
+        self.pending.cells = origins;
         self.emit(
             s,
             Action::VariableChanged {

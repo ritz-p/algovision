@@ -443,6 +443,9 @@ impl Machine<'_> {
             self.leave_binding(b.block.brace_token.span.close())?;
             let inputs = std::mem::replace(&mut self.pending, outer);
             self.merge_inputs(&inputs);
+            if matches!(v, Value::Array(_) | Value::Matrix { .. }) {
+                self.pending.cells = inputs.cells;
+            }
             return Ok(v);
         }
         if let Expr::Call(c) = e {
@@ -1179,6 +1182,11 @@ impl Machine<'_> {
                     | Shape::OrderedMap
                     | Shape::Set
                     | Shape::Heap
+                    | Shape::MinPairs
+                    | Shape::MinScalar
+                    | Shape::FirstReverse
+                    | Shape::MinChars
+                    | Shape::MinRefChars
                     | Shape::Tuple(_)
                     | Shape::OrderedSet(_)
                     | Shape::TupleDeque(_)

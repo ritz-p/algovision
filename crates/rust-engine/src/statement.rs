@@ -169,7 +169,7 @@ impl Machine<'_> {
             let ty = &c.ty;
             let pat = Pat::Type(syn::parse_quote_spanned!(c.span()=>#id:#ty));
             let (name, value) = self.prepare_local(&pat, &c.expr, c.span())?;
-            self.declare(name.clone(), value, c.span())?;
+            self.bind_local(name.clone(), value, c.span())?;
             // A nested fn sees block items but cannot capture the caller's locals.
             let scope =
                 stmts[0].span().byte_range().start..stmts.last().unwrap().span().byte_range().end;

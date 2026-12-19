@@ -302,3 +302,22 @@ fn discarded_fields_do_not_extend_next_span() {
         [[3, 4]]
     );
 }
+
+#[test]
+fn local_constant_shadows_parameter() {
+    check(
+        r#"fn f(n:usize)->usize{const n:usize=3;n}fn main(){println!("{}",f(9));}"#,
+        "3",
+    );
+}
+#[test]
+fn cube_equality_respects_inner_dimensions() {
+    check(
+        r#"fn main(){let a=vec![vec![vec![true;2];1];0];let b=vec![vec![vec![true;1];2];0];println!("{}",a==b);}"#,
+        "true",
+    );
+    check(
+        r#"fn main(){let a=vec![vec![vec![1;2];1];1];let b=vec![vec![vec![1;1];2];1];println!("{} {} {}",a==b,a!=b,a==a);}"#,
+        "false true true",
+    );
+}

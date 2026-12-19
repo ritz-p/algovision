@@ -6,7 +6,11 @@ import {
   resume,
   remember,
 } from "../src/playback/dataPoint";
-import { entries, neighbors } from "../src/visualization/CollectionView";
+import {
+  entries,
+  neighbors,
+  scalarCollection,
+} from "../src/visualization/CollectionView";
 function trace(items) {
   return items.map((e, i) => ({
     scope: 1,
@@ -71,4 +75,21 @@ describe("データブレークポイント", () => {
       outgoing: [2],
     });
   });
+});
+
+it("タプル集合を整数集合の表示に変換しない", () => {
+  expect(scalarCollection("BTreeSet", "BTreeSet<(int,int)>")).toBe(false);
+  expect(scalarCollection("BTreeSet", "BTreeSet")).toBe(true);
+});
+it("同じ配列が多数回更新されても変更元と変更先を区別する", () => {
+  const events = trace([
+    { kind: "ArrayCreated", value: Array(20000).fill(0) },
+    ...Array.from({ length: 2000 }, (_, i) => ({
+      kind: "ArrayWrite",
+      index: i % 2,
+      value: i,
+    })),
+  ]);
+  expect(changes({ events }, parseCell("a[1]"))).toHaveLength(1000);
+  expect(events[0].value[1]).toBe(0);
 });

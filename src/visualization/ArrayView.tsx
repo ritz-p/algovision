@@ -1,4 +1,4 @@
-import { CollectionView, neighbors } from "./CollectionView";
+import { CollectionView, neighbors, scalarCollection } from "./CollectionView";
 import { Lineage } from "./Lineage";
 import { scratch } from "../samples";
 import { Viewport } from "./Viewport";
@@ -457,11 +457,19 @@ function InputRows({ v, event }: ViewProps) {
 function Drawing(props: ViewProps) {
   if (
     (props.mode === "cells" || props.mode === "record") &&
-    ["HashSet", "BTreeSet", "HashMap", "BTreeMap"].includes(
-      props.info.kind || props.v.type,
-    )
+    scalarCollection(props.info.kind, props.v.type)
   )
-    return <CollectionView key={props.v.name} {...props} />;
+    return (
+      <CollectionView
+        key={props.v.name}
+        {...props}
+        inspect={(index) =>
+          useSession
+            .getState()
+            .inspectHistory({ name: props.v.name, scope: props.v.scope, index })
+        }
+      />
+    );
   if (props.v.rowOffsets && props.mode === "cells")
     return <InputRows key={props.v.name} {...props} />;
   switch (props.mode) {

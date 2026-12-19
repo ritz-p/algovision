@@ -468,29 +468,12 @@ impl Machine<'_> {
         dst.value = value.clone();
         self.emit(s, Action::VariableChanged { name, value })
     }
-    pub(super) fn transfer_argument(
-        &mut self,
-        e: &Expr,
-        value: &Value,
-        layout: &Shape,
-    ) -> Result<()> {
-        if !matches!(
-            value,
-            Value::Array(_) | Value::Matrix { .. } | Value::Text(_) | Value::Composite(_)
-        ) || matches!(
-            layout,
-            Shape::Tuple(_)
-                | Shape::RefTuple(_)
-                | Shape::Reference
-                | Shape::DoubleRef
-                | Shape::SharedChars
-        ) || layout.borrowed_option()
-            || !matches!(unparen(e), Expr::Path(_))
-        {
+    pub(super) fn transfer_argument(&mut self, e: &Expr, copy_fixed: bool) -> Result<()> {
+        if !matches!(unparen(e), Expr::Path(_)) {
             return Ok(());
         }
         let src = ident(unparen(e))?;
-        if self.variable(&src, e.span())?.fixed {
+        if copy_fixed && self.variable(&src, e.span())?.fixed {
             return Ok(());
         }
         let owner = self.frames[self.base..]
@@ -699,7 +682,10 @@ impl Machine<'_> {
             } else {
                 let (v, source) = self.initializer(e)?;
                 let (v, layout) = checked(kind(&p.ty)?, v, &source, e.span())?;
-                self.transfer_argument(e, &v, &layout)?;
+                // Plain arrays in existing lessons use copy-on-call semantics.
+                if !matches!(layout, Shape::Plain | Shape::Tuple(_)) {
+                    self.transfer_argument(e, false)?;
+                }
                 (v, mutable, false, layout)
             };
             let data = std::mem::take(&mut self.pending);
@@ -729,6 +715,9 @@ impl Machine<'_> {
                 .checked_sub(cost(&value))
                 .ok_or_else(|| err(s, "引数の記録上限に達しました"))?;
             args.push((name.clone(), value.clone()));
+            frame
+                .binding_positions
+                .insert(name.clone(), p.pat.span().byte_range().start);
             frame.vars.insert(
                 name,
                 Variable {

@@ -283,3 +283,15 @@ fn empty_queue_cloned_defaults() {
         "[]\nx\n[]\n",
     );
 }
+
+#[test]
+fn parameter_shadows_outer_function_during_capture() {
+    check(
+        r#"fn main(){
+        fn x()->i64{0}
+        fn run(x:i64){let f=||x+1;println!("{}",f());}
+        run(2);
+    }"#,
+        "3\n",
+    );
+}

@@ -253,7 +253,20 @@ impl Machine<'_> {
             available = available
                 .checked_sub(calls::cost(&value))
                 .ok_or_else(|| err(s, "引数の記録上限です"))?;
-            self.transfer_argument(a, &value, &shape)?;
+            if matches!(
+                value,
+                Value::Array(_) | Value::Matrix { .. } | Value::Text(_) | Value::Composite(_)
+            ) && !matches!(
+                shape,
+                Shape::Tuple(_)
+                    | Shape::RefTuple(_)
+                    | Shape::Reference
+                    | Shape::DoubleRef
+                    | Shape::SharedChars
+            ) && !shape.borrowed_option()
+            {
+                self.transfer_argument(a, true)?;
+            }
             sources.push(self.closure_argument(
                 &shape,
                 &value,
@@ -287,6 +300,9 @@ impl Machine<'_> {
                 .ok_or_else(|| err(s, "引数の記録上限です"))?;
             sources.push(self.closure_argument(&v.shape, &v.value, true, s)?);
             args.push((name.clone(), v.value.clone()));
+            frame
+                .binding_positions
+                .insert(name.clone(), expr.span().byte_range().start);
             frame.vars.insert(name.clone(), v.clone());
         }
         let caller_base = std::mem::replace(&mut self.base, self.frames.len());

@@ -133,6 +133,7 @@ struct Frame {
     error_types: HashMap<String, scalars::IntType>,
     return_error: Option<scalars::IntType>,
     expected_error: Option<scalars::IntType>,
+    map_return: Option<Span>,
     return_type: Option<scalars::IntType>,
     return_tuple: Option<Vec<Option<scalars::IntType>>>,
     branch_types: HashMap<std::ops::Range<usize>, scalars::IntType>,
@@ -268,7 +269,10 @@ impl Machine<'_> {
                 if self.profile.is_none() || matches!(a, Action::ArrayWrite { .. }) =>
             {
                 self.variable(name, s).is_ok_and(|v| {
-                    matches!(v.shape, Shape::Chars | Shape::Segments(RowKind::Chars, _))
+                    matches!(
+                        v.shape,
+                        Shape::Chars | Shape::RefCharItems | Shape::Segments(RowKind::Chars, _)
+                    )
                 })
             }
             _ => false,

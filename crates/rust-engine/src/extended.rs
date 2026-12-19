@@ -606,7 +606,18 @@ impl Machine<'_> {
                     }
                     inner = &adaptor.receiver;
                 }
-                if matches!(inner,Expr::MethodCall(c) if matches!(c.method.to_string().as_str(),"map"|"filter"|"filter_map"|"take_while"|"skip_while"))
+                let mut root = inner;
+                loop {
+                    match root {
+                        Expr::Paren(p) => root = &p.expr,
+                        Expr::MethodCall(c) if c.method == "rev" || c.method == "into_iter" => {
+                            root = &c.receiver
+                        }
+                        _ => break,
+                    }
+                }
+                if matches!(root, Expr::Range(_))
+                    || matches!(inner,Expr::MethodCall(c) if matches!(c.method.to_string().as_str(),"map"|"filter"|"filter_map"|"take_while"|"skip_while"))
                 {
                     counts.push((stages.len(), &stage.args[0]));
                     stages.push((stage.method.to_string(), None, false, 0));
@@ -710,7 +721,7 @@ impl Machine<'_> {
                 reverse = true
             }
         }
-        let range = if matches!(sequence,Expr::MethodCall(c) if c.method=="chars"&&c.args.is_empty())
+        let mut range = if matches!(sequence,Expr::MethodCall(c) if c.method=="chars"&&c.args.is_empty())
         {
             let Expr::MethodCall(c) = sequence else {
                 unreachable!()
@@ -723,13 +734,10 @@ impl Machine<'_> {
             if reverse {
                 data.reverse()
             }
-            Some((data, self.pending.clone()))
+            let it: Box<dyn Iterator<Item = i128>> = Box::new(data.into_iter());
+            Some((it, self.pending.clone()))
         } else if let Some(it) = self.integer_range(source)? {
-            let data: Vec<_> = it.take(self.array_limit() + 1).collect();
-            if data.len() > self.array_limit() {
-                return Err(err(s, "反復範囲の上限を超えました"));
-            }
-            Some((data, self.pending.clone()))
+            Some((it, self.pending.clone()))
         } else {
             None
         };
@@ -756,8 +764,8 @@ impl Machine<'_> {
                 ));
             }
             (String::new(), (0..p.len()).collect(), false)
-        } else if let Some((r, _)) = &range {
-            (String::new(), (0..r.len()).collect(), false)
+        } else if range.is_some() {
+            (String::new(), Vec::new(), false)
         } else if let Some(rows) = matrix {
             rows
         } else {
@@ -851,14 +859,34 @@ impl Machine<'_> {
         if let Some((f, _, _)) = consumer {
             self.emit(f.span(), Action::LoopStarted { depth: 1 })?
         }
-        'pipeline: for i in indices {
+        let mut indices = indices.into_iter();
+        let mut consumed = 0;
+        'pipeline: loop {
             if stages
                 .iter()
                 .any(|(op, _, _, remaining)| op == "take" && *remaining == 0)
             {
                 break;
             }
+            // Fetch only after checking take(0). Large ranges never allocate an index vector.
             self.pending = Inputs::default();
+            let (i, next) = if let Some((values, inputs)) = &mut range {
+                let Some(x) = values.next() else {
+                    break;
+                };
+                // A skip stage can discard input without emitting any events.
+                if consumed >= self.array_limit() {
+                    return Err(err(s, "反復範囲の上限を超えました"));
+                }
+                consumed += 1;
+                self.pending = inputs.clone();
+                (0, Some(x))
+            } else {
+                let Some(i) = indices.next() else {
+                    break;
+                };
+                (i, None)
+            };
             let mut pair = pairs
                 .as_ref()
                 .map(|p| self.pair_read(p, i, s))
@@ -875,9 +903,8 @@ impl Machine<'_> {
             let mut item_type = self.number_type(source);
             let mut typed_item = typed;
             let mut compound_item = compound;
-            let mut x = if let Some((values, inputs)) = &range {
-                self.pending = inputs.clone();
-                values[i]
+            let mut x = if let Some(x) = next {
+                x
             } else if pair.is_some() || tuple || compound {
                 0
             } else if let Value::Matrix { data, .. } = &self.variable(&name, s)?.value {
@@ -945,6 +972,10 @@ impl Machine<'_> {
                         &mut frame.return_type,
                         output_hint.and_then(scalars::IntType::named),
                     );
+                    let map_return = std::mem::replace(
+                        &mut frame.map_return,
+                        matches!(op.as_str(), "map" | "filter_map").then(|| b.span()),
+                    );
                     let tuple = frame.return_tuple.take();
                     let error = frame.return_error.take();
                     let guard = self.guard;
@@ -959,19 +990,13 @@ impl Machine<'_> {
                     self.guard = guard;
                     let frame = &mut self.frames[self.base];
                     frame.return_type = ret;
+                    frame.map_return = map_return;
                     frame.return_tuple = tuple;
                     frame.return_error = error;
                     v.ok_or_else(|| err(s, "クロージャに戻り値が必要です"))?
                 } else if matches!(op.as_str(), "map" | "filter_map") {
                     let (value, mut kind) = self.eval_shaped_with_hint(&c.body, output_hint)?;
-                    // Numeric reads normally copy. Returning the binding itself keeps its reference.
-                    if matches!(&*c.body, Expr::Path(_))
-                        && ident(&c.body)
-                            .and_then(|name| self.variable(&name, c.body.span()))
-                            .is_ok_and(|v| v.shape == Shape::Reference)
-                    {
-                        kind = Shape::Reference;
-                    }
+                    self.preserve_mapped_binding(&c.body, &mut kind);
                     (value, kind)
                 } else {
                     (self.eval_with_hint(&c.body, output_hint)?, Shape::Plain)

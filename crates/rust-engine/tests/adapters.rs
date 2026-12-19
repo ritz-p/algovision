@@ -244,3 +244,38 @@ fn mapped_width_survives_closure_scope() {
         "255",
     );
 }
+
+#[test]
+fn block_map_can_return_a_reference() {
+    check(
+        r#"let a=vec![255u8];for x in a.iter().map(|x| {x}).unique(){print!("{}",(*x).saturating_add(1));}"#,
+        "255",
+    );
+    check(
+        r#"let a=vec![1];for x in a.iter().map(|x| {return x;}).sorted(){print!("{}",*x);}"#,
+        "1",
+    );
+}
+#[test]
+fn short_circuit_large_ranges() {
+    assert!(
+        execute("fn main(){let a=(0..1_000_000).skip(999_999).take(1).collect_vec();}").is_err()
+    );
+    check(
+        r#"let a=(0..1_000_000).map(|x|x).take(1).collect_vec();print!("{:?}",a);"#,
+        "[0]",
+    );
+    check(
+        r#"let a=(0..1_000_000).take(2).map(|x|x+1).collect_vec();print!("{:?}",a);"#,
+        "[1, 2]",
+    );
+    check(
+        r#"let a=(0..1_000_000).rev().take_while(|x|*x>999997).collect_vec();print!("{:?}",a);"#,
+        "[999999, 999998]",
+    );
+    check(
+        r#"let mut n=0;let a=(0..1_000_000).map(|x|{n+=1;x}).take(0).collect_vec();print!("{}",n);"#,
+        "0",
+    );
+    assert!(execute("fn main(){let a=(0..1_000_000).map(|x|x).collect_vec();}").is_err());
+}

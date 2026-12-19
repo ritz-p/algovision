@@ -249,25 +249,30 @@ impl Machine<'_> {
                             if let Pat::Tuple(pattern) = &t.elems[0] {
                                 let (value, kind) = self.initializer(&init.expr)?;
                                 if matches!(value, Value::Composite(_)) {
+                                    let peek = matches!(&*init.expr,Expr::MethodCall(u) if matches!(&*u.receiver,Expr::MethodCall(pop) if pop.method=="peek"));
                                     let borrowed = matches!(&*init.expr,Expr::MethodCall(u) if matches!(&*u.receiver,Expr::MethodCall(pop) if ident(&pop.receiver).is_ok_and(|n|self.variable(&n,s).is_ok_and(|v|v.shape==Shape::MinRefChars))));
-                                    if borrowed && pattern.elems.len() == 2 {
+                                    if (peek || borrowed) && pattern.elems.len() == 2 {
                                         let Value::Composite(c) = value else {
                                             unreachable!()
                                         };
                                         for (i, (p, v)) in
                                             pattern.elems.iter().zip(c.items).enumerate()
                                         {
-                                            self.bind_composite(p, v, i == 0, true)?;
+                                            self.bind_composite(p, v, peek || i == 0, true)?;
                                         }
                                     } else {
                                         self.bind_composite(&t.elems[0], value, false, true)?;
                                     }
                                     continue;
                                 }
-                                let (Value::Array(pair), Shape::Tuple(2)) = (value, kind) else {
+                                let (
+                                    Value::Array(pair),
+                                    kind @ (Shape::Tuple(2) | Shape::RefTuple(2)),
+                                ) = (value, kind)
+                                else {
                                     return Err(err(s, "Reverse((d,u)) が必要です"));
                                 };
-                                self.unpack(pattern, &pair)?;
+                                self.unpack_items(pattern, &pair, kind == Shape::RefTuple(2))?;
                                 continue;
                             }
                         }

@@ -206,3 +206,23 @@ fn append_rectangular_and_sort_origins() {
         Some(1)
     );
 }
+
+#[test]
+fn copying_a_row_preserves_only_its_own_cell_origins() {
+    for op in ["clone", "to_vec"] {
+        let events=execute(&format!("fn main(){{let mut rows=vec![];rows.push(vec![8]);rows.push(vec![1,2]);let copy=rows[1].{op}();}}")).unwrap();
+        let copy = events
+            .iter()
+            .find(|e| matches!(&e.action,Action::ArrayCreated{name,..} if name=="copy"))
+            .unwrap();
+        let cells = &copy.flow.as_ref().unwrap().data.cells;
+        assert_eq!(
+            cells
+                .iter()
+                .map(|c| c.iter().map(|v| v.index).collect::<Vec<_>>())
+                .collect::<Vec<_>>(),
+            [vec![Some(1)], vec![Some(2)]],
+            "{op}"
+        );
+    }
+}

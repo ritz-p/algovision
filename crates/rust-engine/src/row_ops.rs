@@ -223,14 +223,13 @@ impl Machine<'_> {
         let Value::Array(mut data) = self.read_segment(&name, i, s)? else {
             return Ok(None);
         };
-        if self.profile.is_none()
-            && !matches!(op.as_str(), "clone" | "to_vec" | "is_empty" | "contains")
-        {
+        // tuple_row already captured rectangular copies. Segmented copies need
+        // just this row's writer indices, even if the aggregate inputs were capped.
+        let rectangular_copy = matches!(op.as_str(), "clone" | "to_vec")
+            && matches!(self.variable(&name, s)?.value, Value::Matrix { .. });
+        if self.profile.is_none() && op != "contains" && !rectangular_copy {
             let (range, _) = self.row_bounds(&name, i, s)?;
-            self.capture_row(&name);
-            if let Some(cells) = self.pending.cells.get(range) {
-                self.pending.cells = cells.to_vec();
-            }
+            self.capture_row_range(&name, range);
         }
         let cell = |v: Value| match (&kind, v) {
             (Shape::Chars, Value::Character(c)) => Ok(c as i128),
@@ -246,7 +245,6 @@ impl Machine<'_> {
                 }
                 return Ok(Some(Value::Array(data)));
             }
-
             ("contains", 1) => {
                 let arg = composite::inner(&call.args[0]);
                 let hint = self.element_hint(&name, arg);

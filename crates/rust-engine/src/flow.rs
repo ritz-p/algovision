@@ -107,6 +107,15 @@ impl Machine<'_> {
             self.pending.cells = w.cells.iter().map(|&origin| vec![origin]).collect();
         }
     }
+    pub(super) fn capture_row_range(&mut self, name: &str, range: std::ops::Range<usize>) {
+        self.pending.cells = self
+            .writers(name)
+            .and_then(|w| w.cells.get(range))
+            .unwrap_or_default()
+            .iter()
+            .map(|&origin| vec![origin])
+            .collect();
+    }
     // Isolate the address even if this expression already used the same
     // variable. Restore the enclosing inputs before emitting the read itself.
     pub fn address_inputs<T>(

@@ -452,3 +452,11 @@ fn main() {
 - 整数のマップは `let count = map.entry(key).or_insert(0); *count += 1;` に対応します。配列への `get_mut(&key).unwrap().push(x)`、`entry` 経由の配列への追加・集合への挿入も扱います。
 - 整数の `BTreeMap` で `let mut it = m.range(lo..hi);` とすると、範囲内の要素を保存し、`next()` と `next_back()` で両端から消費します。配列を値とするマップの `range_mut` では行の読み出しに対応します。行の書き戻しと借用検査には未対応です。
 - `BinaryHeap` は整数の `Reverse(x)`、ペア全体を昇順にする `Reverse((d, i))`、同じ距離なら大きい添字から取り出す `(Reverse(d), i)` に対応します。文字と添字のペアは `let Reverse((c, i)) = heap.pop().unwrap();` で取り出せます。
+
+### 入力・式・関連関数
+
+- `input! { _: usize, (a, mut b): (usize, usize) }` のように、読み捨てとタプル束縛を併用できます。
+- `String` の `+= &str`、文字の範囲と大小変換、`char::from_digit`、整数の `from_str_radix` に対応します。変換失敗時は Option / Result で判定できます。ParseIntError の詳細は保持しません。
+- 整数範囲の `step_by` と `for i in 1..`、二分探索の `unwrap_or_else`、参照同士の min / max、同じ大きさの行列を受け取る再代入に対応します。終端を省略した場合もステップ上限が適用されます。
+- 関数内の単純な定数と、末尾に値を置くブロックを扱えます。ブロック式を途中で抜ける制御移動は未対応です。
+- 通常の impl の関連関数は関数呼び出しに変換します。構造体を返す場合は `let u = UnionFind::new(n);` の形で呼び出します。コンストラクタ内の単純な let・for と、末尾の Self または型名による構造体リテラルに対応します。トレイト、ジェネリックな impl、任意の借用検査は対象外です。

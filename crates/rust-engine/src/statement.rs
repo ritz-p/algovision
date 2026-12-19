@@ -70,6 +70,35 @@ impl Machine<'_> {
         } else {
             None
         };
+        // Constructor expansion emits typed temporaries. A shared scalar
+        // argument is evaluated once and retains its dereferenceable shape.
+        if let (Pat::Type(t), Expr::Reference(r)) = (pat, expr) {
+            if let syn::Type::Reference(ty) = &*t.ty {
+                if ty.mutability.is_none() && r.mutability.is_none() {
+                    if let Ok(
+                        k @ (calls::Kind::Int
+                        | calls::Kind::UnsignedWide
+                        | calls::Kind::Float
+                        | calls::Kind::Character
+                        | calls::Kind::Bool),
+                    ) = calls::kind(&ty.elem)
+                    {
+                        let (value, actual) =
+                            self.eval_shaped_with_hint(&r.expr, hint.as_deref())?;
+                        let (value, _) = calls::checked(k, value, &actual, s)?;
+                        return Ok((
+                            name,
+                            Variable {
+                                value,
+                                shape: Shape::Reference,
+                                mutable,
+                                fixed: true,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
         let (value, mut shape) = match pat {
             Pat::Type(t) if matches!(&*t.ty, syn::Type::Tuple(_)) => {
                 self.local_tuple(expr, scalars::tuple_annotation(&t.ty).as_deref())?
@@ -164,8 +193,30 @@ impl Machine<'_> {
         self.statements(&b.stmts, tail)
     }
     pub(super) fn statements(&mut self, stmts: &[Stmt], tail: bool) -> Result<()> {
+        for c in local_constants(stmts)? {
+            let id = &c.ident;
+            let ty = &c.ty;
+            let pat = Pat::Type(syn::parse_quote_spanned!(c.span()=>#id:#ty));
+            let (name, value) = self.prepare_local(&pat, &c.expr, c.span())?;
+            self.bind_local(name.clone(), value, c.span())?;
+            // A nested fn sees block items but cannot capture the caller's locals.
+            let scope =
+                stmts[0].span().byte_range().start..stmts.last().unwrap().span().byte_range().end;
+            self.frames
+                .last_mut()
+                .unwrap()
+                .constant_scopes
+                .insert(name.clone(), scope);
+            if let Some(kind) = scalars::declared_integer(ty) {
+                self.frames
+                    .last_mut()
+                    .unwrap()
+                    .integer_types
+                    .insert(name, kind);
+            }
+        }
         for (index, stmt) in stmts.iter().enumerate() {
-            if matches!(stmt, Stmt::Item(syn::Item::Fn(_)))
+            if matches!(stmt, Stmt::Item(syn::Item::Fn(_) | syn::Item::Const(_)))
                 || matches!(stmt,Stmt::Item(syn::Item::Use(u)) if input::allowed(&u.tree))
             {
                 continue;
@@ -466,26 +517,10 @@ impl Machine<'_> {
                 }
             }
             Expr::ForLoop(f) => {
-                let Expr::Range(range) = &*f.expr else {
-                    return self.iterate(f);
-                };
-                let (Some(from), Some(to)) = (&range.start, &range.end) else {
-                    return Err(err(s, "範囲の始点と終点が必要です"));
-                };
-                self.pending = flow::expression(&f.expr);
-                let first = self.integer(from)?;
-                let end = self.integer(to)?
-                    + i128::from(matches!(range.limits, syn::RangeLimits::Closed(_)));
-                self.emit(s, Action::LoopStarted { depth: 1 })?;
-                let range_inputs = self.pending.clone();
-                for i in first..end {
-                    self.pending = range_inputs.clone();
-                    self.emit(s, Action::LoopIteration)?;
-                    self.scoped(&f.body, Some((&f.pat, i, None)), false)?;
-                    if self.end_iteration() {
-                        break;
-                    }
+                if matches!(&*f.expr, Expr::Range(_)) {
+                    self.pending = flow::expression(&f.expr);
                 }
+                return self.iterate(f);
             }
             Expr::While(w) if matches!(&*w.cond, Expr::Let(_)) => {
                 let (pat, call) = super::containers::queue_loop(w).ok_or_else(|| {
@@ -775,11 +810,53 @@ impl Machine<'_> {
                 }
             }
         }
+        if matches!(op, Some(BinOp::AddAssign(_))) {
+            let (target, deref) = match left {
+                Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => (&*u.expr, true),
+                _ => (left, false),
+            };
+            if let Ok(name) = ident(target) {
+                if deref == self.reference_param(&name)
+                    && matches!(self.variable(&name, s)?.value, Value::Text(_))
+                {
+                    let rhs = if let Expr::Reference(r) = right {
+                        &*r.expr
+                    } else {
+                        right
+                    };
+                    let suffix = self.text_value(rhs)?;
+                    self.note(&name, None);
+                    let Value::Text(mut t) = self.variable(&name, s)?.value.clone() else {
+                        unreachable!()
+                    };
+                    t.push_str(&suffix);
+                    let value = self.checked_text(t, s)?;
+                    let dst = if deref {
+                        self.writable(&name, s)?
+                    } else {
+                        self.writable_binding(&name, s)?
+                    };
+                    dst.value = value.clone();
+                    return self.emit(s, Action::VariableChanged { name, value });
+                }
+            }
+        }
         let expected = self.number_type(left).map(scalars::IntType::name);
         let error = self.error_type(left);
         let prev = std::mem::replace(&mut self.frames[self.base].expected_error, error);
         let (mut value, rhs_shape) = self.eval_shaped_with_hint(right, expected.as_deref())?;
         self.frames[self.base].expected_error = prev;
+        if op.is_none() {
+            if let Ok(n) = ident(left) {
+                if let Some(frame) = self.frames[self.base..]
+                    .iter_mut()
+                    .rev()
+                    .find(|f| f.vars.contains_key(&n))
+                {
+                    frame.moved.remove(&n);
+                }
+            }
+        }
         if let Expr::Unary(u) = left {
             if let (syn::UnOp::Deref(_), Expr::MethodCall(m)) = (&u.op, &*u.expr) {
                 let (name, index) = self.entry_slot(m)?;
@@ -971,12 +1048,32 @@ impl Machine<'_> {
             if self.is_shared_slice(&name) != (rhs_shape == Shape::SharedChars) {
                 return Err(err(s, "文字の共有スライスと所有する配列は区別してください"));
             }
-            let rhs_shape = if rhs_shape == Shape::SharedChars {
+            let mut rhs_shape = if rhs_shape == Shape::SharedChars {
                 Shape::Chars
             } else {
                 rhs_shape
             };
             let var = self.writable_binding(&name, s)?;
+            if let (
+                Value::Matrix { cols, data: old },
+                Value::Array(data),
+                Shape::Segments(k, offsets),
+            ) = (&var.value, &value, &rhs_shape)
+            {
+                if data.len() == old.len() && offsets.windows(2).all(|w| w[1] - w[0] == *cols) {
+                    let kind = match k {
+                        RowKind::Numbers => Shape::Plain,
+                        RowKind::Chars => Shape::Chars,
+                        RowKind::Bools => Shape::Bools,
+                        _ => return Err(err(s, "行の型が異なります")),
+                    };
+                    let Value::Array(data) = value else {
+                        unreachable!()
+                    };
+                    value = Value::Matrix { data, cols: *cols };
+                    rhs_shape = kind;
+                }
+            }
             match (&var.shape, &rhs_shape) {
                 (Shape::TupleVec(w), Shape::TupleVec(other)) if w == other => (),
                 (Shape::TupleVec(_), Shape::Plain) if matches!(&value,Value::Array(a) if a.is_empty()) =>
@@ -1102,8 +1199,12 @@ impl Machine<'_> {
                     return Err(err(s, "固定長配列の長さを変更できません"));
                 }
             }
-            if matches!(value, Value::Matrix { .. }) {
-                return Err(err(s, "未対応: 二次元配列全体への代入"));
+            if let Value::Matrix { data, cols } = &value {
+                if var.shape != rhs_shape
+                    || !matches!(&var.value,Value::Matrix{data:old,cols:width} if cols==width&&data.len()==old.len())
+                {
+                    return Err(err(s, "行列の型または大きさが一致しません"));
+                }
             }
             var.value = value.clone();
             self.emit(
@@ -1666,4 +1767,66 @@ fn tuple_text(row: &[i128]) -> String {
             .collect::<Vec<_>>()
             .join(", ")
     )
+}
+
+// Resolve same-block constants before looking up names in enclosing scopes.
+fn local_constants(stmts: &[Stmt]) -> Result<Vec<&syn::ItemConst>> {
+    use syn::visit::Visit;
+    let constants: Vec<_> = stmts
+        .iter()
+        .filter_map(|s| {
+            if let Stmt::Item(syn::Item::Const(c)) = s {
+                Some(c)
+            } else {
+                None
+            }
+        })
+        .collect();
+    if constants.is_empty() {
+        return Ok(constants);
+    }
+    let ids: HashMap<_, _> = constants
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.ident.to_string(), i))
+        .collect();
+    if ids.len() != constants.len() {
+        return Err(err(constants[0].span(), "定数名が重複しています"));
+    }
+    struct Uses<'a>(&'a HashMap<String, usize>, Vec<usize>);
+    impl Visit<'_> for Uses<'_> {
+        fn visit_expr_path(&mut self, p: &syn::ExprPath) {
+            if let Some(i) = p.path.get_ident().and_then(|n| self.0.get(&n.to_string())) {
+                self.1.push(*i)
+            }
+        }
+    }
+    let mut pending = vec![0; constants.len()];
+    let mut dependents = vec![Vec::new(); constants.len()];
+    let mut ready = Vec::new();
+    for (i, c) in constants.iter().enumerate() {
+        let mut deps = Uses(&ids, vec![]);
+        deps.visit_expr(&c.expr);
+        pending[i] = deps.1.len();
+        if pending[i] == 0 {
+            ready.push(i)
+        }
+        for d in deps.1 {
+            dependents[d].push(i);
+        }
+    }
+    let mut order = Vec::new();
+    while let Some(i) = ready.pop() {
+        order.push(constants[i]);
+        for &j in &dependents[i] {
+            pending[j] -= 1;
+            if pending[j] == 0 {
+                ready.push(j)
+            }
+        }
+    }
+    if order.len() != constants.len() {
+        return Err(err(constants[0].span(), "定数の循環参照です"));
+    }
+    Ok(order)
 }

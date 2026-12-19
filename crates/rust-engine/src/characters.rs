@@ -50,7 +50,7 @@ impl Machine<'_> {
         Ok(None)
     }
 
-    fn string_target(m: &syn::ExprMethodCall, hint: Option<&str>) -> Result<bool> {
+    pub(super) fn string_target(m: &syn::ExprMethodCall, hint: Option<&str>) -> Result<bool> {
         let s = m.span();
         let string = if let Some(args) = &m.turbofish {
             match args.args.first() {

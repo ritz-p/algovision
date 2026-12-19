@@ -191,7 +191,45 @@ impl Machine<'_> {
                 return numeric::float_math(&b.op, *a, *c, s);
             }
         }
+        let empty_outer = |v: &Value, shape: &Shape| match (v, shape) {
+            (Value::Array(_), Shape::Segments(_, offsets)) => offsets.len() == 1,
+            (Value::Array(data), Shape::Plain) | (Value::Matrix { data, .. }, _) => data.is_empty(),
+            _ => false,
+        };
         let (a, c) = match (&lhs, &rhs) {
+            (Value::Matrix { .. } | Value::Array(_), Value::Matrix { .. } | Value::Array(_))
+                if matches!(b.op, B::Eq(_) | B::Ne(_))
+                    && (empty_outer(&lhs, &lhs_shape) || empty_outer(&rhs, &rhs_shape)) =>
+            {
+                (
+                    i128::from(empty_outer(&lhs, &lhs_shape) != empty_outer(&rhs, &rhs_shape)),
+                    0,
+                )
+            }
+            (Value::Matrix { data: a, .. }, Value::Matrix { data: other, .. })
+                if matches!(b.op, B::Eq(_) | B::Ne(_))
+                    && matches!(lhs_shape, Shape::Cube(..))
+                    && matches!(rhs_shape, Shape::Cube(..)) =>
+            {
+                // A plane's flattened width alone cannot distinguish 1x2 from 2x1.
+                (i128::from(a != other || lhs_shape != rhs_shape), 0)
+            }
+            (Value::Matrix { .. }, Value::Matrix { .. })
+            | (Value::Matrix { .. }, Value::Array(_))
+            | (Value::Array(_), Value::Matrix { .. })
+                if matches!(b.op, B::Eq(_) | B::Ne(_)) =>
+            {
+                let a = Self::nested_item(lhs.clone(), lhs_shape.clone(), s)?;
+                let b = Self::nested_item(rhs.clone(), rhs_shape.clone(), s)?;
+                (i128::from(a != b), 0)
+            }
+            (Value::Array(_), Value::Array(_))
+                if matches!(lhs_shape, Shape::Segments(..))
+                    && matches!(rhs_shape, Shape::Segments(..))
+                    && matches!(b.op, B::Eq(_) | B::Ne(_)) =>
+            {
+                (i128::from(lhs_shape != rhs_shape || lhs != rhs), 0)
+            }
             (Value::Array(a), Value::Array(c)) if comparison => (a.cmp(c) as i128, 0),
             (Value::Float(a), Value::Float(c)) if comparison => (
                 a.partial_cmp(c).ok_or_else(|| err(s, "比較できません"))? as i128,
@@ -407,6 +445,36 @@ impl Machine<'_> {
         hint: Option<&str>,
         mut shape: Option<&mut Shape>,
     ) -> Result<Value> {
+        if let Expr::Block(b) = e {
+            let Some((syn::Stmt::Expr(tail, None), prefix)) = b.block.stmts.split_last() else {
+                return Err(err(e.span(), "ブロックの末尾に値が必要です"));
+            };
+            let outer = std::mem::take(&mut self.pending);
+            self.sequence += 1;
+            self.frames.push(Frame {
+                id: self.sequence,
+                ..Default::default()
+            });
+            self.statements(prefix, false)?;
+            if self.control.is_some() || self.returning.is_some() {
+                return Err(err(e.span(), "ブロック式内の制御移動は未対応です"));
+            }
+            self.pending = flow::expression(tail);
+            let v = self.branch_value(tail, hint, shape)?;
+            self.retain_branch_type(e.span(), tail);
+            self.leave_binding(b.block.brace_token.span.close())?;
+            let inputs = std::mem::replace(&mut self.pending, outer);
+            self.merge_inputs(&inputs);
+            if matches!(v, Value::Array(_) | Value::Matrix { .. }) {
+                self.pending.cells = inputs.cells;
+            }
+            return Ok(v);
+        }
+        if let Expr::Call(c) = e {
+            if let Some(v) = self.radix_call(c, shape.as_deref_mut())? {
+                return Ok(v);
+            }
+        }
         // A declared method on a record takes precedence over imported built-ins.
         if let Expr::MethodCall(m) = e {
             if let Some(call) = self.record_call(m) {
@@ -443,6 +511,9 @@ impl Machine<'_> {
                         .container_method(m, false)?
                         .ok_or_else(|| err(m.span(), "値がありません"));
                 }
+            }
+            if let Some(v) = self.case_method(m, hint, shape.as_deref_mut())? {
+                return Ok(v);
             }
             if let Some(v) = self.projected_map(m, shape.as_deref_mut())? {
                 return Ok(v);
@@ -986,9 +1057,20 @@ impl Machine<'_> {
             {
                 let inferred = self.number_type(e).map(scalars::IntType::name);
                 let width = hint.or(inferred.as_deref());
-                let left = int(self.eval_with_hint(&m.receiver, width)?, m.receiver.span())?;
+                let (receiver, receiver_shape) = self.eval_shaped_with_hint(&m.receiver, width)?;
+                let left = int(receiver, m.receiver.span())?;
                 let first = self.events.len();
-                let right = int(self.eval_with_hint(&m.args[0], width)?, m.args[0].span())?;
+                let arg = if let Expr::Reference(r) = &m.args[0] {
+                    &*r.expr
+                } else {
+                    &m.args[0]
+                };
+                let right = int(self.eval_with_hint(arg, width)?, arg.span())?;
+                if receiver_shape == Shape::Reference {
+                    if let Some(out) = shape {
+                        *out = Shape::Reference
+                    }
+                }
                 let last = self.events.len();
                 let take_left = if m.method == "min" {
                     left <= right
@@ -1144,6 +1226,14 @@ impl Machine<'_> {
                     | Shape::Segments(..) => true,
                     _ => false,
                 };
+                if self.variable(&name, s)?.shape == Shape::Reference
+                    && matches!(
+                        self.variable(&name, s)?.value,
+                        Value::Int(_) | Value::Character(_) | Value::Bool(_)
+                    )
+                {
+                    return self.eval(&m.receiver);
+                }
                 if !can_clone {
                     return Err(err(s, "通常の変数のみ複製できます"));
                 }
@@ -1251,7 +1341,7 @@ impl Machine<'_> {
                     Expr::MethodCall(m)
                         if matches!(
                             m.method.to_string().as_str(),
-                            "unwrap" | "or_insert" | "or_default"
+                            "unwrap" | "or_insert" | "or_default" | "min" | "max"
                         ) =>
                     {
                         let (value, kind) = self.eval_shaped(&u.expr)?;
@@ -1653,6 +1743,11 @@ impl Machine<'_> {
                 let result = self
                     .container_method(m, false)?
                     .ok_or_else(|| err(s, "値を返す操作が必要です"))?;
+                if m.method == "get" && matches!(result, Value::Optional(_)) {
+                    if let Some(out) = shape.as_deref_mut() {
+                        *out = Shape::RefOption
+                    }
+                }
                 // An unpromoted map can also return None before the first insertion.
                 if (m.method == "insert" || m.method == "remove")
                     && matches!(result, Value::Optional(None))

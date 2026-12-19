@@ -10,8 +10,10 @@ mod iter_pairs;
 mod row_ops;
 mod segments;
 use segments::RowKind;
+mod associated;
 mod recursive;
 mod stdio;
+mod syntax_cases;
 mod syntax_ext;
 mod vector_record;
 use containers::Shape;
@@ -120,6 +122,7 @@ struct Variable {
 }
 #[derive(Default)]
 struct Frame {
+    constant_scopes: HashMap<String, std::ops::Range<usize>>,
     fixed_rows: std::collections::HashSet<String>,
     tuple_types: HashMap<String, Vec<Option<scalars::IntType>>>,
     integer_types: HashMap<String, scalars::IntType>,
@@ -613,6 +616,7 @@ fn run(
         check_depth(stream, 0)?;
     }
     let mut file = syn::parse_file(src).map_err(syntax)?;
+    associated::lower(&mut file)?;
     let labels = vector_record::lower(&mut file)?;
     let containers::RecordDefinitions {
         names: records,

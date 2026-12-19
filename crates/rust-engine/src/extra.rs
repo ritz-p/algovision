@@ -577,6 +577,19 @@ impl Machine<'_> {
         if self.composite_loop(f, source, indexed)? {
             return Ok(());
         }
+        if let Some(range) = self.chars_range(source)? {
+            self.emit(f.span(), Action::LoopStarted { depth: 1 })?;
+            let inputs = self.pending.clone();
+            for (j, x) in range.enumerate() {
+                self.pending = inputs.clone();
+                self.emit(f.span(), Action::LoopIteration)?;
+                self.scalar_body(f, Value::Character(x), indexed.then_some(j), false)?;
+                if self.end_iteration() {
+                    break;
+                }
+            }
+            return Ok(());
+        }
         if let Some(range) = self.integer_range(source)? {
             let inputs = self.pending.clone();
             self.emit(f.span(), Action::LoopStarted { depth: 1 })?;

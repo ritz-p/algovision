@@ -222,3 +222,23 @@ fn range_cursor_keeps_all_cell_reads() {
         .collect();
     assert_eq!(reads, [1, 10, 2, 20]);
 }
+
+#[test]
+fn peek_can_be_copied_or_cloned_without_popping() {
+    for adapter in ["copied", "cloned"] {
+        check(
+            &format!(
+                r#"use std::collections::BinaryHeap;use std::cmp::Reverse;fn main(){{let mut h=BinaryHeap::new();h.push(Reverse(3));let Reverse(x)=h.peek().{adapter}().unwrap();println!("{{}} {{}}",x,h.len());let mut p=BinaryHeap::new();p.push(Reverse((1,2)));let Reverse((a,b))=p.peek().{adapter}().unwrap();println!("{{}} {{}}",a,b);}}"#
+            ),
+            "3 11 2",
+        );
+    }
+}
+
+#[test]
+fn plain_and_character_heap_peeks_copy_the_top() {
+    check(
+        r#"use std::collections::BinaryHeap;use std::cmp::Reverse;fn main(){let mut h=BinaryHeap::new();h.push(4);let x=h.peek().copied().unwrap();println!("{}",x);let mut c=BinaryHeap::new();c.push(Reverse(('z',7)));let Reverse((ch,i))=c.peek().cloned().unwrap();println!("{} {}",ch,i);}"#,
+        "4z 7",
+    );
+}

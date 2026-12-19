@@ -420,32 +420,29 @@ impl Machine<'_> {
             return Ok(v);
         }
         if let Expr::MethodCall(m) = e {
-            if m.method == "peek"
-                && ident(&m.receiver).is_ok_and(|n| {
-                    self.variable(&n, m.span())
-                        .is_ok_and(|v| matches!(v.shape, Shape::MinPairs | Shape::FirstReverse))
-                })
-            {
-                if let Some(out) = shape.as_deref_mut() {
-                    *out = Shape::RefTupleOption(2);
+            if m.method == "peek" || m.method == "pop" {
+                let kind = ident(&m.receiver).ok().and_then(|n| {
+                    let v = self.variable(&n, m.span()).ok()?;
+                    match (&v.shape, m.method == "peek") {
+                        (Shape::MinScalar, false) => Some(Shape::Plain),
+                        (Shape::MinPairs | Shape::FirstReverse, true) => {
+                            Some(Shape::RefTupleOption(2))
+                        }
+                        (
+                            Shape::MinScalar | Shape::MinChars | Shape::MinRefChars | Shape::Heap,
+                            true,
+                        ) => Some(Shape::RefOption),
+                        _ => None,
+                    }
+                });
+                if let Some(kind) = kind {
+                    if let Some(out) = shape {
+                        *out = kind;
+                    }
+                    return self
+                        .container_method(m, false)?
+                        .ok_or_else(|| err(m.span(), "値がありません"));
                 }
-            }
-            if matches!(m.method.to_string().as_str(), "peek" | "pop")
-                && ident(&m.receiver).is_ok_and(|n| {
-                    self.variable(&n, m.span())
-                        .is_ok_and(|v| v.shape == Shape::MinScalar)
-                })
-            {
-                if let Some(out) = shape {
-                    *out = if m.method == "peek" {
-                        Shape::RefOption
-                    } else {
-                        Shape::Plain
-                    };
-                }
-                return self
-                    .container_method(m, false)?
-                    .ok_or_else(|| err(m.span(), "値がありません"));
             }
             if let Some(v) = self.projected_map(m, shape.as_deref_mut())? {
                 return Ok(v);
@@ -530,7 +527,7 @@ impl Machine<'_> {
 
             if (m.method == "copied" || m.method == "cloned")
                 && m.args.is_empty()
-                && (matches!(&*m.receiver,Expr::MethodCall(c) if self.is_sequence_get(c) || c.method=="first" || c.method=="last" || c.method=="front" || c.method=="back")
+                && (matches!(&*m.receiver,Expr::MethodCall(c) if self.is_sequence_get(c) || c.method=="first" || c.method=="last" || c.method=="front" || c.method=="back" || c.method=="peek")
                     || ident(&m.receiver).is_ok_and(|n| {
                         self.variable(&n, m.span()).is_ok_and(|v| {
                             v.shape.borrowed_option() || matches!(v.shape, Shape::RefTupleOption(_))

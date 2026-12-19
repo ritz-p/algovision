@@ -122,3 +122,28 @@ fn main(){
         assert!(execute(&src).unwrap_err().message.contains("unwrap"));
     }
 }
+
+#[test]
+fn capture_scopes_and_unit_calls() {
+    check(
+        r#"fn main(){let x=vec![1];let y=x;let f=||{let x=2;x};let show=|n:i64|println!("{n}");show(f());println!("{}",y[0]);}"#,
+        "2\n1\n",
+    );
+    check(
+        r#"use std::collections::BTreeMap;fn main(){let mut m=BTreeMap::new();m.insert(1,10);let v=m.get_mut(&1).unwrap();{let m=0;*v+=1;println!("{m}");}println!("{}",m[&1]);}"#,
+        "0\n11\n",
+    );
+}
+#[test]
+fn closure_argument_layout() {
+    let src = r#"fn main(){let a=vec!['猫'];let f=|xs:Vec<char>|{println!("{}",a[0]);xs[0]};println!("{}",f(vec!['a','b']));}"#;
+    check(src, "猫\na\n");
+    let events = execute(src).unwrap();
+    let enter = events
+        .iter()
+        .find(|e| matches!(e.action, Action::FunctionEntered { .. }))
+        .unwrap();
+    let args = &enter.flow.as_ref().unwrap().args;
+    assert_eq!(args.len(), 2);
+    assert!(args.iter().all(|a| a.kind.as_deref() == Some("Vec<char>")));
+}

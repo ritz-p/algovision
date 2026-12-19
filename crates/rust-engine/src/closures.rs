@@ -9,11 +9,80 @@ pub(super) struct LocalClosure {
 }
 
 #[derive(Default)]
-struct Names(std::collections::BTreeSet<String>);
+struct Names(
+    std::collections::BTreeSet<String>,
+    std::collections::HashSet<String>,
+);
+impl Names {
+    fn record(&mut self, n: String) {
+        if !self.1.contains(&n) {
+            self.0.insert(n);
+        }
+    }
+    fn bind(&mut self, p: &Pat) {
+        match p {
+            Pat::Ident(i) => {
+                self.1.insert(i.ident.to_string());
+            }
+            Pat::Reference(r) => self.bind(&r.pat),
+            Pat::Type(t) => self.bind(&t.pat),
+            Pat::Tuple(t) => {
+                for p in &t.elems {
+                    self.bind(p)
+                }
+            }
+            Pat::TupleStruct(t) => {
+                for p in &t.elems {
+                    self.bind(p)
+                }
+            }
+            _ => (),
+        }
+    }
+}
 impl Visit<'_> for Names {
+    fn visit_block(&mut self, b: &syn::Block) {
+        let saved = self.1.clone();
+        for stmt in &b.stmts {
+            if let syn::Stmt::Local(l) = stmt {
+                if let Some(init) = &l.init {
+                    self.visit_expr(&init.expr);
+                }
+                self.bind(&l.pat);
+            } else {
+                self.visit_stmt(stmt);
+            }
+        }
+        self.1 = saved;
+    }
+    fn visit_expr_for_loop(&mut self, e: &syn::ExprForLoop) {
+        self.visit_expr(&e.expr);
+        let saved = self.1.clone();
+        self.bind(&e.pat);
+        self.visit_block(&e.body);
+        self.1 = saved;
+    }
+    fn visit_arm(&mut self, a: &syn::Arm) {
+        let saved = self.1.clone();
+        self.bind(&a.pat);
+        if let Some((_, guard)) = &a.guard {
+            self.visit_expr(guard)
+        }
+        self.visit_expr(&a.body);
+        self.1 = saved;
+    }
+    fn visit_expr_closure(&mut self, c: &syn::ExprClosure) {
+        let saved = self.1.clone();
+        for pat in &c.inputs {
+            self.bind(pat);
+        }
+        self.visit_expr(&c.body);
+        self.1 = saved;
+    }
+    fn visit_item_fn(&mut self, _: &syn::ItemFn) {}
     fn visit_expr_path(&mut self, e: &syn::ExprPath) {
         if let Some(n) = e.path.get_ident() {
-            self.0.insert(n.to_string());
+            self.record(n.to_string());
         }
     }
     fn visit_macro(&mut self, m: &syn::Macro) {
@@ -21,13 +90,13 @@ impl Visit<'_> for Names {
             for token in tokens {
                 match token {
                     proc_macro2::TokenTree::Ident(id) => {
-                        names.0.insert(id.to_string());
+                        names.record(id.to_string());
                     }
                     proc_macro2::TokenTree::Literal(lit) => {
                         if let Ok(t) = syn::parse_str::<syn::LitStr>(&lit.to_string()) {
                             for field in t.value().split('{').skip(1) {
                                 if let Some(name) = field.split(['}', ':']).next() {
-                                    names.0.insert(name.to_owned());
+                                    names.record(name.to_owned());
                                 }
                             }
                         }
@@ -85,6 +154,37 @@ impl Machine<'_> {
         Ok(())
     }
 
+    fn closure_argument(
+        &mut self,
+        shape: &Shape,
+        value: &Value,
+        direct_binding: bool,
+        s: Span,
+    ) -> Result<algovision_trace::Argument> {
+        let data = std::mem::take(&mut self.pending);
+        let row_offsets = if let Shape::Segments(_, offsets) = shape {
+            Some(offsets.clone())
+        } else {
+            None
+        };
+        let cost = flow::input_cost(&data) + row_offsets.as_ref().map_or(0, |v| v.len() * 8);
+        self.budget = self
+            .budget
+            .checked_sub(cost)
+            .ok_or_else(|| err(s, "引数の記録上限です"))?;
+        Ok(algovision_trace::Argument {
+            kind: shape
+                .hint(&self.records, value)
+                .and_then(|h| h.fields.get("kind").cloned()),
+            row_offsets,
+            direct_binding,
+            inputs: data.inputs,
+            cells: data.cells,
+            partial: data.partial,
+            moved: data.moved,
+            borrow: None,
+        })
+    }
     pub(super) fn call_closure(
         &mut self,
         function: String,
@@ -105,6 +205,7 @@ impl Machine<'_> {
             ..Default::default()
         };
         let mut args = Vec::new();
+        let mut sources = Vec::new();
         let mut available = self.budget;
         for (p, a) in expr.inputs.iter().zip(&call.args) {
             let (name, mutable) = binding(p)?;
@@ -117,6 +218,12 @@ impl Machine<'_> {
             available = available
                 .checked_sub(calls::cost(&value))
                 .ok_or_else(|| err(s, "引数の記録上限です"))?;
+            sources.push(self.closure_argument(
+                &shape,
+                &value,
+                flow::binding_source(a).is_some(),
+                s,
+            )?);
             args.push((name.clone(), value.clone()));
             if frame
                 .vars
@@ -138,6 +245,7 @@ impl Machine<'_> {
             available = available
                 .checked_sub(calls::cost(&v.value))
                 .ok_or_else(|| err(s, "引数の記録上限です"))?;
+            sources.push(self.closure_argument(&v.shape, &v.value, true, s)?);
             args.push((name.clone(), v.value.clone()));
             frame.vars.insert(name.clone(), v.clone());
         }
@@ -157,6 +265,9 @@ impl Machine<'_> {
                 args,
             },
         )?;
+        if let Some(flow) = self.events.last_mut().and_then(|e| e.flow.as_mut()) {
+            flow.args = sources;
+        }
         let guard = self.guard.take();
         let (end, result) = if let Expr::Block(b) = &*expr.body {
             self.block(&b.block, true)?;
@@ -164,6 +275,21 @@ impl Machine<'_> {
             self.returning
                 .take()
                 .unwrap_or((b.block.brace_token.span.close(), None))
+        } else if matches!(&*expr.body,Expr::Macro(m) if m.mac.path.is_ident("println")||m.mac.path.is_ident("print"))
+            || matches!(&*expr.body, Expr::Assign(_))
+        {
+            self.statement(&expr.body, false)?;
+            (expr.body.span(), None)
+        } else if let Expr::Call(c) = &*expr.body {
+            if ident(&c.func).is_ok_and(|name| {
+                self.functions.contains_key(&name)
+                    || closure.closures.contains_key(&name)
+                    || self.local_functions.resolve(&name, c.span()).is_some()
+            }) {
+                (expr.body.span(), self.call(c)?)
+            } else {
+                (expr.body.span(), Some(self.initializer(&expr.body)?))
+            }
         } else {
             (expr.body.span(), Some(self.initializer(&expr.body)?))
         };

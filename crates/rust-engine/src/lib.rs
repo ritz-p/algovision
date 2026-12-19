@@ -129,6 +129,7 @@ struct Frame {
 }
 struct Machine<'a> {
     constants: HashMap<String, Value>,
+    entry_owner: Option<usize>,
     change: Option<Change>,
     profile: Option<profile::Recorder>,
     stdin: input::Cursor,
@@ -349,7 +350,9 @@ impl Machine<'_> {
             step,
             flow,
             at: location(s),
-            scope: self.frames.last().map_or(0, |f| f.id),
+            scope: self
+                .entry_owner
+                .unwrap_or_else(|| self.frames.last().map_or(0, |f| f.id)),
             action: a,
         });
         if self.change.as_ref().is_some_and(|c| c.step == step) {
@@ -361,7 +364,7 @@ impl Machine<'_> {
         let frame = self.frames[self.base..]
             .iter()
             .rev()
-            .find(|f| f.vars.contains_key(n))
+            .find(|f| self.entry_owner.is_none_or(|owner| f.id == owner) && f.vars.contains_key(n))
             .ok_or_else(|| err(s, format!("変数 {n} が見つかりません")))?;
         if frame.moved.contains(n) {
             return Err(err(
@@ -559,6 +562,7 @@ fn run(
     let mut vm = Machine {
         constants: HashMap::new(),
         change,
+        entry_owner: None,
         budget: if profile.is_some() {
             64 * 1024 * 1024
         } else {

@@ -99,6 +99,7 @@ impl Machine<'_> {
         self.frames[self.base..]
             .iter_mut()
             .rev()
+            .filter(|f| self.entry_owner.is_none_or(|owner| f.id == owner))
             .find_map(|f| f.versions.get_mut(name))
     }
     pub fn capture_row(&mut self, name: &str) {

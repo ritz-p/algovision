@@ -360,17 +360,27 @@ impl Machine<'_> {
         let Value::Int(value) = self.variable(n, s)?.value else {
             return Err(err(s, "整数が必要です"));
         };
-        if !self.frames[self.base..]
-            .iter()
-            .rev()
-            .find(|f| f.vars.contains_key(&name))
-            .is_some_and(|f| f.id == owner)
-            || self.map_index(&name, key, s)?.is_none()
-        {
-            return Err(err(s, "借用元の要素が見つかりません"));
-        }
         self.note(n, None);
-        self.put_map(name, key, value, s)?;
-        Ok(())
+        let missing = || err(s, "借用元の要素が見つかりません");
+        let map = self.frames[self.base..]
+            .iter_mut()
+            .find(|f| f.id == owner)
+            .and_then(|f| f.vars.get_mut(&name))
+            .ok_or_else(missing)?;
+        let Value::Array(a) = &mut map.value else {
+            return Err(missing());
+        };
+        let pair = a
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .find(|p| p[0] == key)
+            .ok_or_else(missing)?;
+        pair[1] = value;
+        let value = map.value.clone();
+        self.entry_owner = Some(owner);
+        let result = self.emit(s, Action::VariableChanged { name, value });
+        self.entry_owner = None;
+        result
     }
 }

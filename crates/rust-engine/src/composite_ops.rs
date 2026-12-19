@@ -137,6 +137,13 @@ impl Machine<'_> {
             .map(|e| self.typed_value(inner(e)))
             .collect::<Result<Vec<_>>>()?;
         let var = self.variable(&name, s)?;
+        if let (Shape::Vacant(default), "push_front" | "push_back", [v]) =
+            (&var.shape, op.as_str(), args.as_slice())
+        {
+            if !same_kind(default, v) {
+                return Err(err(s, "キューの要素型が一致しません"));
+            }
+        }
         if var.fixed && matches!(op.as_str(), "push" | "pop") && index.is_none() {
             return Err(bad());
         }
@@ -188,6 +195,16 @@ impl Machine<'_> {
         match (op.as_str(), args.as_slice()) {
             ("len", []) => return Ok(Some(Value::Int(len as i128))),
             ("is_empty", []) => return Ok(Some(Value::Bool(len == 0))),
+            ("front" | "back", []) if c.form == Form::Queue => {
+                let value = if op == "front" {
+                    c.items.first()
+                } else {
+                    c.items.last()
+                };
+                return Ok(Some(value.map_or(Value::Optional(None), |v| {
+                    group(Form::Some, vec![v.clone()])
+                })));
+            }
             ("contains", [key]) => return Ok(Some(Value::Bool(c.items.contains(key)))),
             ("get", [Value::Int(i)]) if c.form == Form::Vector => {
                 let index = usize::try_from(*i).map_err(|_| err(s, "負の添字は使用できません"))?;
@@ -264,6 +281,19 @@ impl Machine<'_> {
                     let v = items.remove(i * 2 + 1);
                     items.remove(i * 2);
                     result = group(Form::Some, vec![v]);
+                }
+            }
+            (Form::Vector, "sort" | "sort_unstable", 0) => {
+                // Empty payloads stay tagged, including after the first push.
+                if items.iter().all(|v| matches!(v, Value::Character(_))) {
+                    items.sort_by_key(|v| match v {
+                        Value::Character(ch) => *ch,
+                        _ => unreachable!(),
+                    });
+                } else if items.iter().all(|v| matches!(v, Value::Bool(_))) {
+                    items.sort_by_key(|v| matches!(v, Value::Bool(true)));
+                } else {
+                    return Err(bad());
                 }
             }
             (Form::Vector, "push", 1) | (Form::Queue, "push_back" | "push_front", 1) => {

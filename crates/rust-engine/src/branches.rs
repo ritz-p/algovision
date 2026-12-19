@@ -286,6 +286,13 @@ impl Machine<'_> {
             _ => Err(err(pat.span(), "整数、文字または範囲が必要です")),
         }
     }
+    fn entry_field_matches(&mut self, p: &Pat, x: i128) -> Result<bool> {
+        match p {
+            Pat::Wild(_) | Pat::Ident(_) => Ok(true),
+            Pat::Reference(r) => self.entry_field_matches(&r.pat, x),
+            _ => self.integer_pattern(p, x),
+        }
+    }
     // None denotes a value context. Statement arms inherit the function's tail position.
     pub(super) fn choose(
         &mut self,
@@ -300,7 +307,10 @@ impl Machine<'_> {
                 self.variable(&name, m.span())
                     .is_ok_and(|v| matches!(v.shape, Shape::Tuple(_) | Shape::RefTuple(_)))
             });
-        let (subject, subject_kind) = if tuple {
+        let entry = self.mutable_entry(&m.expr)?;
+        let (subject, subject_kind) = if let Some(item) = &entry {
+            (item.value.clone(), Shape::Plain)
+        } else if tuple {
             self.initializer(&m.expr)?
         } else {
             self.eval_shaped(&m.expr)?
@@ -308,11 +318,27 @@ impl Machine<'_> {
         for arm in &m.arms {
             let s = arm.pat.span();
             let mut bind = Vec::new();
+            let mut entry_bind = None;
             let mut tuple_bind = None;
             let mut ref_binding = false;
             let mut composite_bind = vec![];
             let result = match (&arm.pat, &subject) {
                 (Pat::Wild(_), _) => true,
+                (Pat::TupleStruct(t), Value::SomeTuple(_) | Value::Optional(Some(_)))
+                    if entry.is_some() && t.path.is_ident("Some") && t.elems.len() == 1 =>
+                {
+                    let p = &t.elems[0];
+                    entry_bind = Some(p);
+                    match (&subject, p) {
+                        (_, Pat::Wild(_)) => true,
+                        (Value::Optional(Some(x)), _) => self.entry_field_matches(p, *x)?,
+                        (Value::SomeTuple(row), Pat::Tuple(parts)) if parts.elems.len() == 2 => {
+                            self.entry_field_matches(&parts.elems[0], row[0])?
+                                && self.entry_field_matches(&parts.elems[1], row[1])?
+                        }
+                        _ => return Err(err(s, "マップの要素とパターンが一致しません")),
+                    }
+                }
                 (Pat::Ident(id), Value::Composite(c))
                     if id.ident == "None" && c.form == Form::Some =>
                 {
@@ -429,7 +455,13 @@ impl Machine<'_> {
                 id,
                 ..Default::default()
             });
-            let bound = !bind.is_empty() || tuple_bind.is_some() || !composite_bind.is_empty();
+            if let (Some(entry), Some(pat)) = (&entry, entry_bind) {
+                self.bind_entry(entry, pat, false)?;
+            }
+            let bound = entry_bind.is_some()
+                || !bind.is_empty()
+                || tuple_bind.is_some()
+                || !composite_bind.is_empty();
             for (pat, value, borrowed) in composite_bind {
                 self.bind_composite(pat, value, borrowed, false)?;
             }

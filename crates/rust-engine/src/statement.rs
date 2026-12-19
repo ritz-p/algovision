@@ -93,6 +93,13 @@ impl Machine<'_> {
                 }
             }
         }
+        let value = if matches!(shape, Shape::Vacant(_))
+            && matches!(&value,Value::Array(a) if a.is_empty())
+        {
+            composite::group(Form::Queue, vec![])
+        } else {
+            value
+        };
         if shape == Shape::Plain
             && matches!(&value,Value::Array(a) if a.is_empty())
             && matches!(pat,Pat::Type(t) if matches!(&*t.ty, syn::Type::Path(p) if eval::explicit_char_vec(&p.path)))
@@ -163,6 +170,21 @@ impl Machine<'_> {
                         .as_ref()
                         .filter(|i| i.diverge.is_none())
                         .ok_or_else(|| err(s, "未対応: let には初期値を指定してください"))?;
+                    if self.move_entry(&l.pat, &init.expr, s)? {
+                        continue;
+                    }
+                    if let Expr::MethodCall(m) = &*init.expr {
+                        if m.method == "unwrap" && m.args.is_empty() {
+                            if let Some(item) = self.mutable_entry(&m.receiver)? {
+                                self.bind_entry(&item, &l.pat, true)?;
+                                continue;
+                            }
+                        }
+                    }
+                    if let Expr::Closure(closure) = &*init.expr {
+                        self.bind_closure(&l.pat, closure)?;
+                        continue;
+                    }
                     if matches!(l.pat, Pat::Wild(_)) {
                         self.initializer(&init.expr)?;
                         continue;
@@ -399,7 +421,8 @@ impl Machine<'_> {
                         self.emit(s, Action::LoopIteration)?;
                         self.note(&name, None);
                         self.start_item(pat, None)?;
-                        self.bind_composite(pat, c.items.remove(0), borrowed, false)?;
+                        let value = c.items.remove(0);
+                        self.bind_composite(pat, value, borrowed, false)?;
                         self.block(&w.body, false)?;
                         self.leave_binding(w.body.brace_token.span.close())?;
                         if self.end_iteration() {
@@ -857,7 +880,14 @@ impl Machine<'_> {
                 return Err(err(s, "未対応: 二次元配列全体への代入"));
             }
             var.value = value.clone();
-            self.emit(s, Action::VariableChanged { name, value })
+            self.emit(
+                s,
+                Action::VariableChanged {
+                    name: name.clone(),
+                    value,
+                },
+            )?;
+            self.update_entry(&name, s)
         }
     }
     fn method(&mut self, m: &syn::ExprMethodCall) -> Result<()> {

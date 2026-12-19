@@ -375,7 +375,7 @@ impl Machine<'_> {
         if let Expr::MethodCall(m) = e {
             if (m.method == "copied" || m.method == "cloned")
                 && m.args.is_empty()
-                && (matches!(&*m.receiver,Expr::MethodCall(c) if self.is_sequence_get(c) || c.method=="first" || c.method=="last")
+                && (matches!(&*m.receiver,Expr::MethodCall(c) if self.is_sequence_get(c) || c.method=="first" || c.method=="last" || c.method=="front" || c.method=="back")
                     || ident(&m.receiver).is_ok_and(|n| {
                         self.variable(&n, m.span()).is_ok_and(|v| {
                             v.shape.borrowed_option() || matches!(v.shape, Shape::RefTupleOption(_))
@@ -421,11 +421,11 @@ impl Machine<'_> {
                 }
                 if let Some(out) = shape {
                     *out = match m.method.to_string().as_str() {
-                        "get" | "last" | "first" => {
+                        "get" | "last" | "first" | "front" | "back" => {
                             let name = ident(&m.receiver)?;
                             let var = self.variable(&name, m.span())?;
                             if matches!(value, Value::Optional(None))
-                                && matches!(&var.value,Value::Composite(c) if c.form==Form::Vector)
+                                && matches!(&var.value,Value::Composite(c) if matches!(c.form,Form::Vector|Form::Queue))
                             {
                                 match composite::vacant_shape(&var.value, &var.shape) {
                                     Shape::Vacant(v) => Shape::RefVacant(v),
@@ -1308,8 +1308,18 @@ impl Machine<'_> {
                         return Err(err(s, "Option が必要です"));
                     }
                     let v = c.items.remove(0);
+                    if inner.method == "pop_front" || inner.method == "pop_back" {
+                        let (v, kind) = composite::owned_item(v);
+                        if let Some(out) = shape {
+                            *out = kind;
+                        }
+                        return Ok(v);
+                    }
                     if let Some(out) = shape {
-                        *out = if inner.method == "get" {
+                        *out = if matches!(
+                            inner.method.to_string().as_str(),
+                            "get" | "front" | "back"
+                        ) {
                             Shape::Reference
                         } else {
                             composite::item_kind(&v)

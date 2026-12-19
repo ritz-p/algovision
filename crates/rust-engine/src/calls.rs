@@ -1,7 +1,7 @@
 use super::*;
 use syn::{FnArg, ItemFn, ReturnType, Type};
 
-const MAX_DEPTH: usize = 32;
+pub(super) const MAX_DEPTH: usize = 32;
 
 pub fn cost(v: &Value) -> usize {
     match v {
@@ -13,7 +13,7 @@ pub fn cost(v: &Value) -> usize {
     }
 }
 
-enum Kind {
+pub(super) enum Kind {
     Container(Shape),
     Float,
     UnsignedWide,
@@ -71,7 +71,7 @@ fn vector(t: &Type) -> Result<Kind> {
     })
 }
 
-fn kind(ty: &Type) -> Result<Kind> {
+pub(super) fn kind(ty: &Type) -> Result<Kind> {
     if let Type::Tuple(t) = ty {
         if (1..=64).contains(&t.elems.len()) && t.elems.iter().all(integer_type) {
             return Ok(Kind::Container(Shape::Tuple(t.elems.len())));
@@ -189,7 +189,7 @@ impl Kind {
 
 // A flat array alone does not distinguish maps, queues, tuples and sets.
 // Resolve untyped empty constructors against the signature at the boundary.
-fn checked(kind: Kind, mut v: Value, actual: &Shape, s: Span) -> Result<(Value, Shape)> {
+pub(super) fn checked(kind: Kind, mut v: Value, actual: &Shape, s: Span) -> Result<(Value, Shape)> {
     let mismatch = || err(s, "関数で指定した型と値が異なります");
     if let Kind::Grid(expected) = &kind {
         // Empty rows have offsets but no cells to infer the element type from.
@@ -225,6 +225,14 @@ fn checked(kind: Kind, mut v: Value, actual: &Shape, s: Span) -> Result<(Value, 
         };
     }
     if let Kind::Typed(form, kinds) = &kind {
+        if let (Form::Queue, Shape::Vacant(default), [item]) = (form, actual, kinds.as_slice()) {
+            if !item.accepts(default) {
+                return Err(mismatch());
+            }
+            if matches!(&v,Value::Composite(c) if c.form==Form::Queue&&c.items.is_empty()) {
+                return Ok((v, actual.clone()));
+            }
+        }
         if matches!(
             (form, actual, kinds.as_slice()),
             (
@@ -400,12 +408,15 @@ impl<'a> LocalFunctions<'a> {
         Ok(Self { scopes })
     }
     pub(super) fn resolve(&self, name: &str, at: Span) -> Option<&'a ItemFn> {
+        self.scoped(name, at).map(|(_, f)| f)
+    }
+    fn scoped(&self, name: &str, at: Span) -> Option<(usize, &'a ItemFn)> {
         let pos = at.byte_range().start;
         self.scopes
             .iter()
             .rev()
             .filter(|(range, _)| range.contains(&pos))
-            .find_map(|(_, defs)| defs.get(name).copied())
+            .find_map(|(range, defs)| Some((range.start, *defs.get(name)?)))
     }
 }
 fn unparen(mut expr: &Expr) -> &Expr {
@@ -457,6 +468,28 @@ impl Machine<'_> {
         dst.value = value.clone();
         self.emit(s, Action::VariableChanged { name, value })
     }
+    pub(super) fn transfer_argument(&mut self, e: &Expr, copy_fixed: bool) -> Result<()> {
+        if !matches!(unparen(e), Expr::Path(_)) {
+            return Ok(());
+        }
+        let src = ident(unparen(e))?;
+        if copy_fixed && self.variable(&src, e.span())?.fixed {
+            return Ok(());
+        }
+        let owner = self.frames[self.base..]
+            .iter_mut()
+            .rev()
+            .find(|f| f.vars.contains_key(&src))
+            .ok_or_else(|| err(e.span(), "コレクションが見つかりません"))?;
+        if owner.reference_params.contains(&src)
+            || owner.loans.get(&src).is_some_and(|v| !v.is_empty())
+        {
+            return Err(err(e.span(), "借用中のコレクションは移動できません"));
+        }
+        owner.moved.insert(src.clone());
+        self.pending.moved = Some((src, owner.id));
+        Ok(())
+    }
     pub(super) fn reference_param(&self, name: &str) -> bool {
         self.frames[self.base..]
             .iter()
@@ -479,14 +512,35 @@ impl Machine<'_> {
         Ok(v)
     }
 
+    pub(super) fn callable_owner(&self, path: &str, at: Span) -> Option<&Frame> {
+        let item = self.local_functions.scoped(path, at);
+        self.frames[self.base..]
+            .iter()
+            .rev()
+            .find(|f| f.closures.contains_key(path) || f.vars.contains_key(path))
+            // Items shadow outer bindings from the start of the block.
+            // A subsequent let in that block can in turn shadow the item.
+            .filter(|f| {
+                item.is_none_or(|(start, _)| {
+                    f.binding_positions
+                        .get(path)
+                        .is_some_and(|&pos| pos >= start)
+                })
+            })
+    }
+
     pub fn call(&mut self, c: &syn::ExprCall) -> Result<Option<(Value, Shape)>> {
         let s = c.span();
         if let Expr::Path(p) = &*c.func {
             let path = input::path(&p.path);
-            if path.contains("::")
-                || (!self.functions.contains_key(&path)
-                    && self.local_functions.resolve(&path, c.func.span()).is_none())
-            {
+            let item = self.local_functions.scoped(&path, c.func.span());
+            if let Some(owner) = self.callable_owner(&path, c.func.span()) {
+                if let Some(closure) = owner.closures.get(&path) {
+                    return self.call_closure(path, closure.clone(), c);
+                }
+                return Err(err(s, "この変数は関数ではありません"));
+            }
+            if path.contains("::") || (!self.functions.contains_key(&path) && item.is_none()) {
                 if let Some(result) = self.builtin_call(&path, c)? {
                     return Ok(Some(result));
                 }
@@ -628,22 +682,9 @@ impl Machine<'_> {
             } else {
                 let (v, source) = self.initializer(e)?;
                 let (v, layout) = checked(kind(&p.ty)?, v, &source, e.span())?;
+                // Plain arrays in existing lessons use copy-on-call semantics.
                 if !matches!(layout, Shape::Plain | Shape::Tuple(_)) {
-                    if let Expr::Path(_) = unparen(e) {
-                        let src = ident(unparen(e))?;
-                        let owner = self.frames[self.base..]
-                            .iter_mut()
-                            .rev()
-                            .find(|f| f.vars.contains_key(&src))
-                            .ok_or_else(|| err(e.span(), "コレクションが見つかりません"))?;
-                        if owner.reference_params.contains(&src)
-                            || owner.loans.get(&src).is_some_and(|v| !v.is_empty())
-                        {
-                            return Err(err(e.span(), "借用中のコレクションは移動できません"));
-                        }
-                        owner.moved.insert(src.clone());
-                        self.pending.moved = Some((src, owner.id));
-                    }
+                    self.transfer_argument(e, false)?;
                 }
                 (v, mutable, false, layout)
             };
@@ -674,6 +715,9 @@ impl Machine<'_> {
                 .checked_sub(cost(&value))
                 .ok_or_else(|| err(s, "引数の記録上限に達しました"))?;
             args.push((name.clone(), value.clone()));
+            frame
+                .binding_positions
+                .insert(name.clone(), p.pat.span().byte_range().start);
             frame.vars.insert(
                 name,
                 Variable {
@@ -777,7 +821,14 @@ impl Machine<'_> {
                 if let Some(origin) = origin {
                     self.add_origin(origin);
                 }
-                self.emit(s, Action::VariableChanged { name, value })?;
+                self.emit(
+                    s,
+                    Action::VariableChanged {
+                        name: name.clone(),
+                        value,
+                    },
+                )?;
+                self.update_entry(&name, s)?;
             }
         }
         self.pending = outer;

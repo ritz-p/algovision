@@ -226,3 +226,197 @@ impl Machine<'_> {
         Ok(row)
     }
 }
+
+pub(super) struct Entry {
+    name: String,
+    scope: usize,
+    key: i128,
+    pub value: Value,
+}
+impl Machine<'_> {
+    pub(super) fn mutable_entry(&mut self, e: &Expr) -> Result<Option<Entry>> {
+        let Expr::MethodCall(m) = e else {
+            return Ok(None);
+        };
+        let s = e.span();
+        let (name, index) = if m.method == "get_mut" && m.args.len() == 1 {
+            let n = ident(&m.receiver)?;
+            if !matches!(self.variable(&n, s)?.shape, Shape::Map | Shape::OrderedMap) {
+                return Ok(None);
+            }
+            let k = self.map_key(&m.args[0])?;
+            let i = self.map_index(&n, k, s)?;
+            (n, i)
+        } else if matches!(m.method.to_string().as_str(), "next" | "next_back") && m.args.is_empty()
+        {
+            let Expr::MethodCall(it) = &*m.receiver else {
+                return Ok(None);
+            };
+            if it.method != "iter_mut" || !it.args.is_empty() {
+                return Ok(None);
+            }
+            let n = ident(&it.receiver)?;
+            if self.variable(&n, s)?.shape != Shape::OrderedMap {
+                return Err(err(s, "BTreeMap が必要です"));
+            }
+            let len = self.array(&n, s)?.len();
+            (
+                n,
+                if len == 0 {
+                    None
+                } else if m.method == "next" {
+                    Some(1)
+                } else {
+                    Some(len - 1)
+                },
+            )
+        } else {
+            return Ok(None);
+        };
+        self.writable(&name, s)?;
+        let scope = self.frames[self.base..]
+            .iter()
+            .rev()
+            .find(|f| f.vars.contains_key(&name))
+            .unwrap()
+            .id;
+        self.note(&name, index);
+        let (key, value) = if let Some(i) = index {
+            let a = self.array(&name, s)?;
+            (
+                a[i - 1],
+                if m.method == "get_mut" {
+                    Value::Optional(Some(a[i]))
+                } else {
+                    Value::SomeTuple(vec![a[i - 1], a[i]])
+                },
+            )
+        } else {
+            (0, Value::Optional(None))
+        };
+        Ok(Some(Entry {
+            name,
+            scope,
+            key,
+            value,
+        }))
+    }
+    pub(super) fn bind_entry(&mut self, entry: &Entry, pat: &Pat, local: bool) -> Result<()> {
+        let mut bind = |p: &Pat, x: i128, is_value: bool| -> Result<()> {
+            let (p, reference) = match p {
+                Pat::Reference(r) => (&*r.pat, false),
+                _ => (p, true),
+            };
+            if matches!(p, Pat::Wild(_))
+                || (!local && matches!(p, Pat::Lit(_) | Pat::Range(_) | Pat::Or(_)))
+            {
+                return Ok(());
+            }
+            let (name, mutable) = binding(p)?;
+            let alias = is_value && reference;
+            let var = Variable {
+                value: Value::Int(x),
+                shape: if reference {
+                    Shape::Reference
+                } else {
+                    Shape::Plain
+                },
+                mutable: if reference { alias } else { mutable },
+                fixed: false,
+            };
+            if local {
+                self.bind_local(name.clone(), var, p.span())?
+            } else {
+                self.declare(name.clone(), var, p.span())?
+            }
+            if alias {
+                self.frames
+                    .last_mut()
+                    .unwrap()
+                    .entries
+                    .insert(name, (entry.name.clone(), entry.key, entry.scope));
+            }
+            Ok(())
+        };
+        match (&entry.value, pat) {
+            (Value::Optional(None), _) => Err(err(pat.span(), "None を unwrap できません")),
+            (_, Pat::Wild(_)) => Ok(()),
+            (Value::SomeTuple(row), Pat::Tuple(t)) if t.elems.len() == 2 => {
+                bind(&t.elems[0], row[0], false)?;
+                bind(&t.elems[1], row[1], true)
+            }
+            (Value::Optional(Some(x)), p) => bind(p, *x, true),
+            _ => Err(err(pat.span(), "マップの要素とパターンが一致しません")),
+        }
+    }
+    pub(super) fn move_entry(&mut self, pat: &Pat, e: &Expr, s: Span) -> Result<bool> {
+        let Expr::Path(p) = e else { return Ok(false) };
+        let Some(id) = p.path.get_ident() else {
+            return Ok(false);
+        };
+        let source = id.to_string();
+        let Some(frame) = self.frames[self.base..]
+            .iter()
+            .rev()
+            .find(|f| f.vars.contains_key(&source))
+        else {
+            return Ok(false);
+        };
+        let Some(entry) = frame.entries.get(&source).cloned() else {
+            return Ok(false);
+        };
+        if matches!(pat, Pat::Wild(_)) {
+            return Ok(true);
+        }
+        let scope = frame.id;
+        let (name, _) = binding(pat)?;
+        let value = self.variable(&source, s)?.clone();
+        self.note(&source, None);
+        self.pending.moved = Some((source.clone(), scope));
+        self.frames[self.base..]
+            .iter_mut()
+            .find(|f| f.id == scope)
+            .unwrap()
+            .moved
+            .insert(source);
+        self.bind_local(name.clone(), value, s)?;
+        self.frames.last_mut().unwrap().entries.insert(name, entry);
+        Ok(true)
+    }
+    pub(super) fn update_entry(&mut self, n: &str, s: Span) -> Result<()> {
+        let Some((name, key, owner)) = self.frames[self.base..]
+            .iter()
+            .rev()
+            .find(|f| f.vars.contains_key(n))
+            .and_then(|f| f.entries.get(n))
+            .cloned()
+        else {
+            return Ok(());
+        };
+        let Value::Int(value) = self.variable(n, s)?.value else {
+            return Err(err(s, "整数が必要です"));
+        };
+        self.note(n, None);
+        let missing = || err(s, "借用元の要素が見つかりません");
+        let map = self.frames[self.base..]
+            .iter_mut()
+            .find(|f| f.id == owner)
+            .and_then(|f| f.vars.get_mut(&name))
+            .ok_or_else(missing)?;
+        let Value::Array(a) = &mut map.value else {
+            return Err(missing());
+        };
+        let pair = a
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .find(|p| p[0] == key)
+            .ok_or_else(missing)?;
+        pair[1] = value;
+        let value = map.value.clone();
+        self.entry_owner = Some(owner);
+        let result = self.emit(s, Action::VariableChanged { name, value });
+        self.entry_owner = None;
+        result
+    }
+}

@@ -212,11 +212,30 @@ impl Machine<'_> {
         })
     }
     pub(super) fn tuple_value(&mut self, t: &syn::ExprTuple) -> Result<(Value, Shape)> {
+        self.tuple_with_widths(t, &[])
+    }
+    pub(super) fn local_tuple(
+        &mut self,
+        e: &Expr,
+        types: Option<&[Option<scalars::IntType>]>,
+    ) -> Result<(Value, Shape)> {
+        match (e, types) {
+            (Expr::Paren(p), _) => self.local_tuple(&p.expr, types),
+            (Expr::Tuple(t), Some(types)) => self.tuple_with_widths(t, types),
+            _ => self.initializer(e),
+        }
+    }
+    fn tuple_with_widths(
+        &mut self,
+        t: &syn::ExprTuple,
+        types: &[Option<scalars::IntType>],
+    ) -> Result<(Value, Shape)> {
         let mut items = vec![];
         let mut cells = vec![];
-        for e in &t.elems {
+        for (i, e) in t.elems.iter().enumerate() {
             let outer = std::mem::take(&mut self.pending);
-            items.push(self.eval(e)?);
+            let hint = types.get(i).copied().flatten().map(scalars::IntType::name);
+            items.push(self.eval_with_hint(e, hint.as_deref())?);
             let inputs = std::mem::replace(&mut self.pending, outer);
             self.merge_inputs(&inputs);
             cells.push(inputs.inputs);

@@ -14,13 +14,40 @@ impl Machine<'_> {
         &mut self,
         m: &syn::ExprMethodCall,
         dest: Option<&mut Shape>,
+        hint: Option<&str>,
     ) -> Result<Value> {
         let s = m.span();
         let op = m.method.to_string();
         if m.args.len() != usize::from(op == "unwrap_or" || op == "ok_or") {
             return Err(err(s, "引数が正しくありません"));
         }
-        let (v, kind) = self.eval_shaped(&m.receiver)?;
+        let inferred = self
+            .number_type(&m.receiver)
+            .or_else(|| {
+                if op == "unwrap_or" {
+                    self.number_type(m.args.first()?)
+                } else {
+                    None
+                }
+            })
+            .map(scalars::IntType::name);
+        let payload = match op.as_str() {
+            "unwrap" | "unwrap_or" | "unwrap_or_default" | "ok" | "ok_or" => {
+                hint.or(inferred.as_deref())
+            }
+            _ => None,
+        };
+        let (v, kind) = if matches!(op.as_str(), "unwrap_err" | "err") {
+            let error = hint
+                .and_then(scalars::IntType::named)
+                .or_else(|| self.error_type(&m.receiver));
+            let prev = std::mem::replace(&mut self.frames[self.base].expected_error, error);
+            let result = self.eval_shaped_with_hint(&m.receiver, None);
+            self.frames[self.base].expected_error = prev;
+            result?
+        } else {
+            self.eval_shaped_with_hint(&m.receiver, payload)?
+        };
         if let (Shape::RefTupleOption(width), "unwrap_or") = (&kind, op.as_str()) {
             let arg = &m.args[0];
             let (fallback, ty) = self.initializer(composite::inner(arg))?;
@@ -39,7 +66,7 @@ impl Machine<'_> {
             });
         }
         if op == "unwrap_or" && kind.borrowed_option() && matches!(v, Value::Optional(_)) {
-            let fallback = self.eval(composite::inner(&m.args[0]))?;
+            let fallback = self.eval_with_hint(composite::inner(&m.args[0]), payload)?;
             let Value::Optional(x) = v else {
                 unreachable!()
             };
@@ -77,7 +104,7 @@ impl Machine<'_> {
             } else {
                 &m.args[0]
             };
-            let (fallback, layout) = self.initializer(arg)?;
+            let (fallback, layout) = self.initializer_with_hint(arg, payload)?;
             if let Some(out) = dest {
                 *out = if borrowed { Shape::Reference } else { layout };
             }
@@ -176,7 +203,7 @@ impl Machine<'_> {
                 return Ok(Value::Array(row));
             }
             (Value::Optional(None), "unwrap_or") => {
-                let (default, kind) = self.initializer(&m.args[0])?;
+                let (default, kind) = self.initializer_with_hint(&m.args[0], payload)?;
                 if matches!(default, Value::Int(_)) || matches!(kind, Shape::Tuple(_)) {
                     return Ok(default);
                 }
@@ -188,7 +215,12 @@ impl Machine<'_> {
             (Value::SomeTuple(_), "is_some") => return Ok(Value::Bool(true)),
             (Value::SomeTuple(_), "is_none") => return Ok(Value::Bool(false)),
             (Value::Optional(x), "ok_or") => {
-                return Ok(Value::Outcome(x.ok_or(self.integer(&m.args[0])?)))
+                let hint = self.frames[self.base]
+                    .expected_error
+                    .map(scalars::IntType::name);
+                let arg = &m.args[0];
+                let error = eval::int(self.eval_with_hint(arg, hint.as_deref())?, arg.span())?;
+                return Ok(Value::Outcome(x.ok_or(error)));
             }
             (Value::Outcome(x), "ok") => return Ok(Value::Optional(x.ok())),
             (Value::Outcome(x), "err") => return Ok(Value::Optional(x.err())),
@@ -213,7 +245,7 @@ impl Machine<'_> {
             _ => return Err(err(s, "Option / Result のメソッドを確認してください")),
         };
         if let Some(arg) = m.args.first() {
-            let default = self.integer(arg)?;
+            let default = eval::int(self.eval_with_hint(arg, payload)?, arg.span())?;
             return Ok(Value::Int(value.unwrap_or(default)));
         }
         value
@@ -315,6 +347,11 @@ impl Machine<'_> {
         } else {
             self.eval_shaped(&m.expr)?
         };
+        let payload_type = if matches!(subject, Value::Outcome(Err(_))) {
+            self.error_type(&m.expr)
+        } else {
+            self.number_type(&m.expr)
+        };
         for arm in &m.arms {
             let s = arm.pat.span();
             let mut bind = Vec::new();
@@ -377,6 +414,22 @@ impl Machine<'_> {
                 }
                 (p @ (Pat::Lit(_) | Pat::Range(_) | Pat::Or(_)), Value::Character(ch)) => {
                     self.scalar_pattern(p, *ch as i128, true)?
+                }
+                (p @ Pat::Ident(_), v @ Value::Text(_)) => {
+                    self.payload_matches(p, v, false, &mut composite_bind)?
+                }
+                (Pat::Or(o), Value::Text(t)) => {
+                    let mut found = false;
+                    for p in &o.cases {
+                        let Pat::Lit(l) = p else {
+                            return Err(err(p.span(), "文字列リテラルが必要です"));
+                        };
+                        let syn::Lit::Str(v) = &l.lit else {
+                            return Err(err(p.span(), "文字列が必要です"));
+                        };
+                        found |= v.value() == *t;
+                    }
+                    found
                 }
                 (Pat::Lit(l), _) => self.eval(&Expr::Lit(l.clone()))? == subject,
                 (Pat::Ident(id), Value::SomeTuple(_)) if id.ident == "None" => false,
@@ -482,6 +535,18 @@ impl Machine<'_> {
                 )?;
             }
             for ((name, mutable), x) in bind {
+                if let Some(ty) = payload_type {
+                    if matches!(
+                        subject,
+                        Value::Int(_) | Value::Optional(Some(_)) | Value::Outcome(_)
+                    ) {
+                        self.frames
+                            .last_mut()
+                            .unwrap()
+                            .integer_types
+                            .insert(name.clone(), ty);
+                    }
+                }
                 self.declare(
                     name,
                     Variable {
@@ -533,6 +598,7 @@ impl Machine<'_> {
                     &arm.body
                 };
                 let value = self.branch_value(expr, hint, shape)?;
+                self.retain_branch_type(m.span(), expr);
                 // The consumer is emitted after the enclosing guard is restored.
                 // Keep the arm decision on the result, including individual cells.
                 let decision = Origin {

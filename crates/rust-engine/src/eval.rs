@@ -95,7 +95,12 @@ impl Machine<'_> {
         self.pending = Inputs::default();
         Ok(result)
     }
-    fn operand(&mut self, e: &Expr, comparison: bool) -> Result<(Value, Shape, Option<Access>)> {
+    fn operand(
+        &mut self,
+        e: &Expr,
+        comparison: bool,
+        hint: Option<&str>,
+    ) -> Result<(Value, Shape, Option<Access>)> {
         let mut e = e;
         if comparison {
             while let Expr::Reference(r) = e {
@@ -105,7 +110,7 @@ impl Machine<'_> {
                 e = &r.expr;
             }
         }
-        let (value, kind) = self.eval_shaped(e)?;
+        let (value, kind) = self.eval_shaped_with_hint(e, hint)?;
         // Tuple literals and collection entries must compare in the same representation.
         let v = if comparison || kind == Shape::Set {
             composite::normalize_item(value, &kind)
@@ -128,14 +133,28 @@ impl Machine<'_> {
         };
         Ok((v, kind, at))
     }
-    fn binary(&mut self, b: &syn::ExprBinary) -> Result<Value> {
+    fn binary(&mut self, b: &syn::ExprBinary, hint: Option<&str>) -> Result<Value> {
         let s = b.span();
         let comparison = matches!(
             b.op,
             B::Gt(_) | B::Lt(_) | B::Ge(_) | B::Le(_) | B::Eq(_) | B::Ne(_)
         );
         let outer = comparison.then(|| std::mem::take(&mut self.pending));
-        let (lhs, lhs_shape, left) = self.operand(&b.left, comparison)?;
+        let shift = matches!(b.op, B::Shl(_) | B::Shr(_));
+        let inferred = self
+            .number_type(&b.left)
+            .or_else(|| {
+                if shift {
+                    None
+                } else {
+                    self.number_type(&b.right)
+                }
+            })
+            .map(scalars::IntType::name);
+        let expected = inferred
+            .as_deref()
+            .or_else(|| hint.filter(|h| !comparison && scalars::IntType::named(h).is_some()));
+        let (lhs, lhs_shape, left) = self.operand(&b.left, comparison, expected)?;
         // Fenwick's low bit is independent of the width of the unsigned type.
         // Do not approximate wrapping_neg() for arbitrary expressions.
         if let (B::BitAnd(_), Expr::Path(p), Expr::MethodCall(m)) = (&b.op, &*b.left, &*b.right) {
@@ -160,7 +179,8 @@ impl Machine<'_> {
             }
             _ => (),
         }
-        let (rhs, rhs_shape, right) = self.operand(&b.right, comparison)?;
+        let (rhs, rhs_shape, right) =
+            self.operand(&b.right, comparison, if shift { None } else { expected })?;
         if let (Value::Float(a), Value::Float(c)) = (&lhs, &rhs) {
             if !comparison {
                 return numeric::float_math(&b.op, *a, *c, s);
@@ -342,12 +362,15 @@ impl Machine<'_> {
             self.emit(tail.span(), Action::LineExecuted)?;
             self.pending = flow::expression(tail);
             let v = self.branch_value(tail, hint, shape)?;
+            self.retain_branch_type(branch.span(), tail);
             if !prefix.is_empty() {
                 self.leave_binding(b.brace_token.span.close())?;
             }
             v
         } else {
-            self.eval_into(otherwise, hint, shape)?
+            let v = self.eval_into(otherwise, hint, shape)?;
+            self.retain_branch_type(branch.span(), otherwise);
+            v
         };
         self.guard = guard;
         // Keep dependencies from earlier operands and only the evaluated arm.
@@ -455,6 +478,9 @@ impl Machine<'_> {
             }
             if let Some(call) = self.record_call(m) {
                 return self.call_value(&call, shape);
+            }
+            if let Some(value) = self.scalar_method(m, hint, shape.as_deref_mut())? {
+                return Ok(value);
             }
             if let Some(value) = self.range_method(m, hint, shape.as_deref_mut())? {
                 return Ok(value);
@@ -656,6 +682,15 @@ impl Machine<'_> {
             }
         }
         let s = e.span();
+        // A sibling expression can determine the width before we know which
+        // branch will run. Inspect the AST without evaluating the other arm.
+        let inferred =
+            if hint.is_none() && matches!(e, Expr::If(_) | Expr::Match(_) | Expr::Array(_)) {
+                self.number_type(e).map(scalars::IntType::name)
+            } else {
+                None
+            };
+        let hint = hint.or(inferred.as_deref());
         match e {
             Expr::If(branch) => self.if_value(branch, hint, shape),
             Expr::Path(p) if self.constant(&p.path).is_some() => {
@@ -752,7 +787,7 @@ impl Machine<'_> {
                 }
             }
             Expr::MethodCall(m) if m.method == "abs" && m.args.is_empty() => {
-                match self.eval(&m.receiver)? {
+                match self.eval_with_hint(&m.receiver, hint)? {
                     Value::Float(f) => numeric::float(f.abs(), s),
                     v => Ok(Value::Int(int(v, s)?.abs())),
                 }
@@ -760,8 +795,21 @@ impl Machine<'_> {
             Expr::MethodCall(m)
                 if (m.method == "abs_diff" || m.method == "pow") && m.args.len() == 1 =>
             {
-                let a = self.integer(&m.receiver)?;
-                let b = self.integer(&m.args[0])?;
+                let (a, b) = if m.method == "pow" {
+                    (
+                        int(self.eval_with_hint(&m.receiver, hint)?, s)?,
+                        int(self.eval_with_hint(&m.args[0], Some("u32"))?, s)?,
+                    )
+                } else {
+                    let ty = self
+                        .number_type(&m.receiver)
+                        .or_else(|| self.number_type(&m.args[0]))
+                        .map(scalars::IntType::name);
+                    (
+                        int(self.eval_with_hint(&m.receiver, ty.as_deref())?, s)?,
+                        int(self.eval_with_hint(&m.args[0], ty.as_deref())?, s)?,
+                    )
+                };
                 let value = if m.method == "pow" {
                     a.checked_pow(
                         u32::try_from(b)
@@ -778,9 +826,11 @@ impl Machine<'_> {
             Expr::MethodCall(m)
                 if (m.method == "min" || m.method == "max") && m.args.len() == 1 =>
             {
-                let left = self.integer(&m.receiver)?;
+                let inferred = self.number_type(e).map(scalars::IntType::name);
+                let width = hint.or(inferred.as_deref());
+                let left = int(self.eval_with_hint(&m.receiver, width)?, m.receiver.span())?;
                 let first = self.events.len();
-                let right = self.integer(&m.args[0])?;
+                let right = int(self.eval_with_hint(&m.args[0], width)?, m.args[0].span())?;
                 let last = self.events.len();
                 let take_left = if m.method == "min" {
                     left <= right
@@ -867,7 +917,7 @@ impl Machine<'_> {
                     "map" | "map_err" | "and_then" | "any" | "all" | "find"
                 ) =>
             {
-                self.transform(m, shape)
+                self.transform(m, shape, hint)
             }
             Expr::MethodCall(m) if m.args.is_empty() && m.method == "clone" => {
                 let name = ident(clone_source(&m.receiver))?;
@@ -1026,7 +1076,7 @@ impl Machine<'_> {
                 syn::UnOp::Not(_) => Ok(Value::Bool(!boolean(self.eval(&u.expr)?, s)?)),
                 _ => Err(err(s, "未対応の単項演算です")),
             },
-            Expr::Binary(b) => self.binary(b),
+            Expr::Binary(b) => self.binary(b, hint),
             Expr::Tuple(t) => {
                 let (value, kind) = self.tuple_value(t)?;
                 if let Some(out) = shape {
@@ -1043,7 +1093,15 @@ impl Machine<'_> {
                 if c.args.len() != 1 {
                     return Err(err(s, "整数の引数が必要です"));
                 }
-                let (value, kind) = self.initializer(&c.args[0])?;
+                let error = self.frames[self.base]
+                    .expected_error
+                    .map(scalars::IntType::name);
+                let payload = if ident(&c.func)? == "Err" {
+                    error.as_deref()
+                } else {
+                    hint.filter(|h| scalars::IntType::named(h).is_some())
+                };
+                let (value, kind) = self.initializer_with_hint(&c.args[0], payload)?;
                 if ident(&c.func)? == "Some" {
                     if let Value::Character(ch) = value {
                         if let Some(out) = shape {
@@ -1090,9 +1148,9 @@ impl Machine<'_> {
                         | "err"
                         | "unwrap_err"
                 ) && !(m.method == "unwrap"
-                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !self.is_sequence_get(inner) && !matches!(inner.method.to_string().as_str(),"copied"|"cloned"|"unwrap"|"unwrap_or"|"unwrap_or_default"|"clone"|"nth"|"to_digit"|"map"|"map_err"|"and_then"|"find"|"reduce"|"ok"|"ok_or"|"err"|"min"|"max"|"first"|"last"|"next"|"next_back"|"first_key_value"|"last_key_value"|"binary_search"|"binary_search_by"|"binary_search_by_key"))) =>
+                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !self.is_sequence_get(inner) && !matches!(inner.method.to_string().as_str(),"checked_pow"|"copied"|"cloned"|"unwrap"|"unwrap_or"|"unwrap_or_default"|"clone"|"nth"|"to_digit"|"map"|"map_err"|"and_then"|"find"|"reduce"|"ok"|"ok_or"|"err"|"min"|"max"|"first"|"last"|"next"|"next_back"|"first_key_value"|"last_key_value"|"binary_search"|"binary_search_by"|"binary_search_by_key"))) =>
             {
-                let value = self.variant_method(m, shape.as_deref_mut())?;
+                let value = self.variant_method(m, shape.as_deref_mut(), hint)?;
                 if let (Value::Array(row), Some(out)) = (&value, shape) {
                     if !matches!(out, Shape::RefTuple(_)) {
                         *out = Shape::Tuple(row.len());
@@ -1115,7 +1173,7 @@ impl Machine<'_> {
                 }
                 Ok(var.value.clone())
             }
-            Expr::Array(a) => self.list_shaped(a.elems.iter(), s, shape),
+            Expr::Array(a) => self.list_shaped(a.elems.iter(), s, shape, hint),
             Expr::Call(c)
                 if c.args.is_empty()
                     && matches!(&*c.func,Expr::Path(p) if p.path.segments.len()==2 && p.path.segments[0].ident=="Vec" && p.path.segments[1].ident=="new") =>
@@ -1139,7 +1197,7 @@ impl Machine<'_> {
                     .map_err(syntax)?;
                 self.eval_into(&array, hint, shape)
             }
-            Expr::Repeat(r) => self.repeat(r, shape),
+            Expr::Repeat(r) => self.repeat(r, shape, hint),
             Expr::Field(f) => {
                 if let syn::Member::Unnamed(k) = &f.member {
                     let base = if let Expr::Index(row) = &*f.base {
@@ -1377,9 +1435,17 @@ impl Machine<'_> {
                 }
                 Ok(value)
             }
+            Expr::MethodCall(m) => Err(err(
+                m.method.span(),
+                format!(
+                    "未対応のメソッドまたは引数です: .{}()（引数 {} 個）",
+                    m.method,
+                    m.args.len()
+                ),
+            )),
             _ => Err(err(
                 s,
-                "未対応の式です。整数・bool・配列・len() などを使用してください",
+                "未対応の式です。式を小さな代入に分けて確認してください",
             )),
         }
     }

@@ -32,7 +32,7 @@ pub(super) fn type_name(t: &Type) -> Option<String> {
         None
     }
 }
-fn generic(m: &Method) -> Option<String> {
+pub(super) fn generic(m: &Method) -> Option<String> {
     let GenericArgument::Type(t) = m.turbofish.as_ref()?.args.first()? else {
         return None;
     };

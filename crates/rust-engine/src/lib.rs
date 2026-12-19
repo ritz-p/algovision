@@ -56,6 +56,7 @@ const MIN_INT: i128 = i64::MIN as i128;
 mod btree;
 mod builtins;
 mod numeric;
+mod scalars;
 type Result<T> = std::result::Result<T, Diagnostic>;
 fn location(s: Span) -> Location {
     Location {
@@ -115,6 +116,8 @@ struct Variable {
 }
 #[derive(Default)]
 struct Frame {
+    tuple_types: HashMap<String, Vec<Option<scalars::IntType>>>,
+    integer_types: HashMap<String, scalars::IntType>,
     windows: HashMap<String, sequence::Windows>,
     id: usize,
     moved: std::collections::HashSet<String>,
@@ -125,6 +128,12 @@ struct Frame {
     closures: HashMap<String, std::rc::Rc<closures::LocalClosure>>,
     entries: HashMap<String, (String, i128, usize)>,
     loans: HashMap<String, Vec<bool>>,
+    error_types: HashMap<String, scalars::IntType>,
+    return_error: Option<scalars::IntType>,
+    expected_error: Option<scalars::IntType>,
+    return_type: Option<scalars::IntType>,
+    return_tuple: Option<Vec<Option<scalars::IntType>>>,
+    branch_types: HashMap<std::ops::Range<usize>, scalars::IntType>,
     versions: HashMap<String, flow::Writers>,
     // A hidden &mut parameter still owns the value to copy back on return.
     hidden_refs: HashMap<String, (Value, Shape, Option<Origin>)>,
@@ -132,6 +141,7 @@ struct Frame {
 }
 struct Machine<'a> {
     constants: HashMap<String, Value>,
+    constant_types: HashMap<String, scalars::IntType>,
     change: Option<Change>,
     profile: Option<profile::Recorder>,
     stdin: input::Cursor,
@@ -141,6 +151,7 @@ struct Machine<'a> {
     entry_owner: Option<usize>,
     links: HashMap<String, Vec<usize>>,
     records: HashMap<String, Vec<String>>,
+    record_types: HashMap<String, Vec<Option<scalars::IntType>>>,
     functions: HashMap<String, &'a syn::ItemFn>,
     local_functions: calls::LocalFunctions<'a>,
     call_blocks: HashMap<usize, &'a syn::Block>,
@@ -446,6 +457,9 @@ impl Machine<'_> {
                         .entry(n.clone())
                         .or_insert((old.value, old.shape, last));
                 }
+                frame.tuple_types.remove(&n);
+                frame.integer_types.remove(&n);
+                frame.error_types.remove(&n);
                 frame.shared_slices.remove(&n);
                 frame.moved.remove(&n);
                 frame.loans.remove(&n);
@@ -555,7 +569,10 @@ fn run(
     }
     let mut file = syn::parse_file(src).map_err(syntax)?;
     let labels = vector_record::lower(&mut file)?;
-    let records = containers::definitions(&file)?;
+    let containers::RecordDefinitions {
+        names: records,
+        types: record_types,
+    } = containers::definitions(&file)?;
     syntax_ext::lower(&mut file, &records)?;
     let functions = calls::definitions(&file)?;
     let arguments = syntax_ext::macro_blocks(&file);
@@ -568,6 +585,7 @@ fn run(
     }
     let mut vm = Machine {
         constants: HashMap::new(),
+        constant_types: HashMap::new(),
         change,
         entry_owner: None,
         budget: if profile.is_some() {
@@ -581,6 +599,7 @@ fn run(
         guard: None,
         links: recursive::definitions(&file),
         records,
+        record_types,
         functions,
         local_functions: calls::LocalFunctions::collect(&file, &arguments)?,
         call_blocks: HashMap::from([(0, &*main.block)]),

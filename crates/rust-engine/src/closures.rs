@@ -3,7 +3,10 @@ use super::*;
 use syn::visit::Visit;
 
 pub(super) struct LocalClosure {
-    expr: syn::ExprClosure,
+    pub(super) expr: syn::ExprClosure,
+    integer_types: HashMap<String, scalars::IntType>,
+    error_types: HashMap<String, scalars::IntType>,
+    tuple_types: HashMap<String, Vec<Option<scalars::IntType>>>,
     closures: HashMap<String, std::rc::Rc<LocalClosure>>,
     captured: Vec<(String, Variable, Inputs)>,
 }
@@ -148,12 +151,24 @@ impl Machine<'_> {
             names.0.remove(&binding(p)?.0);
         }
         let mut captured = Vec::new();
+        let mut integer_types = HashMap::new();
+        let mut error_types = HashMap::new();
+        let mut tuple_types = HashMap::new();
         let mut closures = HashMap::new();
         for n in names.0 {
             if let Some(f) = self.callable_owner(&n, expr.span()) {
                 if let Some(closure) = f.closures.get(&n) {
                     closures.insert(n, closure.clone());
                     continue;
+                }
+                if let Some(ty) = f.integer_types.get(&n) {
+                    integer_types.insert(n.clone(), *ty);
+                }
+                if let Some(ty) = f.error_types.get(&n) {
+                    error_types.insert(n.clone(), *ty);
+                }
+                if let Some(fields) = f.tuple_types.get(&n) {
+                    tuple_types.insert(n.clone(), fields.clone());
                 }
                 let mut v = self.variable(&n, expr.span())?.clone();
                 self.note(&n, None);
@@ -178,6 +193,9 @@ impl Machine<'_> {
             std::rc::Rc::new(LocalClosure {
                 expr: expr.clone(),
                 captured,
+                integer_types,
+                error_types,
+                tuple_types,
                 closures,
             }),
         );
@@ -232,8 +250,16 @@ impl Machine<'_> {
         let outer = std::mem::take(&mut self.pending);
         let mut frame = Frame {
             closures: closure.closures.clone(),
+            integer_types: closure.integer_types.clone(),
+            error_types: closure.error_types.clone(),
+            tuple_types: closure.tuple_types.clone(),
             ..Default::default()
         };
+        if let syn::ReturnType::Type(_, ty) = &expr.output {
+            frame.return_type = scalars::declared_integer(ty);
+            frame.return_error = scalars::error_hint(ty);
+            frame.return_tuple = scalars::tuple_annotation(ty);
+        }
         for n in closure.closures.keys() {
             frame
                 .binding_positions
@@ -244,7 +270,33 @@ impl Machine<'_> {
         let mut available = self.budget;
         for (p, a) in expr.inputs.iter().zip(&call.args) {
             let (name, mutable) = binding(p)?;
-            let (value, shape) = self.initializer(a)?;
+            let declared = if let Pat::Type(t) = p {
+                Some(&*t.ty)
+            } else {
+                None
+            };
+            let hint = declared.and_then(scalars::binding_hint);
+            let fields = declared.and_then(scalars::tuple_annotation);
+            let (value, shape) = if let Some(types) = &fields {
+                self.local_tuple(a, Some(types))?
+            } else {
+                self.typed_initializer(a, hint.as_deref(), declared.and_then(scalars::error_hint))?
+            };
+            if let Some(ty) = declared
+                .and_then(scalars::declared_integer)
+                .or_else(|| self.number_type(a))
+            {
+                frame.integer_types.insert(name.clone(), ty);
+            }
+            if let Some(ty) = declared
+                .and_then(scalars::error_hint)
+                .or_else(|| self.error_type(a))
+            {
+                frame.error_types.insert(name.clone(), ty);
+            }
+            if let Some(fields) = fields.or_else(|| self.tuple_widths(a)) {
+                frame.tuple_types.insert(name.clone(), fields);
+            }
             let (value, shape) = if let Pat::Type(t) = p {
                 calls::checked(calls::kind(&t.ty)?, value, &shape, a.span())?
             } else {
@@ -349,6 +401,9 @@ impl Machine<'_> {
         } else {
             (expr.body.span(), Some(self.initializer(&expr.body)?))
         };
+        let result_type = self.frames[self.base]
+            .return_type
+            .or_else(|| self.number_type(&expr.body));
         let result = match (&expr.output, result) {
             (syn::ReturnType::Type(_, ty), Some((v, shape))) => {
                 Some(calls::checked(calls::kind(ty)?, v, &shape, end)?)
@@ -367,6 +422,11 @@ impl Machine<'_> {
         self.frames.pop();
         self.calls.pop();
         self.base = caller_base;
+        if let Some(ty) = result_type {
+            self.frames[self.base]
+                .branch_types
+                .insert(s.byte_range(), ty);
+        }
         self.guard = guard;
         self.pending = outer;
         if result.is_some() {

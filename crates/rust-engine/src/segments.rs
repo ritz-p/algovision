@@ -40,7 +40,8 @@ impl Machine<'_> {
             let (to, w) = self.edge_pair(expr)?;
             (RowKind::Weighted, vec![to, w])
         } else {
-            match self.eval(expr)? {
+            let hint = self.element_hint(&name, expr);
+            match self.eval_with_hint(expr, hint.as_deref())? {
                 Value::Int(n) => (RowKind::Numbers, vec![n]),
                 Value::Character(c) => (RowKind::Chars, vec![c as i128]),
                 Value::Bool(b) => (RowKind::Bools, vec![i128::from(b)]),

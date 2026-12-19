@@ -137,6 +137,7 @@ impl Machine<'_> {
         &mut self,
         m: &syn::ExprMethodCall,
         dest: Option<&mut Shape>,
+        hint: Option<&str>,
     ) -> Result<Value> {
         let s = m.span();
         let [Expr::Closure(c)] = m.args.iter().collect::<Vec<_>>()[..] else {
@@ -188,7 +189,9 @@ impl Machine<'_> {
                 } else {
                     let x = self.iter_read(&name, i, s)?;
                     let value = self.item_value(&name, x, s)?;
+                    let ty = self.number_type(&m.receiver);
                     self.closure_item(&c.inputs[0], value, borrowed, op == "find")?;
+                    self.item_integer_type(ty);
                     x
                 };
                 let result = self.eval(&c.body)?;
@@ -210,7 +213,16 @@ impl Machine<'_> {
                 Value::Bool(op == "all")
             });
         }
-        let (v, kind) = self.eval_shaped(&m.receiver)?;
+        // map_err changes only the error. The success type still constrains the receiver.
+        let error = self.frames[self.base].expected_error;
+        let (v, kind) = if op == "map_err" {
+            self.frames[self.base].expected_error = None;
+            let result = self.eval_shaped_with_hint(&m.receiver, hint);
+            self.frames[self.base].expected_error = error;
+            result?
+        } else {
+            self.eval_shaped(&m.receiver)?
+        };
         let x = match (&v, op.as_str()) {
             (Value::Optional(Some(x)) | Value::Outcome(Ok(x)), "map" | "and_then")
             | (Value::Outcome(Err(x)), "map_err") => *x,
@@ -237,8 +249,21 @@ impl Machine<'_> {
             kind,
             Shape::RefOption | Shape::RefCharOption | Shape::RefBoolOption
         );
+        let ty = if op == "map_err" {
+            self.error_type(&m.receiver)
+        } else {
+            self.number_type(&m.receiver)
+        };
         self.closure_item(&c.inputs[0], item, borrowed, false)?;
-        let (out, output_kind) = self.eval_shaped(&c.body)?;
+        self.item_integer_type(ty);
+        let error_hint = error.map(scalars::IntType::name);
+        let output_hint = if op == "map_err" {
+            error_hint.as_deref()
+        } else {
+            hint
+        };
+        let (out, output_kind) = self.eval_shaped_with_hint(&c.body, output_hint)?;
+        self.retain_branch_type(m.span(), &c.body);
         self.leave_binding(c.body.span())?;
         if let Some(dest) = dest {
             if op == "and_then" {
@@ -260,6 +285,14 @@ impl Machine<'_> {
             (Value::Optional(_), "and_then", y @ Value::Optional(_))
             | (Value::Outcome(_), "and_then", y @ Value::Outcome(_)) => Ok(y),
             _ => Err(err(s, "クロージャの戻り値を確認してください")),
+        }
+    }
+    fn item_integer_type(&mut self, ty: Option<scalars::IntType>) {
+        if let Some(ty) = ty {
+            let frame = self.frames.last_mut().unwrap();
+            for n in frame.vars.keys() {
+                frame.integer_types.insert(n.clone(), ty);
+            }
         }
     }
     fn bind_composite_item(
@@ -651,8 +684,12 @@ impl Machine<'_> {
             stages[index].3 = self.index(arg)?;
         }
         // A method receiver (including its adapter arguments) precedes the fold seed.
+        let mut acc_type = hint.and_then(scalars::IntType::named);
         let mut acc = if m.method == "fold" {
-            Some(self.integer(&m.args[0])?)
+            let seed = &m.args[0];
+            let value = eval::int(self.eval_with_hint(seed, hint)?, seed.span())?;
+            acc_type = acc_type.or_else(|| self.number_type(seed));
+            Some(value)
         } else {
             None
         };
@@ -702,6 +739,15 @@ impl Machine<'_> {
         let mut total = 0i128;
         let mut outer = std::mem::take(&mut self.pending);
         let mut stop = false;
+        let target = stdio::generic(m)
+            .as_deref()
+            .and_then(scalars::IntType::named)
+            .or_else(|| hint.and_then(scalars::IntType::named))
+            .map(scalars::IntType::name);
+        let last_map = stages
+            .iter()
+            .find(|(op, ..)| op == "map" || op == "filter_map")
+            .and_then(|(_, c, ..)| *c);
         for i in indices {
             if stages
                 .iter()
@@ -723,6 +769,7 @@ impl Machine<'_> {
             } else {
                 None
             };
+            let mut item_type = self.number_type(source);
             let mut typed_item = typed;
             let mut compound_item = compound;
             let mut x = if pair.is_some() || tuple || compound {
@@ -771,12 +818,33 @@ impl Machine<'_> {
                         Value::Int(x)
                     };
                     self.closure_item(&c.inputs[0], value, borrowed, predicate)?;
+                    self.item_integer_type(item_type);
                 }
-                let (value, result_kind) = if chars && matches!(op.as_str(), "map" | "filter_map") {
-                    self.eval_shaped(&c.body)?
+                let output_hint = if last_map.is_some_and(|last| std::ptr::eq(last, *c))
+                    && matches!(
+                        m.method.to_string().as_str(),
+                        "collect" | "sum" | "product" | "min" | "max" | "reduce"
+                    ) {
+                    target.as_deref()
                 } else {
-                    (self.eval(&c.body)?, Shape::Plain)
+                    None
                 };
+                let (value, result_kind) = if chars && matches!(op.as_str(), "map" | "filter_map") {
+                    self.eval_shaped_with_hint(&c.body, output_hint)?
+                } else {
+                    (self.eval_with_hint(&c.body, output_hint)?, Shape::Plain)
+                };
+                if op == "map" || op == "filter_map" {
+                    item_type = self.number_type(&c.body);
+                }
+                if last_map.is_some_and(|last| std::ptr::eq(last, *c))
+                    && matches!(
+                        m.method.to_string().as_str(),
+                        "collect" | "sum" | "product" | "min" | "max" | "reduce"
+                    )
+                {
+                    self.retain_branch_type(m.span(), &c.body);
+                }
                 self.leave_binding(c.body.span())?;
                 if op == "map" || op == "filter_map" {
                     compound_item = false;
@@ -842,6 +910,7 @@ impl Machine<'_> {
             }
             let expanded = if let Some(c) = flat.filter(|_| keep) {
                 self.push_item(&c.inputs[0], Value::Int(x), borrowed)?;
+                self.item_integer_type(item_type);
                 borrowed = false;
                 let items = match &*c.body {
                     Expr::Range(r) => {
@@ -863,6 +932,7 @@ impl Machine<'_> {
                         items
                     }
                 };
+                item_type = self.number_type(&c.body);
                 self.leave_binding(c.body.span())?;
                 Some(items)
             } else {
@@ -886,12 +956,23 @@ impl Machine<'_> {
                     return Err(err(s, "反復結果の要素数が上限を超えました"));
                 }
                 if let Some(c) = combine {
+                    if m.method == "reduce" {
+                        acc_type = acc_type.or(item_type);
+                        item_type = item_type.or(acc_type);
+                    }
                     acc = Some(if let Some(previous) = acc {
                         self.pending = outer;
                         self.push_binding(&c.inputs[0], Value::Int(previous))?;
+                        self.item_integer_type(acc_type);
                         self.pending = deps.clone();
                         self.push_item(&c.inputs[1], Value::Int(x), borrowed)?;
-                        let result = self.integer(&c.body)?;
+                        self.item_integer_type(item_type);
+                        let width = acc_type.map(scalars::IntType::name);
+                        let result = eval::int(
+                            self.eval_with_hint(&c.body, width.as_deref())?,
+                            c.body.span(),
+                        )?;
+                        acc_type = acc_type.or_else(|| self.number_type(&c.body));
                         self.leave_binding(c.body.span())?;
                         self.leave_binding(c.body.span())?;
                         outer = std::mem::take(&mut self.pending);
@@ -922,6 +1003,13 @@ impl Machine<'_> {
                 if let Some(dest) = shape {
                     *dest = kind;
                 }
+            }
+        }
+        if combine.is_some() {
+            if let Some(ty) = acc_type {
+                self.frames[self.base]
+                    .branch_types
+                    .insert(s.byte_range(), ty);
             }
         }
         if m.method == "fold" {

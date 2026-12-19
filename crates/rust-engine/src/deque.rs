@@ -77,7 +77,8 @@ impl Machine<'_> {
         s: Span,
     ) -> Result<()> {
         self.writable(&name, s)?;
-        let (value, kind) = self.initializer(expr)?;
+        let hint = self.element_hint(&name, expr);
+        let (value, kind) = self.initializer_with_hint(expr, hint.as_deref())?;
         if kind == Shape::Chars && self.variable(&name, s)?.shape == Shape::EmptyDeque {
             if let Value::Array(a) = value {
                 let items = a
@@ -304,6 +305,7 @@ impl Machine<'_> {
         borrowed: bool,
         kind: Shape,
     ) -> Result<()> {
+        let item_type = self.number_type(&f.expr);
         let pat = self.start_item(&f.pat, ordinal)?;
         let (pat, shape) = match pat {
             Pat::Reference(p) if borrowed => (&*p.pat, kind),
@@ -312,6 +314,13 @@ impl Machine<'_> {
         };
         if !matches!(pat, Pat::Wild(_)) {
             let (name, mutable) = binding(pat)?;
+            if let Some(ty) = item_type {
+                self.frames
+                    .last_mut()
+                    .unwrap()
+                    .integer_types
+                    .insert(name.clone(), ty);
+            }
             self.declare(
                 name,
                 Variable {

@@ -62,10 +62,20 @@ impl Machine<'_> {
         };
         self.pending = flow::expression(expr);
         let hint = match pat {
-            Pat::Type(t) => stdio::type_name(&t.ty),
+            Pat::Type(t) => scalars::binding_hint(&t.ty),
             _ => None,
         };
-        let (value, mut shape) = self.initializer_with_hint(expr, hint.as_deref())?;
+        let error = if let Pat::Type(t) = pat {
+            scalars::error_hint(&t.ty)
+        } else {
+            None
+        };
+        let (value, mut shape) = match pat {
+            Pat::Type(t) if matches!(&*t.ty, syn::Type::Tuple(_)) => {
+                self.local_tuple(expr, scalars::tuple_annotation(&t.ty).as_deref())?
+            }
+            _ => self.typed_initializer(expr, hint.as_deref(), error)?,
+        };
         if shape == Shape::Plain && matches!(value, Value::Optional(None)) {
             if let Some(declared) = declared_char_option(pat) {
                 shape = declared;
@@ -232,27 +242,53 @@ impl Machine<'_> {
                             }
                         }
                     }
-                    if let Pat::Tuple(pattern) = &l.pat {
+                    let (local_pat, declared) = if let Pat::Type(t) = &l.pat {
+                        (&*t.pat, scalars::tuple_annotation(&t.ty))
+                    } else {
+                        (&l.pat, None)
+                    };
+                    if let Pat::Tuple(pattern) = local_pat {
                         self.pending = flow::expression(&init.expr);
-                        let init_value = self.initializer(&init.expr)?;
+                        let init_value = self.local_tuple(&init.expr, declared.as_deref())?;
+                        // Snapshot widths before a binding shadows one of the source names.
+                        let widths = declared.or_else(|| self.tuple_widths(&init.expr));
                         if let (Value::Composite(_), _) = &init_value {
                             self.bind_composite(
-                                &l.pat,
+                                local_pat,
                                 init_value.0,
                                 init_value.1 == Shape::Reference,
                                 true,
                             )?;
-                            continue;
+                        } else {
+                            let (
+                                Value::Array(values),
+                                kind @ (Shape::Tuple(_) | Shape::RefTuple(_)),
+                            ) = init_value
+                            else {
+                                return Err(err(s, "タプルが必要です"));
+                            };
+                            if let Some(path) = flow::binding_source(&init.expr) {
+                                self.capture_row(&ident(path)?);
+                            }
+                            self.unpack_items(
+                                pattern,
+                                &values,
+                                matches!(kind, Shape::RefTuple(_)),
+                            )?;
                         }
-                        let (Value::Array(values), kind @ (Shape::Tuple(_) | Shape::RefTuple(_))) =
-                            init_value
-                        else {
-                            return Err(err(s, "タプルが必要です"));
-                        };
-                        if let Some(path) = flow::binding_source(&init.expr) {
-                            self.capture_row(&ident(path)?);
+                        if let Some(widths) = widths {
+                            let frame = self.frames.last_mut().unwrap();
+                            for (p, width) in pattern.elems.iter().zip(widths) {
+                                let p = if let Pat::Reference(r) = p {
+                                    &*r.pat
+                                } else {
+                                    p
+                                };
+                                if let (Pat::Ident(id), Some(ty)) = (p, width) {
+                                    frame.integer_types.insert(id.ident.to_string(), ty);
+                                }
+                            }
                         }
-                        self.unpack_items(pattern, &values, matches!(kind, Shape::RefTuple(_)))?;
                         continue;
                     }
                     let (name, mut variable) = self.prepare_local(&l.pat, &init.expr, s)?;
@@ -261,7 +297,41 @@ impl Machine<'_> {
                         self.bind_local(name.clone(), variable, s)?;
                         self.frames.last_mut().unwrap().shared_slices.insert(name);
                     } else {
-                        self.bind_local(name, variable, s)?;
+                        let ty = if let Pat::Type(t) = &l.pat {
+                            scalars::declared_integer(&t.ty)
+                        } else {
+                            None
+                        }
+                        .or_else(|| self.number_type(&init.expr));
+                        let error = if let Pat::Type(t) = &l.pat {
+                            scalars::error_hint(&t.ty)
+                        } else {
+                            None
+                        }
+                        .or_else(|| self.error_type(&init.expr));
+                        let fields = declared.or_else(|| self.tuple_widths(&init.expr));
+                        self.bind_local(name.clone(), variable, s)?;
+                        if let Some(fields) = fields {
+                            self.frames
+                                .last_mut()
+                                .unwrap()
+                                .tuple_types
+                                .insert(name.clone(), fields);
+                        }
+                        if let Some(error) = error {
+                            self.frames
+                                .last_mut()
+                                .unwrap()
+                                .error_types
+                                .insert(name.clone(), error);
+                        }
+                        if let Some(kind) = ty {
+                            self.frames
+                                .last_mut()
+                                .unwrap()
+                                .integer_types
+                                .insert(name, kind);
+                        }
                     }
                 }
                 Stmt::Expr(e, semi) => {
@@ -503,11 +573,11 @@ impl Machine<'_> {
             }
             Expr::Block(b) => self.scoped(&b.block, None, tail)?,
             Expr::Return(r) => {
-                let value = r.expr.as_ref().map(|e| self.initializer(e)).transpose()?;
+                let value = r.expr.as_ref().map(|e| self.return_value(e)).transpose()?;
                 self.returning = Some((s, value));
             }
             _ if tail => {
-                let value = self.initializer(e)?;
+                let value = self.return_value(e)?;
                 self.returning = Some((s, Some(value)));
             }
             Expr::Call(c) => {
@@ -581,7 +651,11 @@ impl Machine<'_> {
                 }
             }
         }
-        let (mut value, rhs_shape) = self.eval_shaped(right)?;
+        let expected = self.number_type(left).map(scalars::IntType::name);
+        let error = self.error_type(left);
+        let prev = std::mem::replace(&mut self.frames[self.base].expected_error, error);
+        let (mut value, rhs_shape) = self.eval_shaped_with_hint(right, expected.as_deref())?;
+        self.frames[self.base].expected_error = prev;
         if let Expr::Unary(u) = left {
             if let (syn::UnOp::Deref(_), Expr::MethodCall(m)) = (&u.op, &*u.expr) {
                 let (name, index) = self.entry_slot(m)?;
@@ -1024,7 +1098,8 @@ impl Machine<'_> {
         let mut params = vec![];
         for arg in &m.args {
             if tuple_push {
-                let (v, kind) = self.initializer(arg)?;
+                let hint = self.element_hint(&name, arg);
+                let (v, kind) = self.initializer_with_hint(arg, hint.as_deref())?;
                 if let (Value::Array(row), Shape::Tuple(_)) = (&v, kind) {
                     return self.push_tuple(name, row.clone(), false, s);
                 }
@@ -1058,7 +1133,12 @@ impl Machine<'_> {
                 }
                 params.push(int(v, s)?);
             } else {
-                params.push(self.integer(arg)?);
+                if m.method == "push" {
+                    let hint = self.element_hint(&name, arg);
+                    params.push(int(self.eval_with_hint(arg, hint.as_deref())?, s)?);
+                } else {
+                    params.push(self.integer(arg)?);
+                }
             }
         }
         let limit = self.array_limit();
@@ -1152,15 +1232,27 @@ impl Machine<'_> {
                     .ok_or_else(|| err(m.span(), "書式文字列の波括弧が対応していません"))?;
                 rest = suffix;
                 let (key, spec) = field.split_once(':').unwrap_or((field, ""));
+                let (spec, radix) = if let Some(prefix) = spec.strip_suffix('b') {
+                    (prefix, 2)
+                } else if let Some(prefix) = spec.strip_suffix('o') {
+                    (prefix, 8)
+                } else {
+                    (spec, 10)
+                };
+                let (spec, align) = if let Some(w) = spec.strip_prefix("0>") {
+                    (w, true)
+                } else {
+                    (spec, false)
+                };
                 let width = match spec {
-                    "" | "?" => 0,
-                    _ if spec.starts_with('.') => 0,
-                    _ if spec.starts_with('0') => spec
+                    "" | "?" if !align => 0,
+                    _ if spec.starts_with('.') && radix == 10 && !align => 0,
+                    _ if spec.starts_with('0') || align => spec
                         .parse::<usize>()
                         .ok()
                         .filter(|n| *n <= 1024)
                         .ok_or_else(|| err(m.span(), "ゼロ埋めの幅は 1024 以下です"))?,
-                    _ => return Err(err(m.span(), "未対応の書式です")),
+                    _ => return Err(err(m.span(), format!("未対応の書式です: {field}"))),
                 };
                 let captured;
                 let arg = if key.is_empty() {
@@ -1182,13 +1274,34 @@ impl Machine<'_> {
                     &captured
                 };
                 let (value, shape) = self.eval_shaped(arg)?;
-                text.push_str(&match value {
+                if radix != 10 && !matches!(value, Value::Int(_)) {
+                    return Err(err(arg.span(), "基数指定には整数が必要です"));
+                }
+                let digits = if align { 0 } else { width };
+                let rendered = match value {
                     Value::Composite(c) => c.display(),
                     Value::Text(t) if spec == "?" => format!("{t:?}"),
                     Value::Character(c) if spec == "?" => format!("{c:?}"),
                     Value::Text(t) => t,
                     Value::Character(c) => c.to_string(),
-                    Value::Int(i) => format!("{i:0width$}"),
+                    Value::Int(i) if radix != 10 => {
+                        let n = self.number_type(arg).map_or_else(
+                            || {
+                                if i < 0 {
+                                    (i as i32 as u32) as u128
+                                } else {
+                                    i as u128
+                                }
+                            },
+                            |ty| ty.mask(i),
+                        );
+                        if radix == 2 {
+                            format!("{n:0digits$b}")
+                        } else {
+                            format!("{n:0digits$o}")
+                        }
+                    }
+                    Value::Int(i) => format!("{i:0digits$}"),
                     Value::Float(x) => {
                         if let Some(p) = spec.strip_prefix('.') {
                             let digits = p
@@ -1300,7 +1413,12 @@ impl Machine<'_> {
                     Value::Matrix { data, cols } => {
                         format!("{:?}", data.chunks(cols).collect::<Vec<_>>())
                     }
-                });
+                };
+                if align {
+                    text.push_str(&format!("{rendered:0>width$}"));
+                } else {
+                    text.push_str(&rendered);
+                }
                 if text.len() > limit {
                     return Err(err(m.span(), "出力が長すぎます"));
                 }

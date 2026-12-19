@@ -62,7 +62,11 @@ impl Machine<'_> {
                     next.push(c);
                     continue;
                 }
-                let value = self.eval(&c.expr)?;
+                let hint = scalars::binding_hint(&c.ty);
+                let value = self.eval_with_hint(&c.expr, hint.as_deref())?;
+                if let Some(ty) = hint.as_deref().and_then(scalars::IntType::named) {
+                    self.constant_types.insert(c.ident.to_string(), ty);
+                }
                 let valid = match (&value, &*c.ty) {
                     (Value::Int(_), ty) => calls::integer_type(ty),
                     (Value::Float(_), syn::Type::Path(p)) => p.path.is_ident("f64"),

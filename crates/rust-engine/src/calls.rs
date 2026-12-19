@@ -577,6 +577,19 @@ impl Machine<'_> {
                 return Err(err(s, "引数が不正です"));
             };
             let (name, mutable) = binding(&p.pat)?;
+            let declared = match &*p.ty {
+                Type::Reference(r) => &*r.elem,
+                other => other,
+            };
+            if let Some(fields) = scalars::tuple_annotation(declared) {
+                frame.tuple_types.insert(name.clone(), fields);
+            }
+            if let Some(ty) = scalars::declared_integer(declared) {
+                frame.integer_types.insert(name.clone(), ty);
+            }
+            if let Some(ty) = scalars::error_hint(declared) {
+                frame.error_types.insert(name.clone(), ty);
+            }
             let mut borrow = None;
             let (value, mutable, fixed, shape) = if let Type::Reference(t) = &*p.ty {
                 frame.reference_params.insert(name.clone());
@@ -642,6 +655,16 @@ impl Machine<'_> {
                             mutable: change,
                         });
                     }
+                    if name == "__av_self" {
+                        // self.field is lowered to an indexed read from this argument.
+                        if let Shape::Record(ty) = &self.variable(&original, s)?.shape {
+                            frame
+                                .tuple_types
+                                .insert(name.clone(), self.record_types[ty].clone());
+                        } else if let Some(fields) = self.tuple_widths(unparen(e)) {
+                            frame.tuple_types.insert(name.clone(), fields);
+                        }
+                    }
                     let v = if change {
                         &*self.writable(&original, s)?
                     } else {
@@ -680,7 +703,16 @@ impl Machine<'_> {
                     (value, change, fixed, layout)
                 }
             } else {
-                let (v, source) = self.initializer(e)?;
+                let expected = frame
+                    .integer_types
+                    .get(&name)
+                    .copied()
+                    .map(scalars::IntType::name);
+                let (v, source) = if let Some(fields) = frame.tuple_types.get(&name) {
+                    self.local_tuple(e, Some(fields))?
+                } else {
+                    self.typed_initializer(e, expected.as_deref(), scalars::error_hint(declared))?
+                };
                 let (v, layout) = checked(kind(&p.ty)?, v, &source, e.span())?;
                 // Plain arrays in existing lessons use copy-on-call semantics.
                 if !matches!(layout, Shape::Plain | Shape::Tuple(_)) {
@@ -741,6 +773,13 @@ impl Machine<'_> {
         let parent = self.calls.last().copied().unwrap_or(0);
         let caller_base = self.base;
         self.base = self.frames.len();
+        if let ReturnType::Type(_, t) = &f.sig.output {
+            frame.return_tuple = scalars::tuple_annotation(t);
+            frame.return_error = scalars::error_hint(t);
+            frame.return_type = scalars::binding_hint(t)
+                .as_deref()
+                .and_then(scalars::IntType::named);
+        }
         frame.id = id;
         self.frames.push(frame);
         self.calls.push(id);

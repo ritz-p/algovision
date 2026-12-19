@@ -64,7 +64,8 @@ impl Machine<'_> {
     pub(super) fn vec_insert(&mut self, name: &str, m: &syn::ExprMethodCall) -> Result<()> {
         let s = m.span();
         let index = self.index(&m.args[0])?;
-        let item = self.eval(&m.args[1])?;
+        let hint = self.element_hint(name, &m.args[1]);
+        let item = self.eval_with_hint(&m.args[1], hint.as_deref())?;
         let limit = self.array_limit();
         let v = self.writable(name, s)?;
         if v.fixed {

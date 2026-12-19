@@ -97,7 +97,11 @@ impl Machine<'_> {
             }
             seen[j] = true;
             let v = if !self.links[ty].contains(&j) {
-                self.integer(&field.expr)?
+                let hint = self.record_types[ty][j].map(scalars::IntType::name);
+                eval::int(
+                    self.eval_with_hint(&field.expr, hint.as_deref())?,
+                    field.expr.span(),
+                )?
             } else if matches!(&field.expr,Expr::Path(p) if p.path.is_ident("None")) {
                 -1
             } else {

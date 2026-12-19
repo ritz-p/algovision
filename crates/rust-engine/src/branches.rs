@@ -264,7 +264,10 @@ impl Machine<'_> {
                 self.variable(&name, m.span())
                     .is_ok_and(|v| matches!(v.shape, Shape::Tuple(_) | Shape::RefTuple(_)))
             });
-        let (subject, subject_kind) = if tuple {
+        let entry = self.mutable_entry(&m.expr)?;
+        let (subject, subject_kind) = if let Some(item) = &entry {
+            (item.value.clone(), Shape::Plain)
+        } else if tuple {
             self.initializer(&m.expr)?
         } else {
             self.eval_shaped(&m.expr)?
@@ -272,11 +275,18 @@ impl Machine<'_> {
         for arm in &m.arms {
             let s = arm.pat.span();
             let mut bind = Vec::new();
+            let mut entry_bind = None;
             let mut tuple_bind = None;
             let mut ref_binding = false;
             let mut composite_bind = vec![];
             let result = match (&arm.pat, &subject) {
                 (Pat::Wild(_), _) => true,
+                (Pat::TupleStruct(t), Value::SomeTuple(_) | Value::Optional(Some(_)))
+                    if entry.is_some() && t.path.is_ident("Some") && t.elems.len() == 1 =>
+                {
+                    entry_bind = Some(&t.elems[0]);
+                    true
+                }
                 (Pat::Ident(id), Value::Composite(c))
                     if id.ident == "None" && c.form == Form::Some =>
                 {
@@ -393,7 +403,13 @@ impl Machine<'_> {
                 id,
                 ..Default::default()
             });
-            let bound = !bind.is_empty() || tuple_bind.is_some() || !composite_bind.is_empty();
+            if let (Some(entry), Some(pat)) = (&entry, entry_bind) {
+                self.bind_entry(entry, pat, false)?;
+            }
+            let bound = entry_bind.is_some()
+                || !bind.is_empty()
+                || tuple_bind.is_some()
+                || !composite_bind.is_empty();
             for (pat, value, borrowed) in composite_bind {
                 self.bind_composite(pat, value, borrowed, false)?;
             }

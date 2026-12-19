@@ -409,3 +409,13 @@ impl Machine<'_> {
         Ok(true)
     }
 }
+
+pub(super) fn queue_item(v: Value) -> (Value, Shape) {
+    if let Value::Composite(c) = &v {
+        if let Some(chars) = vector_cells(c, &Shape::Chars) {
+            return (Value::Array(chars), Shape::Chars);
+        }
+    }
+    let shape = item_kind(&v);
+    (v, shape)
+}

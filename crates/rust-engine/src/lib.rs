@@ -1,5 +1,6 @@
 //! Bounded evaluator. Only main is an entry point; no code generation.
 mod change;
+mod closures;
 pub use change::{Change, Replacement};
 mod calls;
 mod containers;
@@ -104,6 +105,7 @@ fn trace_char_option(code: Option<i128>) -> Value {
             .and_then(char::from_u32),
     )
 }
+#[derive(Clone)]
 struct Variable {
     shape: Shape,
     value: Value,
@@ -117,6 +119,8 @@ struct Frame {
     reference_params: std::collections::HashSet<String>,
     // A mutable binding can change which shared slice it points to, never its contents.
     shared_slices: std::collections::HashSet<String>,
+    closures: HashMap<String, std::rc::Rc<closures::LocalClosure>>,
+    entries: HashMap<String, (String, i128, usize)>,
     loans: HashMap<String, Vec<bool>>,
     versions: HashMap<String, flow::Writers>,
     // A hidden &mut parameter still owns the value to copy back on return.
@@ -418,6 +422,8 @@ impl Machine<'_> {
             if frame.loans.get(&n).is_some_and(|loans| !loans.is_empty()) {
                 return Err(err(s, format!("{n} は借用中です")));
             }
+            frame.closures.remove(&n);
+            frame.entries.remove(&n);
             if let Some(old) = frame.vars.remove(&n) {
                 if frame.reference_params.remove(&n) && old.mutable {
                     let last = frame.versions.get(&n).map(|writer| writer.last);

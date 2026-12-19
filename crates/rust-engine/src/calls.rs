@@ -1,7 +1,7 @@
 use super::*;
 use syn::{FnArg, ItemFn, ReturnType, Type};
 
-const MAX_DEPTH: usize = 32;
+pub(super) const MAX_DEPTH: usize = 32;
 
 pub fn cost(v: &Value) -> usize {
     match v {
@@ -13,7 +13,7 @@ pub fn cost(v: &Value) -> usize {
     }
 }
 
-enum Kind {
+pub(super) enum Kind {
     Container(Shape),
     Float,
     UnsignedWide,
@@ -71,7 +71,7 @@ fn vector(t: &Type) -> Result<Kind> {
     })
 }
 
-fn kind(ty: &Type) -> Result<Kind> {
+pub(super) fn kind(ty: &Type) -> Result<Kind> {
     if let Type::Tuple(t) = ty {
         if (1..=64).contains(&t.elems.len()) && t.elems.iter().all(integer_type) {
             return Ok(Kind::Container(Shape::Tuple(t.elems.len())));
@@ -189,7 +189,7 @@ impl Kind {
 
 // A flat array alone does not distinguish maps, queues, tuples and sets.
 // Resolve untyped empty constructors against the signature at the boundary.
-fn checked(kind: Kind, mut v: Value, actual: &Shape, s: Span) -> Result<(Value, Shape)> {
+pub(super) fn checked(kind: Kind, mut v: Value, actual: &Shape, s: Span) -> Result<(Value, Shape)> {
     let mismatch = || err(s, "関数で指定した型と値が異なります");
     if let Kind::Grid(expected) = &kind {
         // Empty rows have offsets but no cells to infer the element type from.
@@ -483,6 +483,16 @@ impl Machine<'_> {
         let s = c.span();
         if let Expr::Path(p) = &*c.func {
             let path = input::path(&p.path);
+            if let Some(owner) = self.frames[self.base..]
+                .iter()
+                .rev()
+                .find(|f| f.closures.contains_key(&path) || f.vars.contains_key(&path))
+            {
+                if let Some(closure) = owner.closures.get(&path) {
+                    return self.call_closure(path, closure.clone(), c);
+                }
+                return Err(err(s, "この変数は関数ではありません"));
+            }
             if path.contains("::")
                 || (!self.functions.contains_key(&path)
                     && self.local_functions.resolve(&path, c.func.span()).is_none())

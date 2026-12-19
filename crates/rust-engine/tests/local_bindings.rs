@@ -1,0 +1,90 @@
+use algovision_trace::Action;
+use rust_engine::{execute, run_profile};
+
+fn check(src: &str, expected: &str) {
+    let events = execute(src).unwrap_or_else(|e| panic!("{:?}", e));
+    let output: String = events
+        .iter()
+        .filter_map(|e| match &e.action {
+            Action::Output { text } => Some(format!("{text}\n")),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(output, expected);
+    assert_eq!(
+        run_profile(src, "", Default::default()).unwrap().output,
+        expected
+    );
+}
+
+#[test]
+fn captures() {
+    check(
+        r#"fn main(){
+ let a=vec![4,7];let offset=2;
+ let g=|i:usize,j:usize|->i64{let x=a[i]+offset; if i==j{return x;} x+a[j]};
+ let offset=9;
+ let h=|x:i64| x+offset;
+ println!("{} {} {}",g(0,1),g(1,1),h(3));
+}"#,
+        "13 9 12\n",
+    );
+}
+#[test]
+fn map() {
+    check(
+        r#"use std::collections::BTreeMap;
+fn main(){let mut m=BTreeMap::new();m.insert(5,12);m.insert(2,6);
+if let Some((&k,v))=m.iter_mut().next_back(){*v+=k;println!("{}",*v);}
+let (&k,v)=m.iter_mut().next().unwrap();*v=4;
+if let Some(x)=m.get_mut(&k){*x-=1;}
+println!("{} {}",m[&2],m[&5]);
+}"#,
+        "17\n3 17\n",
+    );
+}
+#[test]
+fn strings() {
+    check(
+        r#"use std::collections::VecDeque;
+fn main(){let mut q:VecDeque<String>=VecDeque::new();
+q.push_back(String::from("cat"));q.push_front("dog".to_string());
+println!("{}",q.front().unwrap());
+while let Some(x)=q.pop_back(){println!("{}",x);}
+q.push_back(String::from("猫"));println!("{}",q.pop_front().unwrap());
+}"#,
+        "dog\ncat\ndog\n猫\n",
+    );
+    check(
+        r#"use std::collections::VecDeque;
+fn main(){let mut q=VecDeque::new();
+q.push_back((String::from("1"),0));
+while let Some((s,n))=q.pop_front(){println!("{} {}",s,n);if n<1 {q.push_back((format!("{}0",s),n+1));}}
+}"#,
+        "1 0\n10 1\n",
+    );
+}
+
+#[test]
+fn queue_types() {
+    check(
+        r#"use std::collections::VecDeque;
+fn main(){
+let mut q:VecDeque<Vec<char>>=VecDeque::new();
+let s=vec!['a','b'];q.push_back(s.clone());
+while let Some(x)=q.pop_front(){println!("{}",x[1]);}
+}"#,
+        "b\n",
+    );
+    assert!(execute("use std::collections::VecDeque;fn main(){let mut q:VecDeque<String>=VecDeque::new();q.push_back(3);}").is_err());
+}
+#[test]
+fn empty_map() {
+    check(
+        r#"use std::collections::BTreeMap;fn main(){let mut m:BTreeMap<i64,i64>=BTreeMap::new();
+if let Some((&k,_))=m.iter_mut().next_back(){println!("{k}");}else{println!("empty");}
+m.insert(10,1);if let Some((&k,_))=m.iter_mut().next_back(){*m.entry(k/2).or_insert(0)+=1;if let Some(v)=m.get_mut(&k){*v-=1;if *v==0{m.remove(&k);}}}
+println!("{} {}",m.len(),m[&5]);}"#,
+        "empty\n1 1\n",
+    );
+}

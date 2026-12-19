@@ -30,6 +30,8 @@ pub(super) fn kind(path: &syn::Path) -> Result<Shape> {
     };
     match args.args.first() {
         Some(GenericArgument::Type(Type::Infer(_))) => Ok(Shape::EmptyDeque),
+        Some(GenericArgument::Type(Type::Path(p))) if p.path.is_ident("String") => Ok(Shape::Vacant(Box::new(Value::Text(String::new())))),
+        Some(GenericArgument::Type(Type::Path(p))) if eval::explicit_char_vec(&p.path) => Ok(Shape::Vacant(Box::new(composite::group(Form::Vector,vec![])))),
         Some(GenericArgument::Type(t)) if integer(t) => Ok(Shape::Deque),
         Some(GenericArgument::Type(Type::Tuple(t)))
             if (2..=4).contains(&t.elems.len()) && t.elems.iter().all(integer) =>
@@ -39,7 +41,7 @@ pub(super) fn kind(path: &syn::Path) -> Result<Shape> {
         Some(GenericArgument::Type(Type::Tuple(t))) if (2..=4).contains(&t.elems.len()) && t.elems.iter().all(scalar) => Ok(Shape::EmptyDeque),
         _ => Err(err(
             seg.span(),
-            "VecDeque は整数または2～4個の整数・文字・文字列・真偽値・f64 を含むタプルに対応しています",
+            "VecDeque は整数・文字列・文字配列または2～4個の整数・文字・文字列・真偽値・f64 を含むタプルに対応しています",
         )),
     }
 }
@@ -76,7 +78,22 @@ impl Machine<'_> {
     ) -> Result<()> {
         self.writable(&name, s)?;
         let (value, kind) = self.initializer(expr)?;
-        if matches!(&value,Value::Composite(c) if c.form==Form::Tuple)
+        if kind == Shape::Chars && self.variable(&name, s)?.shape == Shape::EmptyDeque {
+            if let Value::Array(a) = value {
+                let items = a
+                    .into_iter()
+                    .map(|v| eval::character(v, s))
+                    .collect::<Result<_>>()?;
+                return self.start_composite(
+                    &name,
+                    Form::Queue,
+                    vec![composite::group(Form::Vector, items)],
+                    s,
+                );
+            }
+        }
+        if (matches!(&value,Value::Composite(c) if c.form==Form::Tuple)
+            || matches!(value, Value::Text(_)))
             && self.variable(&name, s)?.shape == Shape::EmptyDeque
         {
             return self.start_composite(&name, Form::Queue, vec![value], s);

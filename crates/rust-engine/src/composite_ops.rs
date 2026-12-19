@@ -130,6 +130,13 @@ impl Machine<'_> {
             .map(|e| self.typed_value(inner(e)))
             .collect::<Result<Vec<_>>>()?;
         let var = self.variable(&name, s)?;
+        if let (Shape::Vacant(default), "push_front" | "push_back", [v]) =
+            (&var.shape, op.as_str(), args.as_slice())
+        {
+            if !same_kind(default, v) {
+                return Err(err(s, "キューの要素型が一致しません"));
+            }
+        }
         if var.fixed && matches!(op.as_str(), "push" | "pop") && index.is_none() {
             return Err(bad());
         }
@@ -181,6 +188,16 @@ impl Machine<'_> {
         match (op.as_str(), args.as_slice()) {
             ("len", []) => return Ok(Some(Value::Int(len as i128))),
             ("is_empty", []) => return Ok(Some(Value::Bool(len == 0))),
+            ("front" | "back", []) if c.form == Form::Queue => {
+                let value = if op == "front" {
+                    c.items.first()
+                } else {
+                    c.items.last()
+                };
+                return Ok(Some(value.map_or(Value::Optional(None), |v| {
+                    group(Form::Some, vec![v.clone()])
+                })));
+            }
             ("contains", [key]) => return Ok(Some(Value::Bool(c.items.contains(key)))),
             ("contains_key" | "get", [key]) if c.form == Form::Map => {
                 let found = c.items.as_chunks::<2>().0.iter().find(|r| &r[0] == key);

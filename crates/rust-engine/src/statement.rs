@@ -65,7 +65,7 @@ impl Machine<'_> {
             Pat::Type(t) => stdio::type_name(&t.ty),
             _ => None,
         };
-        let (value, mut shape) = self.initializer_with_hint(expr, hint.as_deref())?;
+        let (mut value, mut shape) = self.initializer_with_hint(expr, hint.as_deref())?;
         if shape == Shape::Plain && matches!(value, Value::Optional(None)) {
             if let Some(declared) = declared_char_option(pat) {
                 shape = declared;
@@ -92,6 +92,9 @@ impl Machine<'_> {
                     }
                 }
             }
+        }
+        if matches!(shape, Shape::Vacant(_)) && matches!(&value,Value::Array(a) if a.is_empty()) {
+            value = composite::group(Form::Queue, vec![]);
         }
         if shape == Shape::Plain
             && matches!(&value,Value::Array(a) if a.is_empty())
@@ -163,6 +166,18 @@ impl Machine<'_> {
                         .as_ref()
                         .filter(|i| i.diverge.is_none())
                         .ok_or_else(|| err(s, "未対応: let には初期値を指定してください"))?;
+                    if let Expr::MethodCall(m) = &*init.expr {
+                        if m.method == "unwrap" && m.args.is_empty() {
+                            if let Some(item) = self.mutable_entry(&m.receiver)? {
+                                self.bind_entry(&item, &l.pat, true)?;
+                                continue;
+                            }
+                        }
+                    }
+                    if let Expr::Closure(closure) = &*init.expr {
+                        self.bind_closure(&l.pat, closure)?;
+                        continue;
+                    }
                     if let Pat::TupleStruct(t) = &l.pat {
                         if t.path.is_ident("__av_vec_fields") {
                             let Expr::Tuple(values) = &*init.expr else {
@@ -388,7 +403,26 @@ impl Machine<'_> {
                         self.emit(s, Action::LoopIteration)?;
                         self.note(&name, None);
                         self.start_item(pat, None)?;
-                        self.bind_composite(pat, c.items.remove(0), borrowed, false)?;
+                        let value = c.items.remove(0);
+                        if !borrowed
+                            && matches!(call.method.to_string().as_str(), "pop_front" | "pop_back")
+                            && matches!(pat, Pat::Ident(_))
+                        {
+                            let (name, mutable) = binding(pat)?;
+                            let (value, shape) = composite::queue_item(value);
+                            self.declare(
+                                name,
+                                Variable {
+                                    value,
+                                    shape,
+                                    mutable,
+                                    fixed: false,
+                                },
+                                pat.span(),
+                            )?;
+                        } else {
+                            self.bind_composite(pat, value, borrowed, false)?;
+                        }
                         self.block(&w.body, false)?;
                         self.leave_binding(w.body.brace_token.span.close())?;
                         if self.end_iteration() {
@@ -807,7 +841,14 @@ impl Machine<'_> {
                 return Err(err(s, "未対応: 二次元配列全体への代入"));
             }
             var.value = value.clone();
-            self.emit(s, Action::VariableChanged { name, value })
+            self.emit(
+                s,
+                Action::VariableChanged {
+                    name: name.clone(),
+                    value,
+                },
+            )?;
+            self.update_entry(&name, s)
         }
     }
     fn method(&mut self, m: &syn::ExprMethodCall) -> Result<()> {

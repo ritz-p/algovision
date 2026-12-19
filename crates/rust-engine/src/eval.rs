@@ -383,7 +383,7 @@ impl Machine<'_> {
                 }
                 if let Some(out) = shape {
                     *out = match m.method.to_string().as_str() {
-                        "get" => Shape::RefOption,
+                        "get" | "front" | "back" => Shape::RefOption,
                         "clone" if matches!(&*m.receiver, Expr::Path(_)) => {
                             match &self.variable(&ident(&m.receiver)?, m.span())?.shape {
                                 kind @ (Shape::RefOption | Shape::Vacant(_)) => kind.clone(),
@@ -1252,8 +1252,18 @@ impl Machine<'_> {
                         return Err(err(s, "Option が必要です"));
                     }
                     let v = c.items.remove(0);
+                    if inner.method == "pop_front" || inner.method == "pop_back" {
+                        let (v, kind) = composite::queue_item(v);
+                        if let Some(out) = shape {
+                            *out = kind;
+                        }
+                        return Ok(v);
+                    }
                     if let Some(out) = shape {
-                        *out = if inner.method == "get" {
+                        *out = if matches!(
+                            inner.method.to_string().as_str(),
+                            "get" | "front" | "back"
+                        ) {
                             Shape::Reference
                         } else {
                             composite::item_kind(&v)

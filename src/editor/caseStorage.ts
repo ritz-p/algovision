@@ -1,3 +1,4 @@
+import type { Settings } from "./caseBundle";
 import type { TestCase } from "./inputLab";
 
 export const maxCaseInput = 4 * 1024 * 1024;
@@ -22,12 +23,28 @@ export async function savedCases(key: string) {
     request.onsuccess = () => resolve(request.result);
   });
 }
-export async function saveCases(key: string, items: TestCase[]) {
+export async function savedSettings(key: string) {
+  const db = await open();
+  return new Promise<Settings | undefined>((resolve, reject) => {
+    const req = db
+      .transaction("lessons")
+      .objectStore("lessons")
+      .get(["judge", key]);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+export async function saveCases(
+  key: string,
+  items: TestCase[],
+  settings?: Settings,
+) {
   const db = await open();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction("lessons", "readwrite");
     tx.oncomplete = () => resolve();
     tx.onabort = () => reject(tx.error ?? Error("保存を中断しました"));
     tx.objectStore("lessons").put(items, key);
+    if (settings) tx.objectStore("lessons").put(settings, ["judge", key]);
   });
 }

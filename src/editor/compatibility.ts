@@ -76,7 +76,22 @@ export async function scan(
   alive = () => true,
 ): Promise<Report> {
   const all = new Map(files.map((f) => [f.path, f]));
-  const sources = candidates(files),
+  const unique = [...all.values()];
+  const plans = candidates(unique).flatMap((f) => {
+    const stem = f.path.slice(0, -3);
+    const prefix = stem + ".cases/";
+    const paired = unique
+      .filter((x) => x.path.startsWith(prefix) && x.path.endsWith(".in"))
+      .map((x) => ({
+        f,
+        base: x.path.slice(0, -3),
+        label: f.path + " #" + x.path.slice(prefix.length, -3),
+      }));
+    return paired.length && !all.has(stem + ".in") && !all.has(stem + ".out")
+      ? paired
+      : [{ f, base: stem, label: f.path }, ...paired];
+  });
+  const sources = plans,
     rows: CompatibilityRow[] = [];
   if (!sources.length) throw Error("Rust ファイルが見つかりません");
   const encoder = new TextEncoder();
@@ -86,11 +101,10 @@ export async function scan(
     return (await f.read()).replace(/^\uFEFF/, "");
   };
   progress(0, sources.length);
-  for (const f of sources) {
+  for (const { f, base: stem, label } of sources) {
     if (!alive()) throw Error("測定を中止しました");
-    const row: CompatibilityRow = { file: f.path, status: "", digest: "" };
+    const row: CompatibilityRow = { file: label, status: "", digest: "" };
     try {
-      const stem = f.path.slice(0, -3);
       const [source, input, expected] = await Promise.all([
         read(f),
         read(all.get(stem + ".in")),

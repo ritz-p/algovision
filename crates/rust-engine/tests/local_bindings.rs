@@ -247,3 +247,39 @@ fn empty_vector_payloads_do_not_imply_characters() {
         "true\nb\n",
     );
 }
+
+#[test]
+fn owned_closure_arguments_move_once() {
+    let src = r#"fn main(){let xs=vec![1];let f=|v:Vec<i64>|v.len();println!("{}",f(xs));}"#;
+    check(src, "1\n");
+    let events = execute(src).unwrap();
+    let enter = events
+        .iter()
+        .find(|e| matches!(e.action, Action::FunctionEntered { .. }))
+        .unwrap();
+    assert_eq!(
+        enter.flow.as_ref().unwrap().args[0].moved,
+        Some(("xs".to_string(), 0))
+    );
+    let invalid =
+        r#"fn main(){let xs=vec![1];let f=|v:Vec<i64>|v.len();f(xs);println!("{}",xs[0]);}"#;
+    assert!(execute(invalid).is_err());
+    assert!(run_profile(invalid, "", Default::default()).is_err());
+    check(
+        r#"fn main(){let xs=vec![1];let f=|v:Vec<i64>|v.len();f(xs.clone());println!("{}",xs[0]);}"#,
+        "1\n",
+    );
+}
+#[test]
+fn empty_queue_cloned_defaults() {
+    check(
+        r#"use std::collections::VecDeque;
+    fn main(){let mut q:VecDeque<String>=VecDeque::new();
+        let first=q.front();println!("[{}]", first.cloned().unwrap_or_default());
+        q.push_back(String::from("x"));
+        println!("{}",q.front().cloned().unwrap());
+        q.pop_back();println!("[{}]",q.back().cloned().unwrap_or_default());
+    }"#,
+        "[]\nx\n[]\n",
+    );
+}

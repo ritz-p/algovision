@@ -468,6 +468,45 @@ impl Machine<'_> {
         dst.value = value.clone();
         self.emit(s, Action::VariableChanged { name, value })
     }
+    pub(super) fn transfer_argument(
+        &mut self,
+        e: &Expr,
+        value: &Value,
+        layout: &Shape,
+    ) -> Result<()> {
+        if !matches!(
+            value,
+            Value::Array(_) | Value::Matrix { .. } | Value::Text(_) | Value::Composite(_)
+        ) || matches!(
+            layout,
+            Shape::Tuple(_)
+                | Shape::RefTuple(_)
+                | Shape::Reference
+                | Shape::DoubleRef
+                | Shape::SharedChars
+        ) || layout.borrowed_option()
+            || !matches!(unparen(e), Expr::Path(_))
+        {
+            return Ok(());
+        }
+        let src = ident(unparen(e))?;
+        if self.variable(&src, e.span())?.fixed {
+            return Ok(());
+        }
+        let owner = self.frames[self.base..]
+            .iter_mut()
+            .rev()
+            .find(|f| f.vars.contains_key(&src))
+            .ok_or_else(|| err(e.span(), "コレクションが見つかりません"))?;
+        if owner.reference_params.contains(&src)
+            || owner.loans.get(&src).is_some_and(|v| !v.is_empty())
+        {
+            return Err(err(e.span(), "借用中のコレクションは移動できません"));
+        }
+        owner.moved.insert(src.clone());
+        self.pending.moved = Some((src, owner.id));
+        Ok(())
+    }
     pub(super) fn reference_param(&self, name: &str) -> bool {
         self.frames[self.base..]
             .iter()
@@ -660,23 +699,7 @@ impl Machine<'_> {
             } else {
                 let (v, source) = self.initializer(e)?;
                 let (v, layout) = checked(kind(&p.ty)?, v, &source, e.span())?;
-                if !matches!(layout, Shape::Plain | Shape::Tuple(_)) {
-                    if let Expr::Path(_) = unparen(e) {
-                        let src = ident(unparen(e))?;
-                        let owner = self.frames[self.base..]
-                            .iter_mut()
-                            .rev()
-                            .find(|f| f.vars.contains_key(&src))
-                            .ok_or_else(|| err(e.span(), "コレクションが見つかりません"))?;
-                        if owner.reference_params.contains(&src)
-                            || owner.loans.get(&src).is_some_and(|v| !v.is_empty())
-                        {
-                            return Err(err(e.span(), "借用中のコレクションは移動できません"));
-                        }
-                        owner.moved.insert(src.clone());
-                        self.pending.moved = Some((src, owner.id));
-                    }
-                }
+                self.transfer_argument(e, &v, &layout)?;
                 (v, mutable, false, layout)
             };
             let data = std::mem::take(&mut self.pending);

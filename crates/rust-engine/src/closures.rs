@@ -253,6 +253,7 @@ impl Machine<'_> {
             available = available
                 .checked_sub(calls::cost(&value))
                 .ok_or_else(|| err(s, "引数の記録上限です"))?;
+            self.transfer_argument(a, &value, &shape)?;
             sources.push(self.closure_argument(
                 &shape,
                 &value,

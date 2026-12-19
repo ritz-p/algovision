@@ -2,6 +2,13 @@ use super::*;
 use syn::ExprMethodCall;
 impl Machine<'_> {
     pub(super) fn adapter_values(&mut self, source: &Expr) -> Result<(Vec<i128>, Shape)> {
+        self.materialize(source, None)
+    }
+    fn materialize(
+        &mut self,
+        source: &Expr,
+        sep: Option<(&Expr, &mut String)>,
+    ) -> Result<(Vec<i128>, Shape)> {
         let mut adapters = Vec::new();
         let mut root = source;
         while let Expr::MethodCall(m) = root {
@@ -14,7 +21,23 @@ impl Machine<'_> {
             root = &m.receiver;
         }
         let collect: Expr = syn::parse_quote_spanned!(source.span()=> #root.collect());
-        let (v, kind) = self.eval_shaped(&collect)?;
+        let (v, kind) = match sep {
+            Some((expr, out)) if !adapters.iter().any(|op| op == "sorted") => {
+                let Expr::MethodCall(terminal) = &collect else {
+                    unreachable!()
+                };
+                let mut kind = Shape::Plain;
+                let v =
+                    self.pipeline_loop(terminal, None, Some(&mut kind), None, Some((expr, out)))?;
+                (v, kind)
+            }
+            Some((expr, out)) => {
+                let result = self.eval_shaped(&collect)?;
+                *out = self.text_value(expr)?;
+                result
+            }
+            None => self.eval_shaped(&collect)?,
+        };
         let Value::Array(data) = v else {
             return Err(err(source.span(), "一次元配列が必要です"));
         };
@@ -190,8 +213,8 @@ impl Machine<'_> {
             return Ok(Some(Value::Array(data)));
         }
         if m.method == "join" && m.args.len() == 1 && stage.method != "iter" {
-            let (data, kind) = self.adapter_values(&m.receiver)?;
-            let sep = self.text_value(&m.args[0])?;
+            let mut sep = String::new();
+            let (data, kind) = self.materialize(&m.receiver, Some((&m.args[0], &mut sep)))?;
             let mut text = String::new();
             for (i, x) in data.into_iter().enumerate() {
                 if i > 0 {

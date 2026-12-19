@@ -250,3 +250,11 @@ fn stored_character_heap_peek_keeps_borrowed_fields() {
         "a 1a 1",
     );
 }
+
+#[test]
+fn empty_btree_retains_ordered_keys_and_set_values() {
+    check(
+        r#"use std::collections::{BTreeMap,BTreeSet};fn main(){let mut m=BTreeMap::new();m.entry(1).or_insert(BTreeSet::new()).insert(1);m.remove(&1);let mut v=m.clone();v.entry(2).or_default().insert(5);v.entry(2).or_default().insert(3);v.entry(1).or_default().insert(7);for (&k,s) in v.range(..){println!("{} {}",k,s.len());}for x in &v[&2]{println!("{}",x);}}"#,
+        "1 12 235",
+    );
+}

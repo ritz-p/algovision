@@ -90,6 +90,7 @@ pub(super) fn vacant_shape(v: &Value, shape: &Shape) -> Shape {
     }
     match shape {
         Shape::Vacant(_) => shape.clone(),
+        Shape::NestedOrdered(Some(default)) => Shape::Vacant(default.clone()),
         _ => Shape::Composite,
     }
 }
@@ -301,7 +302,7 @@ impl Machine<'_> {
             return Err(err(s, "異なる要素型は混在できません"));
         }
         var.shape = if var.shape == Shape::OrderedMap {
-            Shape::NestedOrdered
+            Shape::NestedOrdered(None)
         } else {
             Shape::Composite
         };
@@ -309,7 +310,7 @@ impl Machine<'_> {
         self.commit_composite(name, s)
     }
     pub(super) fn commit_composite(&mut self, name: &str, s: Span) -> Result<()> {
-        if self.variable(name, s)?.shape == Shape::NestedOrdered {
+        if matches!(self.variable(name, s)?.shape, Shape::NestedOrdered(_)) {
             let c = self.composite_mut(name, s)?;
             let pairs = c.items.as_mut_slice().as_chunks_mut::<2>().0;
             if pairs.iter().any(|r| !matches!(r[0], Value::Int(_))) {
@@ -435,7 +436,7 @@ impl Machine<'_> {
                 let Ok(n) = ident(&m.receiver) else {
                     return Ok(false);
                 };
-                if self.variable(&n, m.span())?.shape != Shape::NestedOrdered {
+                if !matches!(self.variable(&n, m.span())?.shape, Shape::NestedOrdered(_)) {
                     return Ok(false);
                 }
                 if m.method == "range_mut" {

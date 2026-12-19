@@ -86,7 +86,7 @@ impl Machine<'_> {
                         self.variable(&name, s)?.shape,
                         Shape::Map
                             | Shape::OrderedMap
-                            | Shape::NestedOrdered
+                            | Shape::NestedOrdered(_)
                             | Shape::RefKeyMap
                             | Shape::Composite
                             | Shape::Vacant(_)
@@ -100,7 +100,7 @@ impl Machine<'_> {
                     ("or_default", 0) if op == "insert" => {
                         let map = self.variable(&name, s)?;
                         let default = match (&map.shape, &map.value) {
-                            (Shape::Vacant(v), _) => Some(&**v),
+                            (Shape::Vacant(v) | Shape::NestedOrdered(Some(v)), _) => Some(&**v),
                             (_, Value::Composite(c)) => c.items.get(1),
                             _ => None,
                         };
@@ -380,9 +380,14 @@ impl Machine<'_> {
         }
         if index.is_none() {
             if items.is_empty() && matches!(&result,Value::Composite(o) if o.form==Form::Some) {
-                if self.variable(&name, s)?.shape != Shape::NestedOrdered {
-                    self.writable(&name, s)?.shape =
-                        composite::vacant_shape(&result, &Shape::Composite);
+                let next = composite::vacant_shape(&result, &Shape::Composite);
+                let shape = &mut self.writable(&name, s)?.shape;
+                if let Shape::NestedOrdered(default) = shape {
+                    if let Shape::Vacant(value) = next {
+                        *default = Some(value);
+                    }
+                } else {
+                    *shape = next;
                 }
             } else if !items.is_empty()
                 && matches!(self.variable(&name, s)?.shape, Shape::Vacant(_))

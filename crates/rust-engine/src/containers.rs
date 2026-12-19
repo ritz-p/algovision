@@ -47,7 +47,7 @@ pub(super) enum Shape {
     MinPairs,
     MinChars,
     MinRefChars,
-    NestedOrdered,
+    NestedOrdered(Option<Box<Value>>),
     MinScalar,
     FirstReverse,
     RangeCursor(usize),

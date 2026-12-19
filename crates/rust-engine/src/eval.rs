@@ -602,7 +602,7 @@ impl Machine<'_> {
                         "clone" if matches!(&*m.receiver, Expr::Path(_)) => {
                             match &self.variable(&ident(&m.receiver)?, m.span())?.shape {
                                 kind @ (Shape::RefOption
-                                | Shape::NestedOrdered
+                                | Shape::NestedOrdered(_)
                                 | Shape::Vacant(_)) => kind.clone(),
                                 _ => composite::item_kind(&value),
                             }

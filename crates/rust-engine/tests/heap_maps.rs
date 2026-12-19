@@ -242,3 +242,11 @@ fn plain_and_character_heap_peeks_copy_the_top() {
         "4z 7",
     );
 }
+
+#[test]
+fn stored_character_heap_peek_keeps_borrowed_fields() {
+    check(
+        r#"use std::collections::BinaryHeap;use std::cmp::Reverse;fn main(){let mut h=BinaryHeap::new();h.push(Reverse(('a',1)));let top=h.peek();let Reverse((c,i))=top.unwrap();println!("{} {}",*c,*i);let Reverse((ch,n))=h.peek().unwrap();println!("{} {}",*ch,*n);}"#,
+        "a 1a 1",
+    );
+}

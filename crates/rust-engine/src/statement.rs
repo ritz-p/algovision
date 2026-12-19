@@ -240,7 +240,7 @@ impl Machine<'_> {
                             if let Pat::Tuple(pattern) = &t.elems[0] {
                                 let (value, kind) = self.initializer(&init.expr)?;
                                 if matches!(value, Value::Composite(_)) {
-                                    let peek = matches!(&*init.expr,Expr::MethodCall(u) if matches!(&*u.receiver,Expr::MethodCall(pop) if pop.method=="peek"));
+                                    let peek = kind == Shape::Reference;
                                     let borrowed = matches!(&*init.expr,Expr::MethodCall(u) if matches!(&*u.receiver,Expr::MethodCall(pop) if ident(&pop.receiver).is_ok_and(|n|self.variable(&n,s).is_ok_and(|v|v.shape==Shape::MinRefChars))));
                                     if (peek || borrowed) && pattern.elems.len() == 2 {
                                         let Value::Composite(c) = value else {

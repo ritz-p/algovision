@@ -24,7 +24,18 @@ export function entries(values: number[], map: boolean, previous?: number[]) {
     }
   return [...rows];
 }
-export function CollectionView({ v, info, event }: ViewProps) {
+export function scalarCollection(kind: string | undefined, type: string) {
+  return (
+    !type.includes("<") &&
+    ["HashSet", "BTreeSet", "HashMap", "BTreeMap"].includes(kind || type)
+  );
+}
+export function CollectionView({
+  v,
+  info,
+  event,
+  inspect,
+}: ViewProps & { inspect: (index: number) => void }) {
   const [query, set] = useState("");
   const kind = info.kind || v.type;
   const map = kind.endsWith("Map"),
@@ -54,8 +65,13 @@ export function CollectionView({ v, info, event }: ViewProps) {
           <span className="muted">{n ? "一致なし" : "空です"}</span>
         )}
         {rows.map(([key, { index, value, before, change }]) => (
-          <div
+          <button
+            type="button"
             key={key}
+            disabled={index < 0}
+            data-watch={index < 0 ? undefined : index + (map ? 1 : 0)}
+            onClick={() => inspect(index + (map ? 1 : 0))}
+            title={index >= 0 ? "更新・読み取り履歴を表示" : undefined}
             className={
               change === "削除"
                 ? "removed"
@@ -72,7 +88,7 @@ export function CollectionView({ v, info, event }: ViewProps) {
               {map ? value : key}
             </b>
             {change && <small>{change}</small>}
-          </div>
+          </button>
         ))}
       </div>
     </div>

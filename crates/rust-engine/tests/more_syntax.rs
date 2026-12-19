@@ -197,3 +197,27 @@ fn nested_shadow_and_static_calls() {
         "6",
     );
 }
+
+#[test]
+fn static_self_radix_and_forward_constants() {
+    check(
+        r#"struct S{x:usize}impl S{fn run(x:usize)->usize{Self::double(x)}fn double(x:usize)->usize{x*2}}fn main(){println!("{}",S::run(3));}"#,
+        "6",
+    );
+    check(
+        r#"const A:usize=9;fn main(){const B:usize=A;const A:usize=1;let x=u8::from_str_radix("ff",16).unwrap();println!("{} {}",B,x.wrapping_add(1));}"#,
+        "1 0",
+    );
+    assert!(execute("fn main(){const A:usize=B;const B:usize=A;}").is_err());
+}
+#[test]
+fn block_origin() {
+    let ev = execute("fn main(){let x=1;let y=2;let b={vec![x,y]};let z=b[0];}").unwrap();
+    let b = ev
+        .iter()
+        .find(|e| matches!(&e.action,Action::ArrayCreated{name,..} if name=="b"))
+        .unwrap();
+    let c = &b.flow.as_ref().unwrap().data.cells;
+    assert_eq!(c[0].len(), 1);
+    assert_ne!(c[0], c[1]);
+}

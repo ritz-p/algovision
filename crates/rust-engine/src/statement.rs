@@ -164,20 +164,18 @@ impl Machine<'_> {
         self.statements(&b.stmts, tail)
     }
     pub(super) fn statements(&mut self, stmts: &[Stmt], tail: bool) -> Result<()> {
-        for stmt in stmts {
-            if let Stmt::Item(syn::Item::Const(c)) = stmt {
-                let id = &c.ident;
-                let ty = &c.ty;
-                let pat = Pat::Type(syn::parse_quote_spanned!(c.span()=>#id:#ty));
-                let (name, value) = self.prepare_local(&pat, &c.expr, c.span())?;
-                self.declare(name.clone(), value, c.span())?;
-                if let Some(kind) = scalars::declared_integer(ty) {
-                    self.frames
-                        .last_mut()
-                        .unwrap()
-                        .integer_types
-                        .insert(name, kind);
-                }
+        for c in local_constants(stmts)? {
+            let id = &c.ident;
+            let ty = &c.ty;
+            let pat = Pat::Type(syn::parse_quote_spanned!(c.span()=>#id:#ty));
+            let (name, value) = self.prepare_local(&pat, &c.expr, c.span())?;
+            self.declare(name.clone(), value, c.span())?;
+            if let Some(kind) = scalars::declared_integer(ty) {
+                self.frames
+                    .last_mut()
+                    .unwrap()
+                    .integer_types
+                    .insert(name, kind);
             }
         }
         for (index, stmt) in stmts.iter().enumerate() {
@@ -576,7 +574,13 @@ impl Machine<'_> {
                 }
                 let shape = &self.writable(&name, s)?.shape;
                 let pair = matches!(pat,Pat::TupleStruct(t) if t.path.segments.last().is_some_and(|n|n.ident=="Reverse"));
-                if pair && call.method == "pop" && matches!(shape, Shape::Heap | Shape::MinPairs) {
+                if pair
+                    && call.method == "pop"
+                    && matches!(
+                        shape,
+                        Shape::Heap | Shape::MinPairs | Shape::MinChars | Shape::MinRefChars
+                    )
+                {
                     return self.priority_loop(w, pat, call, &name);
                 }
                 if !(call.method == "pop"
@@ -1704,4 +1708,66 @@ fn tuple_text(row: &[i128]) -> String {
             .collect::<Vec<_>>()
             .join(", ")
     )
+}
+
+// Resolve same-block constants before looking up names in enclosing scopes.
+fn local_constants(stmts: &[Stmt]) -> Result<Vec<&syn::ItemConst>> {
+    use syn::visit::Visit;
+    let constants: Vec<_> = stmts
+        .iter()
+        .filter_map(|s| {
+            if let Stmt::Item(syn::Item::Const(c)) = s {
+                Some(c)
+            } else {
+                None
+            }
+        })
+        .collect();
+    if constants.is_empty() {
+        return Ok(constants);
+    }
+    let ids: HashMap<_, _> = constants
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.ident.to_string(), i))
+        .collect();
+    if ids.len() != constants.len() {
+        return Err(err(constants[0].span(), "定数名が重複しています"));
+    }
+    struct Uses<'a>(&'a HashMap<String, usize>, Vec<usize>);
+    impl Visit<'_> for Uses<'_> {
+        fn visit_expr_path(&mut self, p: &syn::ExprPath) {
+            if let Some(i) = p.path.get_ident().and_then(|n| self.0.get(&n.to_string())) {
+                self.1.push(*i)
+            }
+        }
+    }
+    let mut pending = vec![0; constants.len()];
+    let mut dependents = vec![Vec::new(); constants.len()];
+    let mut ready = Vec::new();
+    for (i, c) in constants.iter().enumerate() {
+        let mut deps = Uses(&ids, vec![]);
+        deps.visit_expr(&c.expr);
+        pending[i] = deps.1.len();
+        if pending[i] == 0 {
+            ready.push(i)
+        }
+        for d in deps.1 {
+            dependents[d].push(i);
+        }
+    }
+    let mut order = Vec::new();
+    while let Some(i) = ready.pop() {
+        order.push(constants[i]);
+        for &j in &dependents[i] {
+            pending[j] -= 1;
+            if pending[j] == 0 {
+                ready.push(j)
+            }
+        }
+    }
+    if order.len() != constants.len() {
+        return Err(err(constants[0].span(), "定数の循環参照です"));
+    }
+    Ok(order)
 }

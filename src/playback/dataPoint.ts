@@ -1,4 +1,4 @@
-import { apply, initial, type History } from "./history";
+import { ReplayBatch, initial, type History } from "./history";
 import type { Event, Variable } from "./types";
 
 export type Anchor = {
@@ -91,6 +91,7 @@ export function changes(h: History, cell?: DataPoint) {
   const points: number[] = [];
   if (!cell) return points;
   const s = initial();
+  const batch = new ReplayBatch();
   const current = () => s.vars.findLast((v) => v.name === cell.name);
   for (const e of h.events) {
     if (
@@ -103,12 +104,12 @@ export function changes(h: History, cell?: DataPoint) {
         e.kind === "VariableChanged"
       )
     ) {
-      apply(s, e);
+      batch.apply(s, e);
       continue;
     }
     const before = current(),
       prev = read(before, cell);
-    apply(s, e);
+    batch.apply(s, e);
     const after = current();
     if (
       before &&

@@ -153,3 +153,24 @@ fn nested_order_and_defaults() {
         "1 12 2",
     );
 }
+
+#[test]
+fn clone_and_loop() {
+    check(
+        r#"use std::collections::BinaryHeap;use std::cmp::Reverse;fn main(){let mut h=BinaryHeap::new();h.push(Reverse(('a',1)));let mut copy=h.clone();while let Some(Reverse((c,i)))=copy.pop(){println!("{} {}",c,i);}let mut n=BinaryHeap::new();n.push(Reverse(3));let mut y=n.clone();y.push(Reverse(1));let Reverse(a)=y.pop().unwrap();println!("{}",a);}"#,
+        "a 11",
+    );
+}
+#[test]
+fn cursor_loop_guard() {
+    let events=execute("use std::collections::BTreeMap;fn main(){let mut m=BTreeMap::new();m.insert(1,2);let mut it=m.range(..);let mut count=0;while let Some(_)=it.next(){count+=1;}}").unwrap();
+    let write = events
+        .iter()
+        .find(|e| matches!(&e.action,Action::VariableChanged{name,..} if name=="count"))
+        .unwrap();
+    let guard = write.flow.as_ref().unwrap().guard.unwrap();
+    assert!(matches!(
+        events[guard - 1].action,
+        Action::ConditionEvaluated { result: true }
+    ));
+}

@@ -408,7 +408,8 @@ footer .focus-toggle[aria-pressed="true"] {
   flex-wrap: wrap;
   gap: 12px;
 }
-.fields > div {
+.fields > div,
+.collection-view .fields > button {
   display: grid;
   gap: 5px;
   text-align: center;

@@ -225,16 +225,22 @@ pub(super) fn lower(file: &mut syn::File) -> Result<()> {
                 let id = calls.fresh(&f.sig.ident);
                 calls.functions.insert(key, id.clone());
                 f.sig.ident = id;
-                functions.push(Item::Fn(syn::ItemFn {
-                    attrs: f.attrs,
-                    vis: f.vis,
-                    sig: f.sig,
-                    block: Box::new(f.block),
-                }));
+                functions.push((
+                    ty.clone(),
+                    syn::ItemFn {
+                        attrs: f.attrs,
+                        vis: f.vis,
+                        sig: f.sig,
+                        block: Box::new(f.block),
+                    },
+                ));
             }
         }
     }
-    file.items.extend(functions);
+    for (owner, mut f) in functions {
+        StaticCalls(&calls.functions, &owner).visit_block_mut(&mut f.block);
+        file.items.push(Item::Fn(f));
+    }
     calls.visit_file_mut(file);
     if let Some(e) = calls.error {
         return Err(e);

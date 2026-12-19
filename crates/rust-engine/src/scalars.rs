@@ -311,6 +311,11 @@ impl Machine<'_> {
             Expr::Cast(c) => IntType::named(&stdio::type_name(&c.ty)?),
             Expr::Reference(r) => self.number_type(&r.expr),
             Expr::Call(c) => {
+                if let Expr::Path(p) = &*c.func {
+                    if let Some(ty) = input::path(&p.path).strip_suffix("::from_str_radix") {
+                        return IntType::named(ty);
+                    }
+                }
                 let name = ident(&c.func).ok()?;
                 if matches!(name.as_str(), "Some" | "Ok") {
                     return self.number_type(c.args.first()?);

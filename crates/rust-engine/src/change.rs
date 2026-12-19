@@ -41,6 +41,9 @@ impl Machine<'_> {
             .find(|f| f.vars.contains_key(&name))
             .unwrap();
         if frame.id != scope
+            || frame.shared_slices.contains(&name)
+            || frame.reference_params.contains(&name)
+            || frame.entries.contains_key(&name)
             || frame
                 .loans
                 .get(&name)
@@ -49,59 +52,88 @@ impl Machine<'_> {
             return Err(err(at, "スコープが異なるか借用中の変数です"));
         }
         let var = frame.vars.get_mut(&name).unwrap();
-        let value = match value {
-            Replacement::Int(n) => Value::Int(i128::from(n)),
-            Replacement::Bool(b) => Value::Bool(b),
-            Replacement::Decimal(text) if matches!(var.value, Value::Float(_)) => {
-                numeric::float(text.parse().map_err(|_| err(at, "小数が必要です"))?, at)?
-            }
-            Replacement::Decimal(text) => Value::Int(
-                text.parse::<i128>()
-                    .ok()
-                    .filter(|n| (MIN_INT..=MAX_INT).contains(n))
-                    .ok_or_else(|| err(at, "整数の範囲外です"))?,
-            ),
+        let invalid = || err(at, "指定した型・添字では変更できません");
+        let character = |s: String| {
+            s.chars()
+                .next()
+                .filter(|c| c.len_utf8() == s.len())
+                .ok_or_else(|| err(at, "1 文字を指定してください"))
         };
-        if var.shape != Shape::Plain {
-            return Err(err(at, "未対応の変数です"));
-        }
-        // Debugger substitutions may also change immutable bindings, without
-        // granting mutability to later statements in the user's program.
-        let action = match (&mut var.value, index, value) {
-            (Value::Int(x), None, Value::Int(v)) => {
-                *x = v;
-                Action::VariableChanged {
-                    name,
-                    value: Value::Int(v),
-                }
+        let number = |r: Replacement| -> Result<i128> {
+            let n = match r {
+                Replacement::Int(n) => i128::from(n),
+                Replacement::Decimal(t) => t.parse::<i128>().map_err(|_| invalid())?,
+                _ => return Err(invalid()),
+            };
+            let kind = if matches!(var.shape, Shape::Tuple(_)) {
+                frame
+                    .tuple_types
+                    .get(&name)
+                    .and_then(|v| v.get(index?))
+                    .copied()
+                    .flatten()
+            } else {
+                frame.integer_types.get(&name).copied()
+            };
+            let (min, max) = kind.map(|t| t.limits()).unwrap_or((MIN_INT, MAX_INT));
+            if !(min.max(MIN_INT)..=max.min(MAX_INT)).contains(&n) {
+                return Err(err(at, "整数の範囲外です"));
             }
-            (Value::Float(x), None, Value::Float(v)) => {
-                *x = v;
-                Action::VariableChanged {
-                    name,
-                    value: Value::Float(v),
+            Ok(n)
+        };
+        // Change one element in place. Never reorder a map or replace a key.
+        let action = if let Some(i) = index {
+            let n = match (&var.shape, value) {
+                (
+                    Shape::Chars | Shape::Segments(RowKind::Chars | RowKind::Text, _),
+                    Replacement::Decimal(t),
+                ) => character(t)? as i128,
+                (Shape::Bools | Shape::Segments(RowKind::Bools, _), Replacement::Bool(b)) => {
+                    i128::from(b)
                 }
+                (Shape::Map | Shape::OrderedMap, r) if i % 2 == 1 => number(r)?,
+                (
+                    Shape::Plain
+                    | Shape::Tuple(_)
+                    | Shape::TupleVec(_)
+                    | Shape::TupleDeque(_)
+                    | Shape::Deque
+                    | Shape::Pairs
+                    | Shape::Tuples
+                    | Shape::Cube(..)
+                    | Shape::Segments(RowKind::Numbers | RowKind::Weighted, _),
+                    r,
+                ) => number(r)?,
+                _ => return Err(invalid()),
+            };
+            let (Value::Array(data) | Value::Matrix { data, .. }) = &mut var.value else {
+                return Err(invalid());
+            };
+            *data.get_mut(i).ok_or_else(|| err(at, "配列の範囲外です"))? = n;
+            Action::ArrayWrite {
+                name,
+                index: i,
+                value: Some(n),
             }
-            (Value::Bool(x), None, Value::Bool(v)) => {
-                *x = v;
-                Action::VariableChanged {
-                    name,
-                    value: Value::Bool(v),
+        } else {
+            if var.shape != Shape::Plain {
+                return Err(invalid());
+            }
+            var.value = match (&var.value, value) {
+                (Value::Text(_), Replacement::Decimal(t)) if t.len() <= MAX_SOURCE => {
+                    Value::Text(t)
                 }
-            }
-            (Value::Array(a), Some(i), Value::Int(v)) => {
-                *a.get_mut(i).ok_or_else(|| err(at, "配列の範囲外です"))? = v;
-                Action::ArrayWrite {
-                    name,
-                    index: i,
-                    value: Some(v),
+                (Value::Character(_), Replacement::Decimal(t)) => Value::Character(character(t)?),
+                (Value::Bool(_), Replacement::Bool(b)) => Value::Bool(b),
+                (Value::Float(_), Replacement::Decimal(t)) => {
+                    numeric::float(t.parse().map_err(|_| err(at, "小数が必要です"))?, at)?
                 }
-            }
-            _ => {
-                return Err(err(
-                    at,
-                    "整数、bool、一次元整数配列の要素を指定してください",
-                ))
+                (Value::Int(_), r) => Value::Int(number(r)?),
+                _ => return Err(invalid()),
+            };
+            Action::VariableChanged {
+                name,
+                value: var.value.clone(),
             }
         };
         self.emit(at, action)

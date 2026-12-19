@@ -6,7 +6,14 @@ import {
   scan,
 } from "../src/editor/compatibility";
 import { importPairs, retryIndices } from "../src/editor/caseFiles";
-import { destination, editable, statement } from "../src/playback/stepping";
+import {
+  destination,
+  editable,
+  statement,
+  firstDifference,
+  comparisonReady,
+  cellLabel,
+} from "../src/playback/stepping";
 
 const data = (path, value) => ({
   path,
@@ -155,7 +162,7 @@ test("only visible bindings and supported array elements are editable", () => {
     { name: "old", value: 3, movedTo: "x" },
     { name: "x", value: [1], type: "Vec<char>" },
   ];
-  expect(editable(items)).toEqual([items[1], items[2]]);
+  expect(editable(items)).toEqual([items[1], items[2], items[4]]);
 });
 
 test("print! の CRLF は末尾改行を外す前に正規化する", async () => {
@@ -164,4 +171,38 @@ test("print! の CRLF は末尾改行を外す前に正規化する", async () =
     async () => ({ Ok: [{ kind: "Output", layout: "inline", text: "x\r\n" }] }),
   );
   expect(report.rows[0].status).toBe("出力一致");
+});
+
+test("reverse over skips completed recursive calls and out finds the caller", () => {
+  expect(destination(trace, 9, "backOver")).toBe(1);
+  expect(destination(trace, 7, "backOver")).toBe(3);
+  expect(destination(trace, 5, "backOut")).toBe(3);
+  expect(destination(trace, 9, "backOut")).toBeUndefined();
+  expect(
+    destination(
+      [true, false, true].map((result, i) => ({
+        kind: "ConditionEvaluated",
+        result,
+        step: i + 1,
+      })),
+      3,
+      "previousTrue",
+    ),
+  ).toBe(1);
+});
+test("replay comparison ignores moved lines but detects writes and shorter runs", () => {
+  const a = [{ kind: "VariableChanged", value: 1, line: 1 }];
+  expect(firstDifference(a, [{ ...a[0], line: 9 }])).toBeUndefined();
+  expect(firstDifference(a, [{ ...a[0], value: 2 }])).toBe(0);
+  expect(firstDifference(a, [...a, ...a])).toBe(1);
+  expect(cellLabel({ type: "HashMap", value: [22, 4] }, 1)).toBe("[22]");
+  expect(cellLabel({ type: "2 × 2", cols: 2, value: [1, 2, 3, 4] }, 2)).toBe(
+    "[1][0]",
+  );
+});
+
+test("empty failed reruns have a difference immediately, cleared runs wait", () => {
+  expect(comparisonReady(0)).toBe(false);
+  expect(comparisonReady(0, "syntax")).toBe(true);
+  expect(firstDifference(trace, [])).toBe(0);
 });

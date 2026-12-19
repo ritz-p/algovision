@@ -25,7 +25,7 @@ impl IntType {
     pub(super) fn name(self) -> String {
         format!("{}{}", if self.signed { 'i' } else { 'u' }, self.bits)
     }
-    fn limits(self) -> (i128, i128) {
+    pub(super) fn limits(self) -> (i128, i128) {
         if self.bits == 128 {
             return (if self.signed { i128::MIN } else { 0 }, i128::MAX);
         }

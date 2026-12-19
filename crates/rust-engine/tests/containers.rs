@@ -36,9 +36,9 @@ fn reject_invalid_containers() {
         "let d=VecDeque::new();let k=d.front().unwrap();",
         "let mut m=HashMap::new();let v=m[&7];",
         "let mut m=HashMap::new();m.push(8);",
-        "let mut m=HashMap::new();for i in 0..513{m.insert(i,i);}",
+        "let mut m=HashMap::new();for i in 0..4097{m.insert(i,i);}",
         "let p=Point{x:1,y:2};",
-        "let mut d=VecDeque::new();for i in 0..1025{d.push_back(i);}",
+        "let mut d=VecDeque::new();for i in 0..8193{d.push_back(i);}",
     ] {
         assert!(execute(&format!("fn main(){{{code}}}")).is_err(), "{code}")
     }

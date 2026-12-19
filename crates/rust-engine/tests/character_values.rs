@@ -87,11 +87,11 @@ fn empty_assignments_retain_char_type() {
 #[test]
 fn string_collection_uses_utf8_bytes_not_array_cells() {
     let src = r#"fn main(){input!{s:String} let t=s.chars().rev().collect::<String>();let u:String=t.chars().collect();println!("{} {}",u.len(),u.chars().nth(0).unwrap());}"#;
-    check(src, &"a".repeat(1025), "1025 a\n");
+    check(src, &"a".repeat(8193), "8193 a\n");
     check(src, &format!("{}猫", "a".repeat(32765)), "32768 猫\n");
     let vec_src = r#"fn main(){input!{s:String}let v=s.chars().collect::<Vec<char>>();println!("{}",v.len());}"#;
-    check(vec_src, &"a".repeat(1024), "1024\n");
-    assert!(execute_with_input(vec_src, &"a".repeat(1025)).is_err());
+    check(vec_src, &"a".repeat(8192), "8192\n");
+    assert!(execute_with_input(vec_src, &"a".repeat(8193)).is_err());
 }
 
 #[test]

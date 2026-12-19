@@ -47,7 +47,7 @@ impl Machine<'_> {
         );
         let result = if let Some(pair) = insert {
             if data.len() + 2 > MAX_ARRAY {
-                return Err(err(s, "優先度付きキューの上限は512組です"));
+                return Err(err(s, "優先度付きキューの上限は4,096組です"));
             }
             heap.push(Reverse(pair));
             None

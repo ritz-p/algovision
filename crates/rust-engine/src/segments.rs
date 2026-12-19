@@ -60,7 +60,7 @@ impl Machine<'_> {
             return Err(err(s, "行の要素型が一致しません"));
         }
         if data.len() + width > MAX_ARRAY {
-            return Err(err(s, "配列は合計 1,024 要素までです"));
+            return Err(err(s, "配列は合計 8,192 要素までです"));
         }
         let index = bounds(offsets, r, s)?.end;
         data.splice(index..index, values);

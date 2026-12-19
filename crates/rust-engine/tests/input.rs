@@ -251,7 +251,7 @@ fn matrix_edges_and_markers() {
 #[test]
 fn errors_and_limits() {
     let src = "fn main(){input!{n:usize, a:[u8;n]}}";
-    for stdin in ["", "-1", "1025", "1 256", "1 -1", "1 fn", "2 1"] {
+    for stdin in ["", "-1", "8193", "1 256", "1 -1", "1 fn", "2 1"] {
         assert!(execute_with_input(src, stdin).is_err(), "{stdin}");
     }
     assert!(execute_with_input(src, "0").is_ok());

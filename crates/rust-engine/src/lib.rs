@@ -46,7 +46,7 @@ use syn::{spanned::Spanned, Expr, Pat};
 
 pub const MAX_STDIN: usize = 32768;
 pub const MAX_SOURCE: usize = 32768;
-const MAX_ARRAY: usize = 1024;
+const MAX_ARRAY: usize = 8192;
 const MAX_EVENTS: usize = 60000;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_INT: i128 = u64::MAX as i128;
@@ -157,7 +157,7 @@ impl Machine<'_> {
         if self.profile.is_some() {
             "200,000"
         } else {
-            "1,024"
+            "8,192"
         }
     }
     fn emit(&mut self, s: Span, a: Action) -> Result<()> {

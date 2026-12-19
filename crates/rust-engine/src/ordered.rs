@@ -575,11 +575,13 @@ impl Machine<'_> {
         loop {
             self.pending = flow::expression(&w.cond);
             let row = self.range_step(call, None)?;
+            self.note(&ident(&call.receiver)?, None);
             let result = !matches!(row, Some(Value::Optional(None)));
             self.emit(w.cond.span(), Action::ConditionEvaluated { result })?;
             if !result {
                 break;
             }
+            let outer = self.guard.replace(self.events.len());
             self.emit(s, Action::LoopIteration)?;
             match (row, pat) {
                 (Some(Value::SomeTuple(v)), Pat::Tuple(t)) => {
@@ -607,6 +609,9 @@ impl Machine<'_> {
             }
             self.block(&w.body, false)?;
             self.leave_binding(s)?;
+            if self.returning.is_none() {
+                self.guard = outer;
+            }
             if self.end_iteration() {
                 break;
             }

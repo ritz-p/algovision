@@ -179,15 +179,32 @@ impl Machine<'_> {
             }
             let outer = self.guard.replace(self.events.len());
             self.pending = Inputs::default();
-            let Some(Value::Array(values)) = self.min_pairs(call, name, true)? else {
-                return Err(err(s, "空のヒープです"));
-            };
+            let item = self.min_pairs(call, name, true)?;
             self.emit(s, Action::LoopIteration)?;
-            self.scoped(
-                &w.body,
-                Some((&t.elems[0], values[1], Some(values[0]))),
-                false,
-            )?;
+            match item {
+                Some(Value::Array(values)) => self.scoped(
+                    &w.body,
+                    Some((&t.elems[0], values[1], Some(values[0]))),
+                    false,
+                )?,
+                Some(Value::Composite(pair)) => {
+                    let borrowed = self.variable(name, s)?.shape == Shape::MinRefChars;
+                    let Pat::Tuple(parts) = &t.elems[0] else {
+                        unreachable!()
+                    };
+                    self.sequence += 1;
+                    self.frames.push(Frame {
+                        id: self.sequence,
+                        ..Default::default()
+                    });
+                    for (i, (p, v)) in parts.elems.iter().zip(pair.items).enumerate() {
+                        self.bind_composite(p, v, borrowed && i == 0, false)?
+                    }
+                    self.block(&w.body, false)?;
+                    self.leave_binding(w.body.brace_token.span.close())?;
+                }
+                _ => return Err(err(s, "空のヒープです")),
+            }
             if self.returning.is_none() {
                 self.guard = outer;
             }

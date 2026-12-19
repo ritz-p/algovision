@@ -119,3 +119,22 @@ fn nested_range() {
         "2 43 7",
     );
 }
+
+#[test]
+fn borrowed_peek_and_cursor_fields() {
+    check(
+        r#"use std::cmp::Reverse;use std::collections::BinaryHeap;fn main(){let mut h=BinaryHeap::new();h.push(Reverse(4));let Reverse(x)=h.peek().unwrap();println!("{}",*x);}"#,
+        "4",
+    );
+    check(
+        r#"use std::collections::BTreeMap;fn main(){let mut m=BTreeMap::new();m.insert(1,3);let mut it=m.range(1..);while let Some(p)=it.next(){println!("{}",*p.1);}let mut it=m.range(..);while let Some(_)=it.next(){println!("x");}}"#,
+        "3x",
+    );
+}
+#[test]
+fn empty_map_vector_promotes_on_first_push() {
+    check(
+        r#"use std::collections::HashMap;fn main(){let mut m=HashMap::new();m.insert(1,Vec::new());m.get_mut(&1).unwrap().push('a');m.entry(1).or_default().push('b');println!("{}",m[&1].len());}"#,
+        "2",
+    );
+}

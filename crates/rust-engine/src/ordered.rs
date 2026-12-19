@@ -590,6 +590,10 @@ impl Machine<'_> {
                     });
                     self.unpack_items(t, &v, true)?;
                 }
+                (Some(Value::SomeTuple(v)), p @ (Pat::Ident(_) | Pat::Wild(_))) => {
+                    let width = v.len();
+                    self.push_shaped_item(p, Value::Array(v), Shape::RefTuple(width))?;
+                }
                 (Some(Value::Optional(Some(v))), p) => self.push_shaped_item(
                     p,
                     Value::Int(v),

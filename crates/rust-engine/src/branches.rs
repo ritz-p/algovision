@@ -14,13 +14,18 @@ impl Machine<'_> {
         &mut self,
         m: &syn::ExprMethodCall,
         dest: Option<&mut Shape>,
+        hint: Option<&str>,
     ) -> Result<Value> {
         let s = m.span();
         let op = m.method.to_string();
         if m.args.len() != usize::from(op == "unwrap_or" || op == "ok_or") {
             return Err(err(s, "引数が正しくありません"));
         }
-        let (v, kind) = self.eval_shaped(&m.receiver)?;
+        let payload = match op.as_str() {
+            "unwrap" | "unwrap_or" | "unwrap_or_default" | "ok" | "ok_or" => hint,
+            _ => None,
+        };
+        let (v, kind) = self.eval_shaped_with_hint(&m.receiver, payload)?;
         if op == "unwrap_or_default" && matches!(v, Value::Optional(None)) {
             if let Shape::Vacant(default) = kind {
                 if let Some(out) = dest {

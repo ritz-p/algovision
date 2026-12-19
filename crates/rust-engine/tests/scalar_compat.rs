@@ -97,3 +97,26 @@ fn wrappers_preserve_integer_width() {
         "255 255 true 11111111\n",
     );
 }
+
+#[test]
+fn parse_fallback_and_euclidean_width() {
+    check(
+        r#"fn main(){
+ let a:u8="256".parse().unwrap_or_default();
+ let b:i8="-129".parse().unwrap_or(5);
+ let c:u8="255".parse().ok().unwrap_or(0);
+ println!("{a} {b} {c}");
+ }"#,
+        "0 5 255\n",
+    );
+    check(
+        r#"fn main(){
+ let a=255u8.div_euclid(1).saturating_add(1);
+ let b=(-1i8).div_euclid(1).count_ones();
+ let c=254u8.rem_euclid(255).saturating_add(2);
+ println!("{a} {b} {c}");
+ }"#,
+        "255 8 255\n",
+    );
+    assert!(execute("fn main(){let x=(-128i8).rem_euclid(-1);}").is_err());
+}

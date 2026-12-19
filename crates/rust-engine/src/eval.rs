@@ -1039,7 +1039,7 @@ impl Machine<'_> {
                 ) && !(m.method == "unwrap"
                     && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"checked_pow"|"unwrap"|"unwrap_or"|"unwrap_or_default"|"clone"|"nth"|"to_digit"|"map"|"map_err"|"and_then"|"find"|"reduce"|"ok"|"ok_or"|"err"|"min"|"max"|"first"|"last"|"next"|"next_back"|"first_key_value"|"last_key_value"|"binary_search"|"binary_search_by"|"binary_search_by_key"))) =>
             {
-                let value = self.variant_method(m, shape.as_deref_mut())?;
+                let value = self.variant_method(m, shape.as_deref_mut(), hint)?;
                 if let (Value::Array(row), Some(out)) = (&value, shape) {
                     if !matches!(out, Shape::RefTuple(_)) {
                         *out = Shape::Tuple(row.len());

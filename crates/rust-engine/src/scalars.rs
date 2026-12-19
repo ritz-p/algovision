@@ -85,7 +85,8 @@ impl Machine<'_> {
                 "len" => IntType::named("usize"),
                 "count_ones" => IntType::named("u32"),
                 "saturating_sub" | "saturating_add" | "saturating_mul" | "checked_pow"
-                | "unwrap" | "unwrap_or" | "unwrap_or_default" | "ok" | "expect" | "clone" => {
+                | "div_euclid" | "rem_euclid" | "abs" | "min" | "max" | "pow" | "unwrap"
+                | "unwrap_or" | "unwrap_or_default" | "ok" | "expect" | "clone" => {
                     self.number_type(&m.receiver)
                 }
                 "parse" => IntType::named(&stdio::generic(m)?),
@@ -193,7 +194,7 @@ impl Machine<'_> {
                 let x = self.integer(recv)?;
                 let ty = self
                     .number_type(recv)
-                    .or_else(|| hint.and_then(IntType::named))
+                    .or_else(|| if arithmetic {hint.and_then(IntType::named)}else{None})
                     .unwrap_or(IntType { bits: 64, signed: x < 0 });
                 let (lo, hi) = ty.limits();
                 if !(lo..=hi).contains(&x) {
@@ -219,6 +220,7 @@ impl Machine<'_> {
                         return Ok(Some(Value::Optional(result)));
                     }
                     "div_euclid" | "rem_euclid" if y == 0 => return Err(err(s, "0 で除算できません")),
+                    "div_euclid" | "rem_euclid" if ty.signed && x == lo && y == -1 => return Err(err(s,"整数の範囲超過です")),
                     "div_euclid" => x.div_euclid(y),
                     _ => x.rem_euclid(y),
                 };

@@ -153,6 +153,7 @@ export function apply(s: State, e: Event) {
         ...old,
         previous: old.value,
         previousRowOffsets: old.rowOffsets,
+        previousCols: old.cols,
         changed: e.step,
         arg: undefined,
       };

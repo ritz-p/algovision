@@ -706,6 +706,9 @@ impl Machine<'_> {
     pub(super) fn reduce(&mut self, m: &syn::ExprMethodCall) -> Result<Value> {
         if let Some((name, row)) = self.row_iterator(&m.receiver)? {
             let range = self.row_bounds(&name, row, m.span())?.0;
+            if m.method == "count" || range.is_empty() {
+                self.note(&name, None);
+            }
             if m.method == "count" {
                 return Ok(Value::Int(
                     (range.len()

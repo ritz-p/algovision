@@ -62,7 +62,7 @@ impl Machine<'_> {
         };
         self.pending = flow::expression(expr);
         let hint = match pat {
-            Pat::Type(t) => stdio::type_name(&t.ty),
+            Pat::Type(t) => scalars::binding_hint(&t.ty),
             _ => None,
         };
         let (value, mut shape) = self.initializer_with_hint(expr, hint.as_deref())?;
@@ -229,7 +229,7 @@ impl Machine<'_> {
                         self.frames.last_mut().unwrap().shared_slices.insert(name);
                     } else {
                         let ty = if let Pat::Type(t) = &l.pat {
-                            stdio::type_name(&t.ty)
+                            scalars::binding_hint(&t.ty)
                                 .as_deref()
                                 .and_then(scalars::IntType::named)
                         } else {

@@ -82,3 +82,18 @@ fn compare_native_scalar_results() {
     same!("123".parse::<usize>().unwrap());
     same!(3u8.checked_pow(6).unwrap_or(9));
 }
+
+#[test]
+fn wrappers_preserve_integer_width() {
+    check(
+        r#"fn main(){
+  let ok:Result<u8,_>="255".parse();
+  let bad:Result<u8,_>="256".parse();
+  let a=255u8.checked_pow(1).unwrap_or_default().saturating_add(1);
+  let b=ok.unwrap().saturating_add(1);
+  let c:Result<i8,_>="-1".parse();
+  println!("{a} {b} {} {:b}",bad.is_err(),c.unwrap_or_default());
+ }"#,
+        "255 255 true 11111111\n",
+    );
+}

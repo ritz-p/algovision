@@ -34,6 +34,22 @@ impl IntType {
     }
 }
 
+pub(super) fn binding_hint(t: &syn::Type) -> Option<String> {
+    if let syn::Type::Path(p) = t {
+        let seg = p.path.segments.last()?;
+        if seg.ident == "Result" || seg.ident == "Option" {
+            if let syn::PathArguments::AngleBracketed(args) = &seg.arguments {
+                if let Some(syn::GenericArgument::Type(syn::Type::Path(item))) = args.args.first() {
+                    let name = item.path.get_ident()?.to_string();
+                    if IntType::named(&name).is_some() {
+                        return Some(name);
+                    }
+                }
+            }
+        }
+    }
+    stdio::type_name(t)
+}
 impl Machine<'_> {
     pub(super) fn number_type(&self, e: &Expr) -> Option<IntType> {
         match e {
@@ -55,6 +71,9 @@ impl Machine<'_> {
                 syn::Lit::Int(i) => IntType::named(i.suffix()),
                 _ => None,
             },
+            Expr::Call(c) if matches!(&*c.func,Expr::Path(p) if p.path.is_ident("Some")||p.path.is_ident("Ok")) => {
+                self.number_type(c.args.first()?)
+            }
             Expr::Cast(c) => IntType::named(&stdio::type_name(&c.ty)?),
             Expr::Index(i) => self.number_type(&i.expr),
             Expr::Paren(p) => self.number_type(&p.expr),
@@ -66,7 +85,9 @@ impl Machine<'_> {
                 "len" => IntType::named("usize"),
                 "count_ones" => IntType::named("u32"),
                 "saturating_sub" | "saturating_add" | "saturating_mul" | "checked_pow"
-                | "unwrap" | "unwrap_or" => self.number_type(&m.receiver),
+                | "unwrap" | "unwrap_or" | "unwrap_or_default" | "ok" | "expect" | "clone" => {
+                    self.number_type(&m.receiver)
+                }
                 "parse" => IntType::named(&stdio::generic(m)?),
                 _ => None,
             },

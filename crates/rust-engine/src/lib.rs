@@ -120,6 +120,7 @@ struct Variable {
 }
 #[derive(Default)]
 struct Frame {
+    fixed_rows: std::collections::HashSet<String>,
     tuple_types: HashMap<String, Vec<Option<scalars::IntType>>>,
     integer_types: HashMap<String, scalars::IntType>,
     windows: HashMap<String, sequence::Windows>,
@@ -497,6 +498,7 @@ impl Machine<'_> {
                 frame.integer_types.remove(&n);
                 frame.error_types.remove(&n);
                 frame.shared_slices.remove(&n);
+                frame.fixed_rows.remove(&n);
                 frame.moved.remove(&n);
                 frame.loans.remove(&n);
             }

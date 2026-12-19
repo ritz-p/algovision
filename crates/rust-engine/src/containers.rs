@@ -82,6 +82,12 @@ impl Shape {
     }
     pub fn hint(&self, defs: &HashMap<String, Vec<String>>, value: &Value) -> Option<ViewHint> {
         let (mode, reason, kind, labels) = match self {
+            Self::Cube(_, _, true) => (
+                "grid",
+                "真偽値の三次元配列",
+                "Vec<Vec<Vec<bool>>>",
+                "".into(),
+            ),
             Self::Bools if matches!(value, Value::Matrix { .. }) => {
                 ("grid", "真偽値の二次元配列", "Vec<Vec<bool>>", "".into())
             }

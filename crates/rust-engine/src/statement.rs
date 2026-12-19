@@ -291,6 +291,7 @@ impl Machine<'_> {
                         }
                         continue;
                     }
+                    let fixed_rows = self.fixed_inner(&init.expr);
                     let (name, mut variable) = self.prepare_local(&l.pat, &init.expr, s)?;
                     if variable.shape == Shape::SharedChars {
                         variable.shape = Shape::Chars;
@@ -311,6 +312,13 @@ impl Machine<'_> {
                         .or_else(|| self.error_type(&init.expr));
                         let fields = declared.or_else(|| self.tuple_widths(&init.expr));
                         self.bind_local(name.clone(), variable, s)?;
+                        if fixed_rows {
+                            self.frames
+                                .last_mut()
+                                .unwrap()
+                                .fixed_rows
+                                .insert(name.clone());
+                        }
                         if let Some(fields) = fields {
                             self.frames
                                 .last_mut()

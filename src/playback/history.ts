@@ -173,7 +173,8 @@ export function apply(s: State, e: Event) {
         if (e.row_offsets) {
           next.rowOffsets = e.row_offsets;
           next.cols = undefined;
-          if (!e.layout) next.type = "Vec<Vec<int>>";
+          if (!e.layout && next.type !== "Vec<String>")
+            next.type = "Vec<Vec<int>>";
         } else if (!Array.isArray(value)) {
           next.rowOffsets = undefined;
           next.cols = undefined;

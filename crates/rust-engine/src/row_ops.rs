@@ -2,6 +2,36 @@ use super::*;
 use syn::ExprMethodCall;
 
 impl Machine<'_> {
+    fn rows_fixed(&self, name: &str) -> bool {
+        self.frames[self.base..]
+            .iter()
+            .rev()
+            .find(|f| f.vars.contains_key(name))
+            .is_some_and(|f| f.fixed_rows.contains(name))
+    }
+    pub(super) fn fixed_inner(&self, expr: &Expr) -> bool {
+        let row = match expr {
+            Expr::Paren(p) => return self.fixed_inner(&p.expr),
+            Expr::Path(_) => return ident(expr).is_ok_and(|n| self.rows_fixed(&n)),
+            Expr::MethodCall(m) if m.method == "clone" => return self.fixed_inner(&m.receiver),
+            Expr::Macro(m) if m.mac.path.is_ident("vec") => {
+                let tokens =
+                    proc_macro2::Group::new(proc_macro2::Delimiter::Bracket, m.mac.tokens.clone());
+                let Ok(a) = syn::parse2::<Expr>(proc_macro2::TokenTree::Group(tokens).into())
+                else {
+                    return false;
+                };
+                return self.fixed_inner(&a);
+            }
+            Expr::Array(a) => a.elems.first(),
+            Expr::Repeat(r) => Some(&*r.expr),
+            _ => None,
+        };
+        row.is_some_and(|r| {
+            matches!(r, Expr::Array(_) | Expr::Repeat(_))
+                || ident(r).is_ok_and(|n| self.variable(&n, r.span()).is_ok_and(|v| v.fixed))
+        })
+    }
     pub(super) fn append_row(
         &mut self,
         name: &str,
@@ -56,9 +86,10 @@ impl Machine<'_> {
         if row.len() > range.len() && len - range.len() + row.len() > self.array_limit() {
             return Err(err(s, "配列の要素数が上限を超えました"));
         }
+        let fixed = self.rows_fixed(name);
         let v = self.writable(name, s)?;
         if let Value::Matrix { data, cols } = &v.value {
-            if row.len() != range.len() && !v.fixed {
+            if row.len() != range.len() && !fixed {
                 let kind = match v.shape {
                     Shape::Plain => RowKind::Numbers,
                     Shape::Chars => RowKind::Chars,

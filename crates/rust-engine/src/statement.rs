@@ -170,7 +170,14 @@ impl Machine<'_> {
                 let ty = &c.ty;
                 let pat = Pat::Type(syn::parse_quote_spanned!(c.span()=>#id:#ty));
                 let (name, value) = self.prepare_local(&pat, &c.expr, c.span())?;
-                self.declare(name, value, c.span())?;
+                self.declare(name.clone(), value, c.span())?;
+                if let Some(kind) = scalars::declared_integer(ty) {
+                    self.frames
+                        .last_mut()
+                        .unwrap()
+                        .integer_types
+                        .insert(name, kind);
+                }
             }
         }
         for (index, stmt) in stmts.iter().enumerate() {

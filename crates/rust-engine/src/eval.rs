@@ -480,7 +480,7 @@ impl Machine<'_> {
                     .container_method(m, false)?
                     .ok_or_else(|| err(m.span(), "値がありません"));
             }
-            if let Some(v) = self.case_method(m, shape.as_deref_mut())? {
+            if let Some(v) = self.case_method(m, hint, shape.as_deref_mut())? {
                 return Ok(v);
             }
             if let Some(v) = self.projected_map(m, shape.as_deref_mut())? {

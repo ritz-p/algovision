@@ -174,3 +174,26 @@ fn named_range_and_duplicate_argument() {
         "8 5 4",
     );
 }
+
+#[test]
+fn typed_constants_and_range_string() {
+    check(
+        r#"fn main(){const X:u8=255;let s:String=('a'..='c').collect();println!("{} {}",X.wrapping_add(1),s);}"#,
+        "0 abc",
+    );
+    check(
+        r#"fn from_digit(x:i32)->i32{x+1}fn main(){println!("{}",from_digit(2));}"#,
+        "3",
+    );
+    check(
+        r#"fn main(){let from_digit=|x|x+2;println!("{}",from_digit(2));}"#,
+        "4",
+    );
+}
+#[test]
+fn nested_shadow_and_static_calls() {
+    check(
+        r#"struct S{x:usize}impl S{fn double(n:usize)->usize{n*2}fn new(n:usize)->Self{let mut x=0;for _ in 0..n{let n=1;x+=n;}Self{x:S::double(x)}}}fn main(){let s=S::new(3);println!("{}",s.x);}"#,
+        "6",
+    );
+}

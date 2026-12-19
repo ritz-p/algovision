@@ -16,7 +16,40 @@ struct Calls {
 }
 #[derive(Default)]
 struct Rename(HashMap<String, Ident>);
+impl Visit<'_> for Rename {
+    fn visit_pat_ident(&mut self, p: &syn::PatIdent) {
+        self.0.remove(&p.ident.to_string());
+        syn::visit::visit_pat_ident(self, p)
+    }
+}
 impl VisitMut for Rename {
+    fn visit_block_mut(&mut self, b: &mut syn::Block) {
+        let mut scope = Rename(self.0.clone());
+        for stmt in &mut b.stmts {
+            scope.visit_stmt_mut(stmt);
+            if let Stmt::Local(l) = stmt {
+                scope.visit_pat(&l.pat)
+            }
+        }
+    }
+    fn visit_expr_for_loop_mut(&mut self, f: &mut syn::ExprForLoop) {
+        self.visit_expr_mut(&mut f.expr);
+        let mut nested = Rename(self.0.clone());
+        nested.visit_pat(&f.pat);
+        nested.visit_block_mut(&mut f.body);
+    }
+    fn visit_expr_closure_mut(&mut self, c: &mut syn::ExprClosure) {
+        let mut nested = Rename(self.0.clone());
+        for p in &c.inputs {
+            nested.visit_pat(p)
+        }
+        nested.visit_expr_mut(&mut c.body)
+    }
+    fn visit_arm_mut(&mut self, a: &mut syn::Arm) {
+        let mut nested = Rename(self.0.clone());
+        nested.visit_pat(&a.pat);
+        visit_mut::visit_arm_mut(&mut nested, a)
+    }
     fn visit_expr_path_mut(&mut self, p: &mut syn::ExprPath) {
         if let Some(id) = p.path.get_ident().and_then(|k| self.0.get(&k.to_string())) {
             p.path = id.clone().into()
@@ -60,6 +93,9 @@ impl Calls {
             rename.0.insert(pat.ident.to_string(), fresh);
         }
         let mut body = method.block;
+        // Rewrite associated calls without recursively expanding constructors.
+        let mut rewrite = StaticCalls(&self.functions, &ty);
+        rewrite.visit_block_mut(&mut body);
         let Some(Stmt::Expr(Expr::Struct(mut result), None)) = body.stmts.pop() else {
             return Err(err(body.span(), "末尾に構造体リテラルが必要です"));
         };
@@ -80,12 +116,7 @@ impl Calls {
                     pat.ident = fresh;
                 }
                 Stmt::Expr(Expr::ForLoop(f), _) => {
-                    rename.visit_expr_mut(&mut f.expr);
-                    let mut nested = Rename(rename.0.clone());
-                    if let Pat::Ident(p) = &*f.pat {
-                        nested.0.remove(&p.ident.to_string());
-                    }
-                    nested.visit_block_mut(&mut f.body);
+                    rename.visit_expr_for_loop_mut(f);
                 }
                 _ => {
                     return Err(err(
@@ -103,6 +134,25 @@ impl Calls {
         }
         *e = Expr::Struct(result);
         Ok(())
+    }
+}
+struct StaticCalls<'a>(&'a HashMap<String, Ident>, &'a Ident);
+impl VisitMut for StaticCalls<'_> {
+    fn visit_macro_mut(&mut self, m: &mut syn::Macro) {
+        syntax_ext::visit_macro_args(self, m)
+    }
+    fn visit_expr_call_mut(&mut self, c: &mut syn::ExprCall) {
+        if let Expr::Path(p) = &mut *c.func {
+            let path = input::path(&p.path);
+            let name = path
+                .strip_prefix("Self::")
+                .map(|item| format!("{}::{}", self.1, item))
+                .unwrap_or(path);
+            if let Some(id) = self.0.get(&name) {
+                p.path = id.clone().into();
+            }
+        }
+        visit_mut::visit_expr_call_mut(self, c);
     }
 }
 impl VisitMut for Calls {

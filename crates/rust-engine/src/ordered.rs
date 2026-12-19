@@ -511,9 +511,17 @@ impl Machine<'_> {
             return Ok(None);
         };
         let mut cells = vec![];
-        for row in items.rows {
-            cells.extend(self.read_ordered_row(&items.name, row, m.span())?);
+        let mut sources = vec![];
+        for index in items.rows.into_iter().flatten() {
+            cells.push(self.iter_read(&items.name, index, m.span())?);
+            if self.profile.is_none() {
+                sources.push(vec![Origin {
+                    step: self.events.len(),
+                    ..Default::default()
+                }]);
+            }
         }
+        self.pending.cells = sources;
         if let Some(out) = kind {
             *out = if cursor {
                 Shape::RangeCursor(items.width)
@@ -557,7 +565,21 @@ impl Machine<'_> {
         let at = if m.method == "next" { 0 } else { a.len() - w };
         let row: Vec<_> = a.drain(at..at + w).collect();
         let value = Value::Array(a.clone());
+        let mut result = std::mem::take(&mut self.pending);
+        if self.profile.is_none() {
+            self.capture_row(&name);
+            if self.pending.cells.len() >= at + w {
+                let removed: Vec<_> = self.pending.cells.drain(at..at + w).collect();
+                for &origin in removed.iter().flatten() {
+                    flow::add_input(&mut result.inputs, &mut result.partial, origin);
+                }
+                if w > 1 {
+                    result.cells = removed;
+                }
+            }
+        }
         self.emit(s, Action::VariableChanged { name, value })?;
+        self.pending = result;
         Ok(Some(if w == 1 {
             Value::Optional(Some(row[0]))
         } else {

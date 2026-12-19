@@ -420,6 +420,16 @@ impl Machine<'_> {
             return Ok(v);
         }
         if let Expr::MethodCall(m) = e {
+            if m.method == "peek"
+                && ident(&m.receiver).is_ok_and(|n| {
+                    self.variable(&n, m.span())
+                        .is_ok_and(|v| matches!(v.shape, Shape::MinPairs | Shape::FirstReverse))
+                })
+            {
+                if let Some(out) = shape.as_deref_mut() {
+                    *out = Shape::RefTupleOption(2);
+                }
+            }
             if matches!(m.method.to_string().as_str(), "peek" | "pop")
                 && ident(&m.receiver).is_ok_and(|n| {
                     self.variable(&n, m.span())

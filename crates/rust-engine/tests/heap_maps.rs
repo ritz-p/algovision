@@ -190,3 +190,35 @@ fn range_cursor_copies_explicit_tuple_reference_patterns() {
         "1 23 442",
     );
 }
+
+#[test]
+fn bound_pair_peek_is_borrowed() {
+    check(
+        r#"use std::collections::BinaryHeap;use std::cmp::Reverse;fn main(){let mut h=BinaryHeap::new();h.push(Reverse((3,2)));let top=h.peek();let Reverse((a,b))=top.unwrap();println!("{} {}",*a,*b);}"#,
+        "3 2",
+    );
+}
+#[test]
+fn vacant_map_retains_ordered_set_default() {
+    check(
+        r#"use std::collections::{HashMap,BTreeSet};fn main(){let mut m=HashMap::new();m.entry(1).or_insert(BTreeSet::new()).insert(1);m.remove(&1);m.entry(2).or_default().insert(5);m.entry(2).or_default().insert(3);for x in &m[&2]{println!("{}",x);}}"#,
+        "35",
+    );
+}
+#[test]
+fn range_cursor_keeps_all_cell_reads() {
+    let events=execute("use std::collections::BTreeMap;fn main(){let mut m=BTreeMap::new();m.insert(1,10);m.insert(2,20);let mut it=m.range(..);it.next();}").unwrap();
+    let cursor = events
+        .iter()
+        .find(|e| matches!(&e.action,Action::ArrayCreated{name,..} if name=="it"))
+        .unwrap();
+    let cells = &cursor.flow.as_ref().unwrap().data.cells;
+    let reads: Vec<_> = cells
+        .iter()
+        .map(|origins| match &events[origins[0].step - 1].action {
+            Action::ArrayRead { value, .. } => *value,
+            _ => panic!("expected read"),
+        })
+        .collect();
+    assert_eq!(reads, [1, 10, 2, 20]);
+}

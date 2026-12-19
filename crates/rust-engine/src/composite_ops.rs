@@ -98,7 +98,14 @@ impl Machine<'_> {
                 let init = match (entry.method.to_string().as_str(), entry.args.len()) {
                     ("or_insert", 1) => self.typed_value(&entry.args[0])?,
                     ("or_default", 0) if op == "insert" => {
-                        let ordered = matches!(&self.variable(&name,s)?.value,Value::Composite(c) if matches!(c.items.get(1),Some(Value::Composite(v)) if v.form==Form::OrderedSet));
+                        let map = self.variable(&name, s)?;
+                        let default = match (&map.shape, &map.value) {
+                            (Shape::Vacant(v), _) => Some(&**v),
+                            (_, Value::Composite(c)) => c.items.get(1),
+                            _ => None,
+                        };
+                        let ordered =
+                            matches!(default,Some(Value::Composite(v)) if v.form==Form::OrderedSet);
                         group(if ordered { Form::OrderedSet } else { Form::Set }, vec![])
                     }
                     ("or_default", 0) => Value::Array(vec![]),

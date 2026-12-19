@@ -893,7 +893,7 @@ impl Machine<'_> {
                     "map" | "map_err" | "and_then" | "any" | "all" | "find"
                 ) =>
             {
-                self.transform(m, shape)
+                self.transform(m, shape, hint)
             }
             Expr::MethodCall(m) if m.args.is_empty() && m.method == "clone" => {
                 let name = ident(clone_source(&m.receiver))?;

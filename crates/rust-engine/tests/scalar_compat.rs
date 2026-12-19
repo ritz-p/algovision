@@ -246,3 +246,31 @@ fn main(){
         "255 255 255 255 8 255 true\n",
     );
 }
+
+#[test]
+fn fold_and_reduce_keep_distinct_integer_widths() {
+    check(
+        r#"fn main(){
+        let a=[255u8,1];
+        let n=a.iter().copied().fold(0u8, |acc,x| acc.saturating_add(x));
+        let k=a.iter().copied().reduce(|x,y|x.saturating_add(y)).unwrap();
+        let t=a.iter().copied().fold(0u16, |acc,x| acc+x.saturating_add(1) as u16);
+        let m=a.iter().map(|_|-1i8).reduce(|x,_|x).unwrap();
+        println!("{} {} {} {}",n,k,t,m.count_ones());
+    }"#,
+        "255 255 257 8\n",
+    );
+}
+#[test]
+fn transforms_apply_expected_result_width_before_parsing() {
+    check(
+        r#"fn main(){
+        let r:Option<u8>=Some(0).map(|_|"256".parse().unwrap_or_default());
+        let q:Result<u8,i64>=Ok(0).map(|_|"256".parse().unwrap_or_default());
+        let s:Result<u16,u8>=Err(0).map_err(|_|"256".parse().unwrap_or_default());
+        let t:Option<u8>=Some(1).and_then(|_|"256".parse().ok());
+        println!("{} {} {} {}",r.unwrap(),q.unwrap(),s.unwrap_err(),t.is_none());
+    }"#,
+        "0 0 0 true\n",
+    );
+}

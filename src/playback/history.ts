@@ -1,6 +1,7 @@
 import { indexCalls } from "./calls";
 import {
   sequenceType,
+  minCharPairHeap,
   decodeValue,
   weightedRows,
   type Event,
@@ -153,6 +154,7 @@ export function apply(s: State, e: Event) {
         ...old,
         previous: old.value,
         previousRowOffsets: old.rowOffsets,
+        previousCols: old.cols,
         changed: e.step,
         arg: undefined,
       };
@@ -168,6 +170,9 @@ export function apply(s: State, e: Event) {
         if (e.layout === "boolRows") next.type = "Vec<Vec<bool>>";
         if (e.layout === "charRows") next.type = "Vec<Vec<char>>";
         if (e.layout === "weighted") next.type = weightedRows;
+        if (e.layout === "minCharPairs") next.type = minCharPairHeap;
+        if (e.layout === "firstReversePairs")
+          next.type = "BinaryHeap<(Reverse<int>,int)>";
         if (e.layout === "minPairs")
           next.type = "BinaryHeap<Reverse<(int,int)>>";
         if (e.row_offsets) {

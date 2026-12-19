@@ -1,6 +1,11 @@
 import { reads } from "../explore/explain";
 import { transition } from "../explore/transition";
-import { minPairHeap, weightedRows, type Event } from "../playback/types";
+import {
+  minPairHeap,
+  numericPairHeap,
+  weightedRows,
+  type Event,
+} from "../playback/types";
 import type { InputGraph } from "./inputGraph";
 import type { inputIndex } from "./inputLab";
 
@@ -109,7 +114,7 @@ export function graphSteps(
     const queues = heaps(e);
     if (
       e.kind === "VariableChanged" &&
-      e.layout === "minPairs" &&
+      numericPairHeap(e.layout) &&
       Array.isArray(e.value)
     ) {
       const previous = queues.get(e.name);

@@ -1,4 +1,10 @@
-import { minPairHeap, type Event } from "../playback/types";
+import {
+  minPairHeap,
+  minCharPairHeap,
+  numericPairHeap,
+  heapPair,
+  type Event,
+} from "../playback/types";
 import { trackBindings } from "./traceMaps";
 
 type Kind = "Union-Find" | "BIT" | "セグメント木" | "最小ヒープ";
@@ -28,6 +34,7 @@ type Operation =
     };
 export type Structure = {
   kind: Kind;
+  charKeys?: boolean;
   name: string;
   start: number;
   initial: number[];
@@ -70,7 +77,8 @@ export function structures(events: Event[], source: string) {
             !(e.value.length & (e.value.length + 1)) ||
             n === "tree"));
       const kind =
-        e.hint?.fields.kind === minPairHeap
+        e.hint?.fields.kind === minPairHeap ||
+        e.hint?.fields.kind === minCharPairHeap
           ? "最小ヒープ"
           : uf
             ? "Union-Find"
@@ -97,7 +105,7 @@ export function structures(events: Event[], source: string) {
     }
     if (
       e.kind === "VariableChanged" &&
-      e.layout === "minPairs" &&
+      (numericPairHeap(e.layout) || e.layout === "minCharPairs") &&
       Array.isArray(e.value)
     ) {
       let item = active.get(e.name);
@@ -112,6 +120,7 @@ export function structures(events: Event[], source: string) {
         found.push(item);
         active.set(e.name, item);
       }
+      item.charKeys = e.layout === "minCharPairs";
       item.points.push({
         step: e.step,
         index: 0,
@@ -194,7 +203,7 @@ export function inspect(s: Structure, step: number) {
     if (p.heap) {
       message =
         (p.heap.length < data.length
-          ? "取り出し　(" + data[0] + ", " + data[1] + ")"
+          ? "取り出し　" + heapPair(data, 0, s.charKeys)
           : "追加") +
         "　残り " +
         p.value +

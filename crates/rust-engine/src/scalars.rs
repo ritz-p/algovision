@@ -32,6 +32,25 @@ impl IntType {
         let end = 1i128 << (self.bits - u32::from(self.signed));
         (if self.signed { -end } else { 0 }, end - 1)
     }
+    pub(super) fn parse_radix(self, text: &str, radix: u32, s: Span) -> Result<Option<i128>> {
+        let (lo, hi) = self.limits();
+        let out_of_range = || err(s, "整数の実行範囲を超えました");
+        let parsed = if self.signed {
+            i128::from_str_radix(text, radix)
+                .ok()
+                .filter(|x| (lo..=hi).contains(x))
+        } else {
+            u128::from_str_radix(text, radix)
+                .ok()
+                .filter(|&x| self.bits == 128 || x <= hi as u128)
+                .map(|x| i128::try_from(x).map_err(|_| out_of_range()))
+                .transpose()?
+        };
+        if parsed.is_some_and(|v| !(MIN_INT..=MAX_INT).contains(&v)) {
+            return Err(out_of_range());
+        }
+        Ok(parsed)
+    }
     pub(super) fn mask(self, v: i128) -> u128 {
         (v as u128) & (u128::MAX >> (128 - self.bits))
     }
@@ -272,9 +291,15 @@ impl Machine<'_> {
                         .find(|f| f.vars.contains_key(&name))
                     {
                         Some(f) => f.integer_types.get(&name).copied(),
-                        None => self.constant_types.get(&name).copied(),
+                        None => match self.enclosing_constant(&name, id.span()) {
+                            Some(f) => f.integer_types.get(&name).copied(),
+                            None => self.constant_types.get(&name).copied(),
+                        },
                     }
                 } else {
+                    if let Some(name) = input::path(&p.path).strip_prefix("crate::") {
+                        return self.constant_types.get(name).copied();
+                    }
                     IntType::named(&p.path.segments.iter().rev().nth(1)?.ident.to_string())
                 }
             }
@@ -566,12 +591,7 @@ impl Machine<'_> {
                     return Err(err(s, "parse の整数型を指定してください"));
                 };
                 let text = self.text_value(recv)?;
-                let (lo, hi) = ty.limits();
-                let value = text.parse::<i128>().ok().filter(|x| (lo..=hi).contains(x) && (ty.signed || !text.starts_with('-')));
-                if value.is_some_and(|v| !(MIN_INT..=MAX_INT).contains(&v)) {
-                    return Err(err(s, "整数の実行範囲を超えました"));
-                }
-                Value::Outcome(value.ok_or(0))
+                Value::Outcome(ty.parse_radix(&text,10,s)?.ok_or(0))
             }
             (_, n) if (n == 0 && unary) || (n == 1 && arithmetic) => {
                 let expected=self.number_type(recv)

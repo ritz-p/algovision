@@ -283,6 +283,19 @@ impl Machine<'_> {
                     result = group(Form::Some, vec![v]);
                 }
             }
+            (Form::Vector, "sort" | "sort_unstable", 0) => {
+                // Empty payloads stay tagged, including after the first push.
+                if items.iter().all(|v| matches!(v, Value::Character(_))) {
+                    items.sort_by_key(|v| match v {
+                        Value::Character(ch) => *ch,
+                        _ => unreachable!(),
+                    });
+                } else if items.iter().all(|v| matches!(v, Value::Bool(_))) {
+                    items.sort_by_key(|v| matches!(v, Value::Bool(true)));
+                } else {
+                    return Err(bad());
+                }
+            }
             (Form::Vector, "push", 1) | (Form::Queue, "push_back" | "push_front", 1) => {
                 push_checked(items, args.remove(0), op == "push_front", s)?
             }

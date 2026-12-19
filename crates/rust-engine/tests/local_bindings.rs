@@ -232,3 +232,18 @@ fn entry_patterns_check_before_binding() {
         "10\nrange\n13\n",
     );
 }
+
+#[test]
+fn empty_vector_payloads_do_not_imply_characters() {
+    check(
+        r#"use std::collections::{HashMap,VecDeque};
+    fn main(){
+        let mut m=HashMap::new();let flags=vec![false;0];m.insert('x',flags);
+        if let Some(mut flags)=m.remove(&'x'){flags.push(true);println!("{}",flags[0]);}
+        let mut q:VecDeque<Vec<char>>=VecDeque::new();
+        let v=vec!['a';0];q.push_back(v);
+        if let Some(mut row)=q.pop_front(){row.sort();row.push('z');row.push('b');row.sort();println!("{}",row[0]);}
+    }"#,
+        "true\nb\n",
+    );
+}

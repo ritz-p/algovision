@@ -412,8 +412,12 @@ impl Machine<'_> {
 
 pub(super) fn owned_item(v: Value) -> (Value, Shape) {
     if let Value::Composite(c) = &v {
-        if let Some(chars) = vector_cells(c, &Shape::Chars) {
-            return (Value::Array(chars), Shape::Chars);
+        // An empty tagged vector has no evidence of its element type.
+        // Keep it composite until an insertion supplies that information.
+        if !c.items.is_empty() {
+            if let Some(chars) = vector_cells(c, &Shape::Chars) {
+                return (Value::Array(chars), Shape::Chars);
+            }
         }
     }
     let shape = item_kind(&v);

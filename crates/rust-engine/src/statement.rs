@@ -70,6 +70,35 @@ impl Machine<'_> {
         } else {
             None
         };
+        // Constructor expansion emits typed temporaries. A shared scalar
+        // argument is evaluated once and retains its dereferenceable shape.
+        if let (Pat::Type(t), Expr::Reference(r)) = (pat, expr) {
+            if let syn::Type::Reference(ty) = &*t.ty {
+                if ty.mutability.is_none() && r.mutability.is_none() {
+                    if let Ok(
+                        k @ (calls::Kind::Int
+                        | calls::Kind::UnsignedWide
+                        | calls::Kind::Float
+                        | calls::Kind::Character
+                        | calls::Kind::Bool),
+                    ) = calls::kind(&ty.elem)
+                    {
+                        let (value, actual) =
+                            self.eval_shaped_with_hint(&r.expr, hint.as_deref())?;
+                        let (value, _) = calls::checked(k, value, &actual, s)?;
+                        return Ok((
+                            name,
+                            Variable {
+                                value,
+                                shape: Shape::Reference,
+                                mutable,
+                                fixed: true,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
         let (value, mut shape) = match pat {
             Pat::Type(t) if matches!(&*t.ty, syn::Type::Tuple(_)) => {
                 self.local_tuple(expr, scalars::tuple_annotation(&t.ty).as_deref())?

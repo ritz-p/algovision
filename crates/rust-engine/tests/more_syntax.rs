@@ -349,3 +349,18 @@ fn radix_conversion_checks_runtime_bounds() {
         "18446744073709551615",
     );
 }
+
+#[test]
+fn empty_matrix_and_empty_outer_vector_are_equal() {
+    check(
+        r#"fn main(){let a=vec![vec![1];0];let b:Vec<Vec<i32>>=vec![];let c=vec![vec![];2];println!("{} {} {}",a==b,b!=a,c==a);}"#,
+        "true false false",
+    );
+}
+#[test]
+fn constructor_accepts_shared_scalar_references() {
+    check(
+        r#"struct S{x:usize}impl S{fn new(n:&usize)->Self{Self{x:*n}}}fn main(){let n=3;let s=S::new(&n);println!("{} {}",s.x,n);}"#,
+        "3 3",
+    );
+}

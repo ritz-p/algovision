@@ -191,18 +191,28 @@ impl Machine<'_> {
                 return numeric::float_math(&b.op, *a, *c, s);
             }
         }
+        let empty_outer = |v: &Value, shape: &Shape| match (v, shape) {
+            (Value::Array(_), Shape::Segments(_, offsets)) => offsets.len() == 1,
+            (Value::Array(data), Shape::Plain) | (Value::Matrix { data, .. }, _) => data.is_empty(),
+            _ => false,
+        };
         let (a, c) = match (&lhs, &rhs) {
+            (Value::Matrix { .. } | Value::Array(_), Value::Matrix { .. } | Value::Array(_))
+                if matches!(b.op, B::Eq(_) | B::Ne(_))
+                    && (empty_outer(&lhs, &lhs_shape) || empty_outer(&rhs, &rhs_shape)) =>
+            {
+                (
+                    i128::from(empty_outer(&lhs, &lhs_shape) != empty_outer(&rhs, &rhs_shape)),
+                    0,
+                )
+            }
             (Value::Matrix { data: a, .. }, Value::Matrix { data: other, .. })
                 if matches!(b.op, B::Eq(_) | B::Ne(_))
                     && matches!(lhs_shape, Shape::Cube(..))
                     && matches!(rhs_shape, Shape::Cube(..)) =>
             {
                 // A plane's flattened width alone cannot distinguish 1x2 from 2x1.
-                // Empty outer vectors have no planes to compare.
-                (
-                    i128::from(a != other || (!a.is_empty() && lhs_shape != rhs_shape)),
-                    0,
-                )
+                (i128::from(a != other || lhs_shape != rhs_shape), 0)
             }
             (Value::Matrix { .. }, Value::Matrix { .. })
             | (Value::Matrix { .. }, Value::Array(_))

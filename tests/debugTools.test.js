@@ -11,6 +11,7 @@ import {
   editable,
   statement,
   firstDifference,
+  comparisonReady,
   cellLabel,
 } from "../src/playback/stepping";
 
@@ -198,4 +199,10 @@ test("replay comparison ignores moved lines but detects writes and shorter runs"
   expect(cellLabel({ type: "2 × 2", cols: 2, value: [1, 2, 3, 4] }, 2)).toBe(
     "[1][0]",
   );
+});
+
+test("empty failed reruns have a difference immediately, cleared runs wait", () => {
+  expect(comparisonReady(0)).toBe(false);
+  expect(comparisonReady(0, "syntax")).toBe(true);
+  expect(firstDifference(trace, [])).toBe(0);
 });

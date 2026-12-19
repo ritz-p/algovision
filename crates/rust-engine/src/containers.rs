@@ -584,7 +584,7 @@ impl Machine<'_> {
                 let key = self.typed_value(&args[0])?;
                 let value = self.typed_value(&args[1])?;
                 let (Value::Int(k), Value::Int(v)) = (&key, &value) else {
-                    if shape != Shape::Map {
+                    if !matches!(shape, Shape::Map | Shape::OrderedMap) {
                         return Err(bad());
                     }
                     self.start_composite(&name, Form::Map, vec![key, value], s)?;

@@ -192,6 +192,22 @@ impl Machine<'_> {
             }
         }
         let (a, c) = match (&lhs, &rhs) {
+            (Value::Matrix { .. }, Value::Matrix { .. })
+            | (Value::Matrix { .. }, Value::Array(_))
+            | (Value::Array(_), Value::Matrix { .. })
+                if matches!(b.op, B::Eq(_) | B::Ne(_)) =>
+            {
+                let a = Self::nested_item(lhs.clone(), lhs_shape.clone(), s)?;
+                let b = Self::nested_item(rhs.clone(), rhs_shape.clone(), s)?;
+                (i128::from(a != b), 0)
+            }
+            (Value::Array(_), Value::Array(_))
+                if matches!(lhs_shape, Shape::Segments(..))
+                    && matches!(rhs_shape, Shape::Segments(..))
+                    && matches!(b.op, B::Eq(_) | B::Ne(_)) =>
+            {
+                (i128::from(lhs_shape != rhs_shape || lhs != rhs), 0)
+            }
             (Value::Array(a), Value::Array(c)) if comparison => (a.cmp(c) as i128, 0),
             (Value::Float(a), Value::Float(c)) if comparison => (
                 a.partial_cmp(c).ok_or_else(|| err(s, "比較できません"))? as i128,
@@ -1173,6 +1189,14 @@ impl Machine<'_> {
                     | Shape::Segments(..) => true,
                     _ => false,
                 };
+                if self.variable(&name, s)?.shape == Shape::Reference
+                    && matches!(
+                        self.variable(&name, s)?.value,
+                        Value::Int(_) | Value::Character(_) | Value::Bool(_)
+                    )
+                {
+                    return self.eval(&m.receiver);
+                }
                 if !can_clone {
                     return Err(err(s, "通常の変数のみ複製できます"));
                 }

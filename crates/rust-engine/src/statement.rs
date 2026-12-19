@@ -470,6 +470,7 @@ impl Machine<'_> {
                 }
             }
             Expr::ForLoop(f) => {
+ if matches!(&*f.expr,Expr::Range(_)){self.pending=flow::expression(&f.expr);}
                 return self.iterate(f);
             }
             Expr::While(w) if matches!(&*w.cond, Expr::Let(_)) => {
@@ -968,12 +969,32 @@ impl Machine<'_> {
             if self.is_shared_slice(&name) != (rhs_shape == Shape::SharedChars) {
                 return Err(err(s, "文字の共有スライスと所有する配列は区別してください"));
             }
-            let rhs_shape = if rhs_shape == Shape::SharedChars {
+            let mut rhs_shape = if rhs_shape == Shape::SharedChars {
                 Shape::Chars
             } else {
                 rhs_shape
             };
             let var = self.writable_binding(&name, s)?;
+            if let (
+                Value::Matrix { cols, data: old },
+                Value::Array(data),
+                Shape::Segments(k, offsets),
+            ) = (&var.value, &value, &rhs_shape)
+            {
+                if data.len() == old.len() && offsets.windows(2).all(|w| w[1] - w[0] == *cols) {
+                    let kind = match k {
+                        RowKind::Numbers => Shape::Plain,
+                        RowKind::Chars => Shape::Chars,
+                        RowKind::Bools => Shape::Bools,
+                        _ => return Err(err(s, "行の型が異なります")),
+                    };
+                    let Value::Array(data) = value else {
+                        unreachable!()
+                    };
+                    value = Value::Matrix { data, cols: *cols };
+                    rhs_shape = kind;
+                }
+            }
             match (&var.shape, &rhs_shape) {
                 (Shape::TupleVec(w), Shape::TupleVec(other)) if w == other => (),
                 (Shape::TupleVec(_), Shape::Plain) if matches!(&value,Value::Array(a) if a.is_empty()) =>

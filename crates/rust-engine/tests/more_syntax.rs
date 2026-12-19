@@ -144,3 +144,29 @@ fn invalid_arguments() {
         assert!(execute(code).is_err());
     }
 }
+
+#[test]
+fn rotate_into_same_grid() {
+    check(
+        r#"fn rot(a:Vec<Vec<char>>)->Vec<Vec<char>>{let mut b=vec![vec![];2];for i in 0..2{for j in 0..2{b[i].push(a[1-j][i]);}}b}fn main(){let mut a=vec![vec!['x','y'],vec!['a','b']];a=rot(a);println!("{} {}",a[0][0],a==a);}"#,
+        "a true",
+    );
+}
+#[test]
+fn cloned_reference() {
+    check(
+        r#"use std::collections::HashMap;fn main(){let mut m=HashMap::new();m.insert(1,5);if let Some(x)=m.get(&1){let y=x.clone();println!("{}",y);}}"#,
+        "5",
+    );
+}
+#[test]
+fn associated_static() {
+    check(
+        r#"struct S{x:usize}impl S{fn double(n:usize)->usize{n*2}}fn main(){println!("{}",S::double(3));}"#,
+        "6",
+    );
+}
+
+#[test]fn named_range_and_duplicate_argument(){
+check(r#"struct F{x:usize,y:usize}impl F{fn new(n:usize)->Self{Self{x:n,y:n}}}fn main(){let n=8;let f=F::new(2);let mut t=0;for i in (1..).step_by(3){t+=i;if i>=4{break;}}println!("{} {} {}",n,t,f.x+f.y);}"#,"8 5 4");
+}

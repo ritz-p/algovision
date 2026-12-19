@@ -78,7 +78,10 @@ export async function recover() {
       try {
         const now = Date.now();
         const entries = checkpoints(prev, s, now).filter(
-          (v) => v.closed || now - (checkpointAt.get(v.key) ?? 0) >= 60_000,
+          (v) =>
+            v.closed ||
+            s.sample !== prev.sample ||
+            now - (checkpointAt.get(v.key) ?? 0) >= 60_000,
         );
         for (const v of entries) checkpointAt.set(v.key, now);
         const data = snapshot(s);
@@ -106,7 +109,8 @@ export async function recover() {
           }
         };
         tx.onabort = () => {
-          for (const v of entries) if (checkpointAt.get(v.key) === now) checkpointAt.delete(v.key);
+          for (const v of entries)
+            if (checkpointAt.get(v.key) === now) checkpointAt.delete(v.key);
           if (conflict)
             useSession.setState({
               storageError:

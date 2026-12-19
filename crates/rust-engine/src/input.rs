@@ -205,6 +205,7 @@ pub fn scalar(word: &str, ty: &str, s: Span) -> Result<Value> {
     Ok(Value::Int(value))
 }
 pub(super) struct Field {
+    parts: Vec<Field>,
     mutable: bool,
     pub(super) name: syn::Ident,
     ty: Type,
@@ -212,17 +213,62 @@ pub(super) struct Field {
 impl Parse for Field {
     fn parse(p: ParseStream) -> syn::Result<Self> {
         let mutable = p.parse::<Option<Token![mut]>>()?.is_some();
-        let name = p.parse()?;
+        let pat = p.call(Pat::parse_single)?;
         p.parse::<Token![:]>()?;
-        Ok(Self {
-            mutable,
-            name,
-            ty: p.parse()?,
-        })
+        let ty = p.parse()?;
+        fn field(pat: Pat, ty: Type, mutable: bool) -> syn::Result<Field> {
+            let placeholder = syn::Ident::new("_", pat.span());
+            let (name, mutable, parts) = match pat {
+                Pat::Ident(p) if p.by_ref.is_none() && p.subpat.is_none() => {
+                    (p.ident, mutable || p.mutability.is_some(), vec![])
+                }
+                Pat::Wild(_) => (placeholder, false, vec![]),
+                Pat::Tuple(t) if !mutable => {
+                    let Type::Tuple(types) = &ty else {
+                        return Err(syn::Error::new(t.span(), "タプル型が必要です"));
+                    };
+                    if t.elems.len() != types.elems.len() {
+                        return Err(syn::Error::new(t.span(), "タプルの要素数が一致しません"));
+                    }
+                    (
+                        placeholder,
+                        false,
+                        t.elems
+                            .into_iter()
+                            .zip(&types.elems)
+                            .map(|(p, t)| field(p, t.clone(), false))
+                            .collect::<syn::Result<_>>()?,
+                    )
+                }
+                _ => {
+                    return Err(syn::Error::new(
+                        pat.span(),
+                        "変数、_ またはタプルが必要です",
+                    ))
+                }
+            };
+            Ok(Field {
+                parts,
+                name,
+                mutable,
+                ty,
+            })
+        }
+        field(pat, ty, mutable)
     }
 }
 pub(super) fn fields(m: &syn::Macro) -> syn::Result<Punctuated<Field, Token![,]>> {
-    m.parse_body_with(Punctuated::<Field, Token![,]>::parse_terminated)
+    let fields = m.parse_body_with(Punctuated::<Field, Token![,]>::parse_terminated)?;
+    let mut stack: Vec<_> = fields.into_iter().rev().collect();
+    let mut result = Punctuated::new();
+    while let Some(f) = stack.pop() {
+        if f.parts.is_empty() {
+            result.push(f)
+        } else {
+            stack.extend(f.parts.into_iter().rev());
+        }
+    }
+    Ok(result)
 }
 impl Machine<'_> {
     pub fn input_macro(&mut self, m: &syn::Macro) -> Result<()> {
@@ -236,6 +282,9 @@ impl Machine<'_> {
                 error
             })?;
             let name = f.name.to_string();
+            if name == "_" {
+                continue;
+            }
             self.bind_local(
                 name.clone(),
                 Variable {

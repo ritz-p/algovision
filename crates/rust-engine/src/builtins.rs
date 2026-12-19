@@ -90,6 +90,18 @@ impl Machine<'_> {
         &mut self,
         e: &Expr,
     ) -> Result<Option<Box<dyn Iterator<Item = i128>>>> {
+        if let Expr::MethodCall(m) = e {
+            if m.method == "step_by" && m.args.len() == 1 {
+                let Some(it) = self.integer_range(&m.receiver)? else {
+                    return Ok(None);
+                };
+                let step = self.index(&m.args[0])?;
+                if step == 0 {
+                    return Err(err(m.span(), "刻み幅は正数です"));
+                }
+                return Ok(Some(Box::new(it.step_by(step))));
+            }
+        }
         let mut rev = false;
         let mut cur = e;
         loop {
@@ -106,6 +118,12 @@ impl Machine<'_> {
             }
         }
         let Expr::Range(r) = cur else { return Ok(None) };
+        if let (Some(start), None) = (&r.start, &r.end) {
+            if rev {
+                return Err(err(r.span(), "上限のない範囲を反転できません"));
+            }
+            return Ok(Some(Box::new(self.integer(start)?..=MAX_INT)));
+        }
         let (Some(start), Some(end)) = (&r.start, &r.end) else {
             return Err(err(e.span(), "範囲の始点と終点が必要です"));
         };

@@ -1,0 +1,146 @@
+use algovision_trace::Action;
+use rust_engine::execute;
+fn check(src: &str, expected: &str) {
+    let events = execute(src).unwrap_or_else(|e| panic!("{src} {e:?}"));
+    let out = events
+        .into_iter()
+        .filter_map(|e| {
+            if let Action::Output { text } = e.action {
+                Some(text)
+            } else {
+                None
+            }
+        })
+        .collect::<String>();
+    assert_eq!(out, expected, "{src}");
+}
+#[test]
+fn more_syntax_1() {
+    check(
+        r##"fn main(){let a=vec![1];let b=vec![2];for (x,y) in a.iter().zip(b.iter()){println!("{}",*x.min(y));}}"##,
+        "1",
+    );
+}
+#[test]
+fn more_syntax_2() {
+    check(
+        r##"fn main(){let mut s="".to_string();s+=&3.to_string();println!("{}",s);}"##,
+        "3",
+    );
+}
+#[test]
+fn more_syntax_3() {
+    check(
+        r##"fn main(){let a=('a'..='z').collect::<Vec<char>>();println!("{}",a[25]);}"##,
+        "z",
+    );
+}
+#[test]
+fn more_syntax_4() {
+    check(
+        r##"fn main(){let a="10".to_string();println!("{}",usize::from_str_radix(&a,2).unwrap());}"##,
+        "2",
+    );
+}
+#[test]
+fn more_syntax_5() {
+    check(
+        r##"fn main(){println!("{}",char::from_digit(10,16).unwrap());}"##,
+        "a",
+    );
+}
+#[test]
+fn more_syntax_6() {
+    check(
+        r##"fn main(){let mut s=0;for i in (1..6).step_by(2){s+=i;}println!("{}",s);}"##,
+        "9",
+    );
+}
+#[test]
+fn more_syntax_7() {
+    check(
+        r##"fn main(){for i in 1..{if i==3{println!("{}",i);break;}}}"##,
+        "3",
+    );
+}
+#[test]
+fn more_syntax_8() {
+    check(
+        r##"fn main(){let a=vec![1,3];let i=a.binary_search(&2).unwrap_or_else(|i|i);println!("{}",i);}"##,
+        "1",
+    );
+}
+#[test]
+fn more_syntax_9() {
+    check(
+        r##"struct S{x:usize}impl S{fn new(x:usize)->Self{Self{x}}}fn main(){let s=S::new(3);println!("{}",s.x);}"##,
+        "3",
+    );
+}
+#[test]
+fn more_syntax_10() {
+    check(
+        r##"fn main(){const INF:usize=std::usize::MAX;let x={let mut y=3;y+=1;y};println!("{} {}",x,x<INF);}"##,
+        "4 true",
+    );
+}
+#[test]
+fn more_syntax_11() {
+    check(
+        r##"fn rotate(v:Vec<usize>)->Vec<usize>{v} fn main(){let mut v=vec![2];v=rotate(v);println!("{}",v[0]);}"##,
+        "2",
+    );
+}
+#[test]
+fn more_syntax_12() {
+    check(
+        r##"fn main(){let a=vec![5];let m=3;for e in &a{println!("{}",e.min(&m));}}"##,
+        "3",
+    );
+}
+#[test]
+fn more_syntax_13() {
+    check(
+        r##"use std::collections::HashMap;fn main(){let mut map=HashMap::new();map.insert(1,3);if let Some(&left)=map.get(&1){println!("{}",left);}}"##,
+        "3",
+    );
+}
+#[test]
+fn more_syntax_14() {
+    check(
+        r##"fn main(){let c='ß';println!("{}",c.to_uppercase());}"##,
+        "SS",
+    );
+}
+#[test]
+fn more_syntax_15() {
+    check(
+        r##"struct U{p:Vec<usize>,s:Vec<usize>}impl U{fn new(n:usize)->Self{Self{p:vec![1;n],s:vec![0;n]}}fn get(&self,i:usize)->usize{self.p[i]+self.s[i]}} fn main(){let u=U::new(2);println!("{}",u.get(1));}"##,
+        "1",
+    );
+}
+#[test]
+fn more_syntax_16() {
+    check(
+        r##"fn main(){let mut s=String::new();for c in 'a'..='c'{s.push(c);}println!("{}",s);}"##,
+        "abc",
+    );
+}
+
+#[test]
+fn discard_and_split() {
+    let events=rust_engine::execute_with_input(r#"use proconio::input;fn main(){input!{_:usize,_:usize,(a,mut b):(usize,usize)} b+=a;println!("{}",b);}"#,"99 42 3 4").unwrap();
+    assert!(events
+        .iter()
+        .any(|e| matches!(&e.action,Action::Output{text} if text=="7")));
+}
+#[test]
+fn invalid_arguments() {
+    for code in [
+        "fn main(){for _ in (1..3).step_by(0){}}",
+        "fn main(){let a=usize::from_str_radix(\"1\",1).unwrap();}",
+        "fn main(){let a=char::from_digit(2,2).unwrap();}",
+    ] {
+        assert!(execute(code).is_err());
+    }
+}

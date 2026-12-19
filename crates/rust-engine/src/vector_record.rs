@@ -25,7 +25,7 @@ fn vector(t: &Type) -> bool {
         && matches!(&seg.arguments,syn::PathArguments::AngleBracketed(a) if a.args.len()==1 && matches!(&a.args[0],syn::GenericArgument::Type(t) if calls::integer_type(t)))
 }
 #[derive(Default)]
-struct Names {
+pub(super) struct Names {
     used: HashSet<String>,
     fields: HashMap<(String, String), String>,
     labels: HashMap<String, String>,
@@ -50,7 +50,7 @@ impl Names {
             }
         }
     }
-    fn allocate(&mut self, preferred: String) -> String {
+    pub(super) fn allocate(&mut self, preferred: String) -> String {
         if self.used.insert(preferred.clone()) {
             return preferred;
         }

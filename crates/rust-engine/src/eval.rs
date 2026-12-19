@@ -407,6 +407,33 @@ impl Machine<'_> {
         hint: Option<&str>,
         mut shape: Option<&mut Shape>,
     ) -> Result<Value> {
+        if let Expr::Block(b) = e {
+            let Some((syn::Stmt::Expr(tail, None), prefix)) = b.block.stmts.split_last() else {
+                return Err(err(e.span(), "ブロックの末尾に値が必要です"));
+            };
+            let outer = std::mem::take(&mut self.pending);
+            self.sequence += 1;
+            self.frames.push(Frame {
+                id: self.sequence,
+                ..Default::default()
+            });
+            self.statements(prefix, false)?;
+            if self.control.is_some() || self.returning.is_some() {
+                return Err(err(e.span(), "ブロック式内の制御移動は未対応です"));
+            }
+            self.pending = flow::expression(tail);
+            let v = self.branch_value(tail, hint, shape)?;
+            self.retain_branch_type(e.span(), tail);
+            self.leave_binding(b.block.brace_token.span.close())?;
+            let inputs = std::mem::replace(&mut self.pending, outer);
+            self.merge_inputs(&inputs);
+            return Ok(v);
+        }
+        if let Expr::Call(c) = e {
+            if let Some(v) = self.radix_call(c, shape.as_deref_mut())? {
+                return Ok(v);
+            }
+        }
         // A declared method on a record takes precedence over imported built-ins.
         if let Expr::MethodCall(m) = e {
             if let Some(call) = self.record_call(m) {
@@ -436,6 +463,9 @@ impl Machine<'_> {
                 return self
                     .container_method(m, false)?
                     .ok_or_else(|| err(m.span(), "値がありません"));
+            }
+            if let Some(v) = self.case_method(m, shape.as_deref_mut())? {
+                return Ok(v);
             }
             if let Some(v) = self.projected_map(m, shape.as_deref_mut())? {
                 return Ok(v);
@@ -979,7 +1009,20 @@ impl Machine<'_> {
                 let width = hint.or(inferred.as_deref());
                 let left = int(self.eval_with_hint(&m.receiver, width)?, m.receiver.span())?;
                 let first = self.events.len();
-                let right = int(self.eval_with_hint(&m.args[0], width)?, m.args[0].span())?;
+                let arg = if let Expr::Reference(r) = &m.args[0] {
+                    &*r.expr
+                } else {
+                    &m.args[0]
+                };
+                let right = int(self.eval_with_hint(arg, width)?, arg.span())?;
+                if ident(&m.receiver).is_ok_and(|n| {
+                    self.variable(&n, s)
+                        .is_ok_and(|v| v.shape == Shape::Reference)
+                }) {
+                    if let Some(out) = shape {
+                        *out = Shape::Reference
+                    }
+                }
                 let last = self.events.len();
                 let take_left = if m.method == "min" {
                     left <= right
@@ -1229,7 +1272,7 @@ impl Machine<'_> {
                     Expr::MethodCall(m)
                         if matches!(
                             m.method.to_string().as_str(),
-                            "unwrap" | "or_insert" | "or_default"
+                            "unwrap" | "or_insert" | "or_default" | "min" | "max"
                         ) =>
                     {
                         let (value, kind) = self.eval_shaped(&u.expr)?;
@@ -1630,6 +1673,11 @@ impl Machine<'_> {
                 let result = self
                     .container_method(m, false)?
                     .ok_or_else(|| err(s, "値を返す操作が必要です"))?;
+                if m.method == "get" && matches!(result, Value::Optional(_)) {
+                    if let Some(out) = shape.as_deref_mut() {
+                        *out = Shape::RefOption
+                    }
+                }
                 // An unpromoted map can also return None before the first insertion.
                 if (m.method == "insert" || m.method == "remove")
                     && matches!(result, Value::Optional(None))

@@ -164,8 +164,17 @@ impl Machine<'_> {
         self.statements(&b.stmts, tail)
     }
     pub(super) fn statements(&mut self, stmts: &[Stmt], tail: bool) -> Result<()> {
+        for stmt in stmts {
+            if let Stmt::Item(syn::Item::Const(c)) = stmt {
+                let id = &c.ident;
+                let ty = &c.ty;
+                let pat = Pat::Type(syn::parse_quote_spanned!(c.span()=>#id:#ty));
+                let (name, value) = self.prepare_local(&pat, &c.expr, c.span())?;
+                self.declare(name, value, c.span())?;
+            }
+        }
         for (index, stmt) in stmts.iter().enumerate() {
-            if matches!(stmt, Stmt::Item(syn::Item::Fn(_)))
+            if matches!(stmt, Stmt::Item(syn::Item::Fn(_) | syn::Item::Const(_)))
                 || matches!(stmt,Stmt::Item(syn::Item::Use(u)) if input::allowed(&u.tree))
             {
                 continue;
@@ -461,26 +470,7 @@ impl Machine<'_> {
                 }
             }
             Expr::ForLoop(f) => {
-                let Expr::Range(range) = &*f.expr else {
-                    return self.iterate(f);
-                };
-                let (Some(from), Some(to)) = (&range.start, &range.end) else {
-                    return Err(err(s, "範囲の始点と終点が必要です"));
-                };
-                self.pending = flow::expression(&f.expr);
-                let first = self.integer(from)?;
-                let end = self.integer(to)?
-                    + i128::from(matches!(range.limits, syn::RangeLimits::Closed(_)));
-                self.emit(s, Action::LoopStarted { depth: 1 })?;
-                let range_inputs = self.pending.clone();
-                for i in first..end {
-                    self.pending = range_inputs.clone();
-                    self.emit(s, Action::LoopIteration)?;
-                    self.scoped(&f.body, Some((&f.pat, i, None)), false)?;
-                    if self.end_iteration() {
-                        break;
-                    }
-                }
+                return self.iterate(f);
             }
             Expr::While(w) if matches!(&*w.cond, Expr::Let(_)) => {
                 let (pat, call) = super::containers::queue_loop(w).ok_or_else(|| {
@@ -760,11 +750,42 @@ impl Machine<'_> {
                 }
             }
         }
+        if matches!(op, Some(BinOp::AddAssign(_))) {
+            if let Ok(name) = ident(left) {
+                if matches!(self.variable(&name, s)?.value, Value::Text(_)) {
+                    let rhs = if let Expr::Reference(r) = right {
+                        &*r.expr
+                    } else {
+                        right
+                    };
+                    let suffix = self.text_value(rhs)?;
+                    self.note(&name, None);
+                    let Value::Text(mut t) = self.variable(&name, s)?.value.clone() else {
+                        unreachable!()
+                    };
+                    t.push_str(&suffix);
+                    let value = self.checked_text(t, s)?;
+                    self.writable_binding(&name, s)?.value = value.clone();
+                    return self.emit(s, Action::VariableChanged { name, value });
+                }
+            }
+        }
         let expected = self.number_type(left).map(scalars::IntType::name);
         let error = self.error_type(left);
         let prev = std::mem::replace(&mut self.frames[self.base].expected_error, error);
         let (mut value, rhs_shape) = self.eval_shaped_with_hint(right, expected.as_deref())?;
         self.frames[self.base].expected_error = prev;
+        if op.is_none() {
+            if let Ok(n) = ident(left) {
+                if let Some(frame) = self.frames[self.base..]
+                    .iter_mut()
+                    .rev()
+                    .find(|f| f.vars.contains_key(&n))
+                {
+                    frame.moved.remove(&n);
+                }
+            }
+        }
         if let Expr::Unary(u) = left {
             if let (syn::UnOp::Deref(_), Expr::MethodCall(m)) = (&u.op, &*u.expr) {
                 let (name, index) = self.entry_slot(m)?;
@@ -1078,8 +1099,12 @@ impl Machine<'_> {
                     return Err(err(s, "固定長配列の長さを変更できません"));
                 }
             }
-            if matches!(value, Value::Matrix { .. }) {
-                return Err(err(s, "未対応: 二次元配列全体への代入"));
+            if let Value::Matrix { data, cols } = &value {
+                if var.shape != rhs_shape
+                    || !matches!(&var.value,Value::Matrix{data:old,cols:width} if cols==width&&data.len()==old.len())
+                {
+                    return Err(err(s, "行列の型または大きさが一致しません"));
+                }
             }
             var.value = value.clone();
             self.emit(

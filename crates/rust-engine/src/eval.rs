@@ -1120,6 +1120,11 @@ impl Machine<'_> {
                     | Shape::OrderedMap
                     | Shape::Set
                     | Shape::Heap
+                    | Shape::MinPairs
+                    | Shape::MinScalar
+                    | Shape::FirstReverse
+                    | Shape::MinChars
+                    | Shape::MinRefChars
                     | Shape::Tuple(_)
                     | Shape::OrderedSet(_)
                     | Shape::TupleDeque(_)

@@ -576,7 +576,13 @@ impl Machine<'_> {
                 }
                 let shape = &self.writable(&name, s)?.shape;
                 let pair = matches!(pat,Pat::TupleStruct(t) if t.path.segments.last().is_some_and(|n|n.ident=="Reverse"));
-                if pair && call.method == "pop" && matches!(shape, Shape::Heap | Shape::MinPairs) {
+                if pair
+                    && call.method == "pop"
+                    && matches!(
+                        shape,
+                        Shape::Heap | Shape::MinPairs | Shape::MinChars | Shape::MinRefChars
+                    )
+                {
                     return self.priority_loop(w, pat, call, &name);
                 }
                 if !(call.method == "pop"

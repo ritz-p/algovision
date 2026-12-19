@@ -1,12 +1,17 @@
 use super::*;
 use syn::{GenericArgument, PathArguments, Type};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub(super) enum TupleItem {
     Owned,
     Borrowed,
     // Map iterators yield (&K, &V), whereas a set iterator yields &(K1, K2).
     MapEntry,
+    // A consumed counts() map can yield (&K, usize).
+    Counts {
+        borrowed: [bool; 2],
+        widths: [Option<scalars::IntType>; 2],
+    },
 }
 
 // An unannotated empty deque acquires its element kind on the first push.
@@ -49,7 +54,7 @@ pub(super) fn kind(path: &syn::Path) -> Result<Shape> {
 impl Shape {
     pub(super) fn tuple_width(&self) -> Option<usize> {
         match self {
-            Self::TupleDeque(w) | Self::TupleVec(w) => Some(*w),
+            Self::TupleDeque(w) | Self::TupleVec(w) | Self::RefTupleItems(w) => Some(*w),
             _ => None,
         }
     }
@@ -58,9 +63,9 @@ impl Shape {
             Self::TupleDeque(2) => Some("dequePairs"),
             Self::TupleDeque(3) => Some("dequeTriples"),
             Self::TupleDeque(4) => Some("dequeQuads"),
-            Self::TupleVec(2) => Some("vecPairs"),
-            Self::TupleVec(3) => Some("vecTriples"),
-            Self::TupleVec(4) => Some("vecQuads"),
+            Self::TupleVec(2) | Self::RefTupleItems(2) => Some("vecPairs"),
+            Self::TupleVec(3) | Self::RefTupleItems(3) => Some("vecTriples"),
+            Self::TupleVec(4) | Self::RefTupleItems(4) => Some("vecQuads"),
             _ => None,
         }
     }
@@ -305,7 +310,17 @@ impl Machine<'_> {
         borrowed: bool,
         kind: Shape,
     ) -> Result<()> {
-        let item_type = self.number_type(&f.expr);
+        self.typed_value_body(f, value, ordinal, borrowed, kind, self.number_type(&f.expr))
+    }
+    pub(super) fn typed_value_body(
+        &mut self,
+        f: &syn::ExprForLoop,
+        value: Value,
+        ordinal: Option<usize>,
+        borrowed: bool,
+        kind: Shape,
+        item_type: Option<scalars::IntType>,
+    ) -> Result<()> {
         let pat = self.start_item(&f.pat, ordinal)?;
         let (pat, shape) = match pat {
             Pat::Reference(p) if borrowed => (&*p.pat, kind),
@@ -353,14 +368,21 @@ impl Machine<'_> {
         };
         match pat {
             // The ordinal and the fields are all part of one pattern.
-            Pat::Tuple(t) => self.unpack_pattern(t, &values, mode != TupleItem::Owned, false)?,
+            Pat::Tuple(t) => self.unpack_pattern(t, &values, mode, false)?,
             Pat::Wild(_) => (),
             _ => {
                 let (name, mutable) = binding(pat)?;
+                if let TupleItem::Counts { widths, .. } = mode {
+                    self.frames
+                        .last_mut()
+                        .unwrap()
+                        .tuple_types
+                        .insert(name.clone(), widths.to_vec());
+                }
                 self.declare(
                     name,
                     Variable {
-                        shape: if mode == TupleItem::Borrowed {
+                        shape: if matches!(mode, TupleItem::Borrowed) {
                             Shape::RefTuple(values.len())
                         } else {
                             Shape::Tuple(values.len())

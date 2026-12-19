@@ -158,7 +158,24 @@ impl Machine<'_> {
             return self.local_tuple(e, Some(&types));
         }
         let hint = frame.return_type.map(IntType::name);
-        self.typed_initializer(e, hint.as_deref(), frame.return_error)
+        let map_return = frame.map_return;
+        let (value, mut shape) = self.typed_initializer(e, hint.as_deref(), frame.return_error)?;
+        if let Some(span) = map_return {
+            self.preserve_mapped_binding(e, &mut shape);
+            self.retain_branch_type(span, e);
+        }
+        Ok((value, shape))
+    }
+    pub(super) fn preserve_mapped_binding(&self, mut e: &Expr, shape: &mut Shape) {
+        while let Expr::Paren(p) = e {
+            e = &p.expr;
+        }
+        if ident(e)
+            .and_then(|name| self.variable(&name, e.span()))
+            .is_ok_and(|v| v.shape == Shape::Reference)
+        {
+            *shape = Shape::Reference;
+        }
     }
     pub(super) fn typed_initializer(
         &mut self,
@@ -188,6 +205,17 @@ impl Machine<'_> {
     pub(super) fn tuple_widths(&self, e: &Expr) -> Option<Vec<Option<IntType>>> {
         match e {
             Expr::Tuple(t) => Some(t.elems.iter().map(|v| self.number_type(v)).collect()),
+            Expr::MethodCall(m) if m.method == "counts" => {
+                Some(vec![self.number_type(&m.receiver), IntType::named("usize")])
+            }
+            Expr::MethodCall(m)
+                if matches!(
+                    m.method.to_string().as_str(),
+                    "into_iter" | "iter" | "clone" | "rev"
+                ) =>
+            {
+                self.tuple_widths(&m.receiver)
+            }
             Expr::Paren(p) => self.tuple_widths(&p.expr),
             Expr::Reference(r) => self.tuple_widths(&r.expr),
             Expr::Path(_) => {
@@ -266,7 +294,11 @@ impl Machine<'_> {
                 .get(&e.span().byte_range())
                 .copied()
                 .or_else(|| m.arms.iter().find_map(|a| self.number_type(&a.body))),
-            Expr::Block(b) => self.block_type(&b.block),
+            Expr::Block(b) => self.frames[self.base]
+                .branch_types
+                .get(&b.span().byte_range())
+                .copied()
+                .or_else(|| self.block_type(&b.block)),
             Expr::Macro(m) if m.mac.path.is_ident("vec") => {
                 let g =
                     proc_macro2::Group::new(proc_macro2::Delimiter::Bracket, m.mac.tokens.clone());
@@ -345,6 +377,11 @@ impl Machine<'_> {
                     .flatten()
             }
             Expr::Index(i) => self.number_type(&i.expr),
+            Expr::Range(r) => r
+                .start
+                .as_ref()
+                .and_then(|e| self.number_type(e))
+                .or_else(|| r.end.as_ref().and_then(|e| self.number_type(e))),
             Expr::Paren(p) => self.number_type(&p.expr),
             Expr::Unary(u) => self.number_type(&u.expr),
             Expr::Binary(b) if matches!(b.op, syn::BinOp::Shl(_) | syn::BinOp::Shr(_)) => {
@@ -354,32 +391,34 @@ impl Machine<'_> {
                 .number_type(&b.left)
                 .or_else(|| self.number_type(&b.right)),
             Expr::MethodCall(m) => match m.method.to_string().as_str() {
-                "len" | "count" => IntType::named("usize"),
+                "len" | "count" | "counts" | "lower_bound" | "upper_bound" => {
+                    IntType::named("usize")
+                }
                 "err" | "unwrap_err" => self.error_type(&m.receiver),
                 "iter" | "into_iter" | "enumerate" | "skip" | "take" | "step_by" | "rev"
                 | "split_off" | "iter_mut" | "to_vec" | "as_slice" | "windows" | "filter"
-                | "take_while" | "skip_while" => self.number_type(&m.receiver),
+                | "take_while" | "skip_while" | "flatten" | "sorted" | "unique" | "dedup"
+                | "permutations" | "combinations" => self.number_type(&m.receiver),
                 "min" | "max" if m.args.len() == 1 => self
                     .number_type(&m.receiver)
                     .or_else(|| self.number_type(&m.args[0])),
-                "collect" | "sum" | "product" | "reduce" | "fold" | "min" | "max" => {
-                    stdio::generic(m)
-                        .as_deref()
-                        .and_then(IntType::named)
-                        .or_else(|| {
-                            self.frames[self.base]
-                                .branch_types
-                                .get(&m.span().byte_range())
-                                .copied()
-                        })
-                        .or_else(|| {
-                            if m.method == "fold" {
-                                self.number_type(m.args.first()?)
-                            } else {
-                                self.number_type(&m.receiver)
-                            }
-                        })
-                }
+                "collect" | "collect_vec" | "sum" | "product" | "reduce" | "fold" | "min"
+                | "max" => stdio::generic(m)
+                    .as_deref()
+                    .and_then(IntType::named)
+                    .or_else(|| {
+                        self.frames[self.base]
+                            .branch_types
+                            .get(&m.span().byte_range())
+                            .copied()
+                    })
+                    .or_else(|| {
+                        if m.method == "fold" {
+                            self.number_type(m.args.first()?)
+                        } else {
+                            self.number_type(&m.receiver)
+                        }
+                    }),
                 "map" | "filter_map" | "and_then" => {
                     if let Some(ty) = self.frames[self.base]
                         .branch_types
@@ -388,7 +427,11 @@ impl Machine<'_> {
                         return Some(*ty);
                     }
                     if let Expr::Closure(c) = m.args.first()? {
-                        self.number_type(&c.body)
+                        self.frames[self.base]
+                            .branch_types
+                            .get(&c.span().byte_range())
+                            .copied()
+                            .or_else(|| self.number_type(&c.body))
                     } else {
                         None
                     }

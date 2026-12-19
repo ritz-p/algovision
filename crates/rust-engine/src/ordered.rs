@@ -61,7 +61,7 @@ impl Machine<'_> {
         let name = ident(&entry.receiver)?;
         if !matches!(
             self.writable(&name, s)?.shape,
-            Shape::Map | Shape::OrderedMap | Shape::Composite | Shape::Vacant(_)
+            Shape::Map | Shape::RefKeyMap | Shape::OrderedMap | Shape::Composite | Shape::Vacant(_)
         ) {
             return Err(bad());
         }
@@ -126,15 +126,15 @@ impl Machine<'_> {
         };
         let s = e.span();
         let shape = &self.variable(&name, s)?.shape;
-        let map = matches!(shape, Shape::OrderedMap | Shape::Map);
+        let map = matches!(shape, Shape::OrderedMap | Shape::Map | Shape::RefKeyMap);
         let mut width = match shape {
-            Shape::OrderedMap | Shape::Map => 2,
+            Shape::OrderedMap | Shape::Map | Shape::RefKeyMap => 2,
             Shape::OrderedSet(w) => *w,
             Shape::Set => 1,
             _ => return Ok(None),
         };
         if projection.is_some() && !map
-            || range.is_some() && matches!(shape, Shape::Map | Shape::Set)
+            || range.is_some() && matches!(shape, Shape::Map | Shape::RefKeyMap | Shape::Set)
         {
             return Err(err(s, "コレクションの種類を確認してください"));
         }
@@ -241,7 +241,10 @@ impl Machine<'_> {
         let s = e.span();
         let (name, index) = if m.method == "get_mut" && m.args.len() == 1 {
             let n = ident(&m.receiver)?;
-            if !matches!(self.variable(&n, s)?.shape, Shape::Map | Shape::OrderedMap) {
+            if !matches!(
+                self.variable(&n, s)?.shape,
+                Shape::Map | Shape::RefKeyMap | Shape::OrderedMap
+            ) {
                 return Ok(None);
             }
             let k = self.map_key(&m.args[0])?;

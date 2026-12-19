@@ -25,7 +25,10 @@ pub(super) enum Shape {
     Segments(RowKind, Vec<usize>),
     Reference,
     Map,
+    RefKeyMap,
     RefItems,
+    RefCharItems,
+    RefTupleItems(usize),
     DoubleRef,
     RefOption,
     RefVacant(Box<Value>),
@@ -47,6 +50,15 @@ pub(super) enum Shape {
     Tree(String),
 }
 impl Shape {
+    pub(super) fn borrowed_items(&self) -> bool {
+        matches!(
+            self,
+            Self::RefItems | Self::RefCharItems | Self::RefTupleItems(_)
+        )
+    }
+    pub(super) fn char_items(&self) -> bool {
+        matches!(self, Self::Chars | Self::RefCharItems)
+    }
     pub(super) fn borrowed_option(&self) -> bool {
         matches!(
             self,
@@ -75,6 +87,7 @@ impl Shape {
             Self::Chars if matches!(value, Value::Matrix { .. }) => {
                 ("grid", "文字の二次元配列", "Vec<Vec<char>>", "".into())
             }
+            Self::RefCharItems => ("cells", "文字への参照を表示", "Vec<&char>", "".into()),
             Self::Chars => ("cells", "文字配列を一文字ずつ表示", "Vec<char>", "".into()),
             Self::Segments(kind, offsets) => (
                 "cells",
@@ -112,7 +125,7 @@ impl Shape {
                 "tuple",
                 (0..*n).map(|i| i.to_string()).collect::<Vec<_>>().join(","),
             ),
-            Self::Map => ("record", "HashMap のキーと値", "HashMap", "".into()),
+            Self::Map | Self::RefKeyMap => ("record", "HashMap のキーと値", "HashMap", "".into()),
             Self::TupleVec(w) => (
                 "list",
                 "整数タプルの配列",
@@ -539,7 +552,7 @@ impl Machine<'_> {
         if matches!(shape, Shape::Heap | Shape::Set) {
             return self.extra_method(m, &name, shape, unwrap);
         }
-        if matches!(shape, Shape::Map | Shape::OrderedMap) {
+        if matches!(shape, Shape::Map | Shape::RefKeyMap | Shape::OrderedMap) {
             if op == "len" && args.is_empty() {
                 return Ok(Some(Value::Int((self.array(&name, s)?.len() / 2) as i128)));
             }

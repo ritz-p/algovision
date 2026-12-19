@@ -57,7 +57,7 @@ impl Machine<'_> {
                     !locals.contains_key(&n)
                         && self
                             .variable(&n, expr.span())
-                            .is_ok_and(|v| v.shape == Shape::Chars)
+                            .is_ok_and(|v| v.shape.char_items())
                 })
                 .then_some(Shape::CharOption),
             Expr::Call(call) => {
@@ -168,7 +168,7 @@ impl Machine<'_> {
             }
             if let (Some(out), "find") = (dest, op.as_str()) {
                 *out = match self.variable(&name, s)?.shape {
-                    Shape::Chars | Shape::Segments(RowKind::Chars, _) => {
+                    Shape::Chars | Shape::RefCharItems | Shape::Segments(RowKind::Chars, _) => {
                         Shape::character_payload(borrowed)
                     }
                     Shape::Bools | Shape::Segments(RowKind::Bools, _) => {
@@ -326,7 +326,9 @@ impl Machine<'_> {
     }
     fn item_value(&self, name: &str, x: i128, s: Span) -> Result<Value> {
         Ok(match self.variable(name, s)?.shape {
-            Shape::Chars | Shape::Segments(RowKind::Chars, _) => eval::character(x, s)?,
+            Shape::Chars | Shape::RefCharItems | Shape::Segments(RowKind::Chars, _) => {
+                eval::character(x, s)?
+            }
             Shape::Bools | Shape::Segments(RowKind::Bools, _) => Value::Bool(x != 0),
             _ => Value::Int(x),
         })
@@ -547,7 +549,20 @@ impl Machine<'_> {
         hint: Option<&str>,
         shape: Option<&mut Shape>,
     ) -> Result<Value> {
+        self.pipeline_loop(m, hint, shape, None, None)
+    }
+    pub(super) fn pipeline_loop(
+        &mut self,
+        m: &syn::ExprMethodCall,
+        hint: Option<&str>,
+        shape: Option<&mut Shape>,
+        consumer: Option<(&syn::ExprForLoop, bool, &str)>,
+        argument: Option<(&Expr, &mut String)>,
+    ) -> Result<Value> {
         let s = m.span();
+        let mut seen = std::collections::HashSet::new();
+        let mut last = None;
+        let mut ordinal = 0;
         let combine = if m.method == "fold" || m.method == "reduce" {
             let fold = m.method == "fold";
             if m.args.len() != 1 + usize::from(fold) {
@@ -563,7 +578,7 @@ impl Machine<'_> {
         } else {
             None
         };
-        if combine.is_none() && !m.args.is_empty() {
+        if combine.is_none() && m.method != "join" && !m.args.is_empty() {
             return Err(err(s, "終端操作の引数が不正です"));
         }
         let mut stages = vec![];
@@ -591,7 +606,18 @@ impl Machine<'_> {
                     }
                     inner = &adaptor.receiver;
                 }
-                if matches!(inner,Expr::MethodCall(c) if matches!(c.method.to_string().as_str(),"map"|"filter"|"filter_map"|"take_while"|"skip_while"))
+                let mut root = inner;
+                loop {
+                    match root {
+                        Expr::Paren(p) => root = &p.expr,
+                        Expr::MethodCall(c) if c.method == "rev" || c.method == "into_iter" => {
+                            root = &c.receiver
+                        }
+                        _ => break,
+                    }
+                }
+                if matches!(root, Expr::Range(_))
+                    || matches!(inner,Expr::MethodCall(c) if matches!(c.method.to_string().as_str(),"map"|"filter"|"filter_map"|"take_while"|"skip_while"))
                 {
                     counts.push((stages.len(), &stage.args[0]));
                     stages.push((stage.method.to_string(), None, false, 0));
@@ -651,6 +677,70 @@ impl Machine<'_> {
                 }
             }
         }
+        let mut flatten = source;
+        let mut copied = false;
+        if let Expr::MethodCall(c) = flatten {
+            if (c.method == "copied" || c.method == "cloned") && c.args.is_empty() {
+                copied = true;
+                flatten = &c.receiver
+            }
+        }
+        if let Expr::MethodCall(c) = flatten {
+            if c.method == "flatten" && c.args.is_empty() {
+                let Expr::MethodCall(it) = &*c.receiver else {
+                    return Err(err(s, "iter または into_iter が必要です"));
+                };
+                if !matches!(it.method.to_string().as_str(), "iter" | "into_iter")
+                    || !it.args.is_empty()
+                {
+                    return Err(err(s, "行列の反復が必要です"));
+                }
+                let name = ident(&it.receiver)?;
+                let len = match &self.variable(&name, s)? {
+                    Variable {
+                        value: Value::Matrix { data, .. },
+                        shape: Shape::Plain,
+                        ..
+                    } => data.len(),
+                    Variable {
+                        value: Value::Array(a),
+                        shape: Shape::Segments(RowKind::Numbers, _),
+                        ..
+                    } => a.len(),
+                    _ => return Err(err(s, "flatten は整数の行列に対応しています")),
+                };
+                matrix = Some((name, (0..len).collect(), it.method == "iter" && !copied));
+            }
+        }
+        let mut char_source = false;
+        let mut sequence = source;
+        let mut reverse = false;
+        if let Expr::MethodCall(r) = source {
+            if r.method == "rev" && r.args.is_empty() {
+                sequence = &r.receiver;
+                reverse = true
+            }
+        }
+        let mut range = if matches!(sequence,Expr::MethodCall(c) if c.method=="chars"&&c.args.is_empty())
+        {
+            let Expr::MethodCall(c) = sequence else {
+                unreachable!()
+            };
+            char_source = true;
+            let mut data: Vec<_> = self.chars(c)?.chars().map(|x| x as i128).collect();
+            if data.len() > self.array_limit() {
+                return Err(err(s, "文字列の反復上限を超えました"));
+            }
+            if reverse {
+                data.reverse()
+            }
+            let it: Box<dyn Iterator<Item = i128>> = Box::new(data.into_iter());
+            Some((it, self.pending.clone()))
+        } else if let Some(it) = self.integer_range(source)? {
+            Some((it, self.pending.clone()))
+        } else {
+            None
+        };
         let flatten_rows = matrix.is_some();
         let pairs = self.pairs(source)?;
         let mut row_cells = false;
@@ -674,6 +764,8 @@ impl Machine<'_> {
                 ));
             }
             (String::new(), (0..p.len()).collect(), false)
+        } else if range.is_some() {
+            (String::new(), Vec::new(), false)
         } else if let Some(rows) = matrix {
             rows
         } else {
@@ -687,6 +779,16 @@ impl Machine<'_> {
         for (index, arg) in counts.into_iter().rev() {
             stages[index].3 = self.index(arg)?;
         }
+        if let Some((expr, out)) = argument {
+            *out = self.text_value(expr)?;
+        }
+        let separator = if m.method == "join" {
+            Some(self.text_value(&m.args[0])?)
+        } else {
+            None
+        };
+        let mut joined = String::new();
+        let mut first = true;
         // A method receiver (including its adapter arguments) precedes the fold seed.
         let mut acc_type = hint.and_then(scalars::IntType::named);
         let mut acc = if m.method == "fold" {
@@ -697,14 +799,15 @@ impl Machine<'_> {
         } else {
             None
         };
-        let ordinary = pairs.is_none() && !flatten_rows;
+        let ordinary = range.is_none() && pairs.is_none() && !flatten_rows;
         let compound = ordinary && self.is_composite(&name, s);
         let tuple = ordinary
             && matches!(
                 self.variable(&name, s)?.shape,
-                Shape::TupleVec(_) | Shape::Pairs | Shape::Tuples
+                Shape::TupleVec(_) | Shape::RefTupleItems(_) | Shape::Pairs | Shape::Tuples
             );
-        let chars = row_cells || ordinary && self.variable(&name, s)?.shape == Shape::Chars;
+        let chars =
+            char_source || row_cells || ordinary && self.variable(&name, s)?.shape.char_items();
         let typed = chars || ordinary && self.variable(&name, s)?.shape == Shape::Bools;
         if tuple && !matches!(stages.last(),Some((op,..)) if op=="map") {
             return Err(err(s, "タプル列には map で変換を指定してください"));
@@ -721,6 +824,7 @@ impl Machine<'_> {
             return Err(err(s, "整数への変換が必要です"));
         }
         // Infer the output even when take(0), a predicate, or None skips every value.
+        let mut borrowed_output = source_borrowed && !converts && flat.is_none();
         let mut char_output = chars.then(|| Shape::character_payload(source_borrowed));
         if chars {
             for (op, closure, ..) in stages.iter().rev() {
@@ -752,14 +856,37 @@ impl Machine<'_> {
             .iter()
             .find(|(op, ..)| op == "map" || op == "filter_map")
             .and_then(|(_, c, ..)| *c);
-        for i in indices {
+        if let Some((f, _, _)) = consumer {
+            self.emit(f.span(), Action::LoopStarted { depth: 1 })?
+        }
+        let mut indices = indices.into_iter();
+        let mut consumed = 0;
+        'pipeline: loop {
             if stages
                 .iter()
                 .any(|(op, _, _, remaining)| op == "take" && *remaining == 0)
             {
                 break;
             }
+            // Fetch only after checking take(0). Large ranges never allocate an index vector.
             self.pending = Inputs::default();
+            let (i, next) = if let Some((values, inputs)) = &mut range {
+                let Some(x) = values.next() else {
+                    break;
+                };
+                // A skip stage can discard input without emitting any events.
+                if consumed >= self.array_limit() {
+                    return Err(err(s, "反復範囲の上限を超えました"));
+                }
+                consumed += 1;
+                self.pending = inputs.clone();
+                (0, Some(x))
+            } else {
+                let Some(i) = indices.next() else {
+                    break;
+                };
+                (i, None)
+            };
             let mut pair = pairs
                 .as_ref()
                 .map(|p| self.pair_read(p, i, s))
@@ -776,7 +903,9 @@ impl Machine<'_> {
             let mut item_type = self.number_type(source);
             let mut typed_item = typed;
             let mut compound_item = compound;
-            let mut x = if pair.is_some() || tuple || compound {
+            let mut x = if let Some(x) = next {
+                x
+            } else if pair.is_some() || tuple || compound {
                 0
             } else if let Value::Matrix { data, .. } = &self.variable(&name, s)?.value {
                 let value = data[i];
@@ -817,7 +946,11 @@ impl Machine<'_> {
                     self.bind_elements(&c.inputs[0], &values, true, borrowed)?;
                 } else {
                     let value = if typed_item {
-                        self.item_value(&name, x, s)?
+                        if char_source {
+                            eval::character(x, s)?
+                        } else {
+                            self.item_value(&name, x, s)?
+                        }
                     } else {
                         Value::Int(x)
                     };
@@ -833,13 +966,49 @@ impl Machine<'_> {
                 } else {
                     None
                 };
-                let (value, result_kind) = if chars && matches!(op.as_str(), "map" | "filter_map") {
-                    self.eval_shaped_with_hint(&c.body, output_hint)?
+                let (value, result_kind) = if let Expr::Block(b) = &*c.body {
+                    let frame = &mut self.frames[self.base];
+                    let ret = std::mem::replace(
+                        &mut frame.return_type,
+                        output_hint.and_then(scalars::IntType::named),
+                    );
+                    let map_return = std::mem::replace(
+                        &mut frame.map_return,
+                        matches!(op.as_str(), "map" | "filter_map").then(|| b.span()),
+                    );
+                    let tuple = frame.return_tuple.take();
+                    let error = frame.return_error.take();
+                    let guard = self.guard;
+                    let parent = self.returning.take();
+                    self.block(&b.block, true)?;
+                    self.check_control(s)?;
+                    let (_, v) = self
+                        .returning
+                        .take()
+                        .ok_or_else(|| err(s, "クロージャに戻り値が必要です"))?;
+                    self.returning = parent;
+                    self.guard = guard;
+                    let frame = &mut self.frames[self.base];
+                    frame.return_type = ret;
+                    frame.map_return = map_return;
+                    frame.return_tuple = tuple;
+                    frame.return_error = error;
+                    v.ok_or_else(|| err(s, "クロージャに戻り値が必要です"))?
+                } else if matches!(op.as_str(), "map" | "filter_map") {
+                    let (value, mut kind) = self.eval_shaped_with_hint(&c.body, output_hint)?;
+                    self.preserve_mapped_binding(&c.body, &mut kind);
+                    (value, kind)
                 } else {
                     (self.eval_with_hint(&c.body, output_hint)?, Shape::Plain)
                 };
                 if op == "map" || op == "filter_map" {
                     item_type = self.number_type(&c.body);
+                    // Materializing adapters also need the mapped type after the closure scope exits.
+                    if let Some(ty) = item_type {
+                        self.frames[self.base]
+                            .branch_types
+                            .insert(c.span().byte_range(), ty);
+                    }
                 }
                 if last_map.is_some_and(|last| std::ptr::eq(last, *c))
                     && matches!(
@@ -850,6 +1019,27 @@ impl Machine<'_> {
                     self.retain_branch_type(m.span(), &c.body);
                 }
                 self.leave_binding(c.body.span())?;
+                if let Some(sep) = &separator {
+                    if last_map.is_some_and(|last| std::ptr::eq(last, *c)) {
+                        if !first {
+                            joined.push_str(sep)
+                        }
+                        first = false;
+                        match value {
+                            Value::Bool(x) => joined.push_str(if x { "true" } else { "false" }),
+                            Value::Float(x) => joined.push_str(&x.to_string()),
+                            Value::Character(x) => joined.push(x),
+                            Value::Text(x) => joined.push_str(&x),
+                            Value::Int(x) => joined.push_str(&x.to_string()),
+                            _ => return Err(err(s, "join の対象はスカラーです")),
+                        }
+                        if joined.len() > MAX_STDIN {
+                            return Err(err(s, "連結結果が長すぎます"));
+                        }
+                        keep = false;
+                        break;
+                    }
+                }
                 if op == "map" || op == "filter_map" {
                     compound_item = false;
                     if op == "map" && matches!(value, Value::Character(_)) {
@@ -857,7 +1047,7 @@ impl Machine<'_> {
                         borrowed = result_kind == Shape::Reference;
                     } else {
                         typed_item = result_kind.char_option();
-                        borrowed = typed_item && result_kind.borrowed_option();
+                        borrowed = result_kind == Shape::Reference || result_kind.borrowed_option();
                     }
                 }
                 if op == "filter_map" {
@@ -956,6 +1146,37 @@ impl Machine<'_> {
                 continue;
             }
             for &x in expanded.as_deref().unwrap_or(std::slice::from_ref(&x)) {
+                if let Some((f, indexed, mode)) = consumer {
+                    if mode == "unique" && !seen.insert(x) || mode == "dedup" && last == Some(x) {
+                        continue;
+                    }
+                    if seen.len() > self.array_limit() {
+                        return Err(err(s, "重複除去の上限を超えました"));
+                    }
+                    last = Some(x);
+                    self.pending = deps.clone();
+                    self.emit(f.span(), Action::LoopIteration)?;
+                    let item = if typed_item && chars {
+                        eval::character(x, s)?
+                    } else if typed_item {
+                        Value::Bool(x != 0)
+                    } else {
+                        Value::Int(x)
+                    };
+                    self.typed_value_body(
+                        f,
+                        item,
+                        indexed.then_some(ordinal),
+                        borrowed,
+                        Shape::Plain,
+                        item_type,
+                    )?;
+                    ordinal += 1;
+                    if self.end_iteration() {
+                        break 'pipeline;
+                    }
+                    continue;
+                }
                 if data.len() >= self.array_limit() {
                     return Err(err(s, "反復結果の要素数が上限を超えました"));
                 }
@@ -993,20 +1214,28 @@ impl Machine<'_> {
                 }
                 data.push(x);
                 if m.method == "collect" {
+                    borrowed_output = borrowed;
                     cells.push(deps.inputs.clone());
                 }
             }
         }
         self.pending = outer;
+        if separator.is_some() {
+            return Ok(Value::Text(joined));
+        }
         if let Some(kind) = char_output {
             if m.method == "collect" {
                 self.pending.cells = cells;
-                return self.finish_characters(data, m, hint, shape);
+                return self.finish_characters(data, m, hint, shape, kind.borrowed_option());
             }
             if m.method == "min" || m.method == "max" {
                 if let Some(dest) = shape {
                     *dest = kind;
                 }
+            }
+        } else if m.method == "collect" && borrowed_output {
+            if let Some(dest) = shape {
+                *dest = Shape::RefItems;
             }
         }
         if combine.is_some() {

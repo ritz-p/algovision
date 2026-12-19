@@ -53,7 +53,7 @@ impl Machine<'_> {
         }
         let name = ident(&i.expr)?;
         match &self.variable(&name, s)?.shape {
-            Shape::Map | Shape::OrderedMap => {
+            Shape::Map | Shape::RefKeyMap | Shape::OrderedMap => {
                 let key = self.map_key(&i.index)?;
                 let idx = self
                     .map_index(&name, key, s)?
@@ -63,6 +63,7 @@ impl Machine<'_> {
             Shape::Segments(..) => return Err(err(s, "行全体への代入は未対応です")),
             Shape::TupleDeque(_)
             | Shape::TupleVec(_)
+            | Shape::RefTupleItems(_)
             | Shape::Heap
             | Shape::MinPairs
             | Shape::OrderedSet(_)

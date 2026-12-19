@@ -43,13 +43,16 @@ impl Machine<'_> {
                 Shape::Plain
                 | Shape::Reference
                 | Shape::Chars
+                | Shape::RefCharItems
+                | Shape::RefItems
                 | Shape::Bools
                 | Shape::Deque
                 | Shape::EmptyDeque,
             ) => (a.len(), 1),
-            (Value::Array(a), Shape::TupleVec(w) | Shape::TupleDeque(w)) if *w > 0 => {
-                (a.len() / w, *w)
-            }
+            (
+                Value::Array(a),
+                Shape::TupleVec(w) | Shape::RefTupleItems(w) | Shape::TupleDeque(w),
+            ) if *w > 0 => (a.len() / w, *w),
             (Value::Matrix { data, cols }, Shape::Pairs | Shape::Tuples) if *cols > 0 => {
                 (data.len() / cols, *cols)
             }
@@ -90,7 +93,7 @@ impl Machine<'_> {
         self.note(&name, None);
         if let Some(d) = dest {
             *d = match kind {
-                Shape::Chars => Shape::RefCharOption,
+                Shape::Chars | Shape::RefCharItems => Shape::RefCharOption,
                 Shape::Bools => Shape::RefBoolOption,
                 _ if tuple => Shape::RefTupleOption(width),
                 _ => Shape::RefOption,

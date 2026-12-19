@@ -53,6 +53,7 @@ const MAX_EVENTS: usize = 60000;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_INT: i128 = u64::MAX as i128;
 const MIN_INT: i128 = i64::MIN as i128;
+mod adapters;
 mod btree;
 mod builtins;
 mod mutable_items;
@@ -132,6 +133,7 @@ struct Frame {
     error_types: HashMap<String, scalars::IntType>,
     return_error: Option<scalars::IntType>,
     expected_error: Option<scalars::IntType>,
+    map_return: Option<Span>,
     return_type: Option<scalars::IntType>,
     return_tuple: Option<Vec<Option<scalars::IntType>>>,
     branch_types: HashMap<std::ops::Range<usize>, scalars::IntType>,
@@ -267,7 +269,10 @@ impl Machine<'_> {
                 if self.profile.is_none() || matches!(a, Action::ArrayWrite { .. }) =>
             {
                 self.variable(name, s).is_ok_and(|v| {
-                    matches!(v.shape, Shape::Chars | Shape::Segments(RowKind::Chars, _))
+                    matches!(
+                        v.shape,
+                        Shape::Chars | Shape::RefCharItems | Shape::Segments(RowKind::Chars, _)
+                    )
                 })
             }
             _ => false,
@@ -336,7 +341,7 @@ impl Machine<'_> {
                     {
                         Some("bool".into())
                     }
-                    Shape::Chars
+                    Shape::Chars | Shape::RefCharItems
                         if matches!(
                             &a,
                             Action::VariableChanged {

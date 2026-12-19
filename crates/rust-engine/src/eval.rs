@@ -389,13 +389,17 @@ impl Machine<'_> {
         }
         Ok(value)
     }
-    fn eval_into(
+    pub(super) fn eval_into(
         &mut self,
         e: &Expr,
         hint: Option<&str>,
         mut shape: Option<&mut Shape>,
     ) -> Result<Value> {
         if let Expr::MethodCall(m) = e {
+            if let Some(v) = self.adapters(m, hint, shape.as_deref_mut())? {
+                return Ok(v);
+            }
+
             if m.method == "split_off" && m.args.len() == 1 {
                 let name = ident(&m.receiver)?;
                 let at = self.index(&m.args[0])?;
@@ -635,7 +639,7 @@ impl Machine<'_> {
                         Value::Array(data) => {
                             data.len()
                                 / match layout {
-                                    Shape::Map | Shape::OrderedMap => 2,
+                                    Shape::Map | Shape::RefKeyMap | Shape::OrderedMap => 2,
                                     Shape::OrderedSet(w) => w.max(1),
                                     Shape::Tuple(_) | Shape::Record(_) => {
                                         return Err(err(m.span(), "コレクションが必要です"))
@@ -983,8 +987,8 @@ impl Machine<'_> {
                 let name = ident(&iter.receiver)?;
                 let separator = self.text_value(&m.args[0])?;
                 let chars = match self.variable(&name, s)?.shape {
-                    Shape::Chars => true,
-                    Shape::Plain | Shape::Reference => false,
+                    Shape::Chars | Shape::RefCharItems => true,
+                    Shape::Plain | Shape::RefItems | Shape::Reference => false,
                     _ => return Err(err(s, "一次元の整数配列か文字配列が必要です")),
                 };
                 let mut text = String::new();
@@ -1037,11 +1041,15 @@ impl Machine<'_> {
                     }
                     Shape::Plain
                     | Shape::Chars
+                    | Shape::RefCharItems
+                    | Shape::RefItems
+                    | Shape::RefTupleItems(_)
                     | Shape::Pairs
                     | Shape::Tuples
                     | Shape::Deque
                     | Shape::EmptyDeque
                     | Shape::Map
+                    | Shape::RefKeyMap
                     | Shape::OrderedMap
                     | Shape::Set
                     | Shape::Heap
@@ -1101,7 +1109,7 @@ impl Machine<'_> {
                     || m.method == "fold"
                     || m.method == "reduce"
                     || ((m.method == "sum" || m.method == "count")
-                        && matches!(&*m.receiver,Expr::MethodCall(c) if matches!(c.method.to_string().as_str(),"map"|"filter"|"filter_map"|"take_while"|"skip_while"|"skip"|"take"|"flat_map"))) =>
+                        && matches!(&*m.receiver,Expr::MethodCall(c) if matches!(c.method.to_string().as_str(),"map"|"filter"|"filter_map"|"take_while"|"skip_while"|"skip"|"take"|"flat_map"|"flatten")||matches!(c.method.to_string().as_str(),"copied"|"cloned")&&matches!(&*c.receiver,Expr::MethodCall(flat) if flat.method=="flatten"))) =>
             {
                 self.pipeline(m, hint, shape)
             }
@@ -1138,7 +1146,7 @@ impl Machine<'_> {
                         Ok(v)
                     }
                     Expr::Index(i)
-                        if self.variable(&ident(&i.expr)?, s)?.shape == Shape::RefItems =>
+                        if self.variable(&ident(&i.expr)?, s)?.shape.borrowed_items() =>
                     {
                         self.eval(&u.expr)
                     }
@@ -1385,7 +1393,11 @@ impl Machine<'_> {
                     if let Some(width) = self.variable(&name, s)?.shape.tuple_width() {
                         let row = self.index(&i.index)?;
                         if let Some(dest) = shape {
-                            *dest = Shape::Tuple(width);
+                            *dest = if self.variable(&name, s)?.shape.borrowed_items() {
+                                Shape::RefTuple(width)
+                            } else {
+                                Shape::Tuple(width)
+                            };
                         }
                         return Ok(Value::Array(self.sequence_tuple(&name, row, s)?));
                     }
@@ -1405,7 +1417,7 @@ impl Machine<'_> {
                 let value = *data
                     .get(index)
                     .ok_or_else(|| err(s, format!("添字 {index} は配列の範囲外です")))?;
-                if self.variable(&name, s)?.shape == Shape::RefItems {
+                if self.variable(&name, s)?.shape.borrowed_items() {
                     if let Some(dest) = shape {
                         *dest = Shape::Reference;
                     }
@@ -1413,7 +1425,7 @@ impl Machine<'_> {
                 let is_bool = self.row_kind(&name, s)? == Shape::Bools;
                 let is_char = matches!(
                     self.variable(&name, s)?.shape,
-                    Shape::Chars | Shape::Segments(RowKind::Chars, _)
+                    Shape::Chars | Shape::RefCharItems | Shape::Segments(RowKind::Chars, _)
                 );
                 self.emit_with_address(s, Action::ArrayRead { name, index, value }, Some(address))?;
                 if is_bool {
@@ -1514,7 +1526,7 @@ impl Machine<'_> {
             Expr::MethodCall(m)
                 if m.method == "is_empty"
                     || m.method == "contains_key"
-                    || matches!(&*m.receiver,Expr::Path(_) if matches!(self.variable(&ident(&m.receiver)?,s)?.shape,Shape::OrderedMap|Shape::OrderedSet(_)|Shape::Map|Shape::Heap|Shape::MinPairs|Shape::Set|Shape::Record(_))) =>
+                    || matches!(&*m.receiver,Expr::Path(_) if matches!(self.variable(&ident(&m.receiver)?,s)?.shape,Shape::OrderedMap|Shape::OrderedSet(_)|Shape::Map | Shape::RefKeyMap|Shape::Heap|Shape::MinPairs|Shape::Set|Shape::Record(_))) =>
             {
                 let result = self
                     .container_method(m, false)?

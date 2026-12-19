@@ -192,7 +192,7 @@ impl Recorder {
                     *cols
                 },
                 data: data.clone(),
-                chars: v.shape == Shape::Chars,
+                chars: v.shape.char_items(),
             })
         }
     }

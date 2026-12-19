@@ -13,7 +13,9 @@ impl Machine<'_> {
         let s = source.span();
         let var = self.writable(&name, s)?;
         let (len, rows) = match (&var.value, &var.shape) {
-            (Value::Array(a), Shape::Plain | Shape::Bools | Shape::Chars) => (a.len(), false),
+            (Value::Array(a), Shape::Plain | Shape::Reference | Shape::Bools | Shape::Chars) => {
+                (a.len(), false)
+            }
             (
                 Value::Array(_),
                 Shape::Segments(RowKind::Numbers | RowKind::Chars | RowKind::Bools, offsets),
@@ -61,6 +63,13 @@ impl Machine<'_> {
                     .integer_types
                     .insert(item.clone(), ty);
             }
+            if rows {
+                self.frames
+                    .last_mut()
+                    .unwrap()
+                    .reference_params
+                    .insert(item.clone());
+            }
             self.declare(
                 item.clone(),
                 Variable {
@@ -71,6 +80,7 @@ impl Machine<'_> {
                 },
                 pat.span(),
             )?;
+            let declaration = self.events.len();
             let outer = if closure { self.returning.take() } else { None };
             self.scoped(body, None, false)?;
             if closure {
@@ -81,7 +91,11 @@ impl Machine<'_> {
                 self.returning = outer;
             }
             self.pending = Inputs::default();
-            self.note(&item, None);
+            if rows {
+                self.capture_row(&item)
+            } else {
+                self.note(&item, None)
+            }
             let result = match &self.variable(&item, s)?.value {
                 Value::Int(x) => vec![*x],
                 Value::Character(c) => vec![*c as i128],
@@ -89,21 +103,29 @@ impl Machine<'_> {
                 Value::Array(a) if rows => a.clone(),
                 _ => return Err(err(s, "iter_mut の要素型を変更できません")),
             };
-            let inputs = self.pending.clone();
+            let origins = if rows {
+                std::mem::take(&mut self.pending.cells)
+            } else {
+                vec![std::mem::take(&mut self.pending.inputs)]
+            };
             self.leave_binding(body.brace_token.span.close())?;
             self.frames[owner].loans.get_mut(&name).unwrap().pop();
             if result.len() != range.len() {
                 return Err(err(s, "行の長さは変更できません"));
             }
-            for (index, x) in range.zip(result) {
+            for (j, (index, x)) in range.zip(result).enumerate() {
                 let (Value::Array(a) | Value::Matrix { data: a, .. }) =
                     &mut self.writable(&name, s)?.value
                 else {
                     return Err(err(s, "配列が必要です"));
                 };
-                if a[index] != x {
+                let inputs = origins.get(j);
+                if a[index] != x || inputs.is_some_and(|v| v.iter().any(|o| o.step > declaration)) {
                     a[index] = x;
-                    self.pending = inputs.clone();
+                    self.pending = Inputs::default();
+                    if let Some(src) = inputs {
+                        self.pending.inputs.clone_from(src)
+                    }
                     self.emit(
                         s,
                         Action::ArrayWrite {

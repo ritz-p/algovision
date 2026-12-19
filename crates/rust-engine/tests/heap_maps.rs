@@ -174,3 +174,11 @@ fn cursor_loop_guard() {
         Action::ConditionEvaluated { result: true }
     ));
 }
+
+#[test]
+fn discarded_cursor_calls_consume_items() {
+    check(
+        r#"use std::collections::BTreeMap;fn main(){let mut m=BTreeMap::new();m.insert(1,3);m.insert(2,5);m.insert(3,7);let mut it=m.range(..);it.next();it.next_back();println!("{}",it.next().unwrap().1);it.next();}"#,
+        "5",
+    );
+}

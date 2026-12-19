@@ -1117,6 +1117,9 @@ impl Machine<'_> {
         }
     }
     fn method(&mut self, m: &syn::ExprMethodCall) -> Result<()> {
+        if self.range_step(m, None)?.is_some() {
+            return Ok(());
+        }
         if m.method == "union" && self.union_method(m)?.is_some() {
             return Ok(());
         }

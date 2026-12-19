@@ -447,11 +447,15 @@ it("空の Vec に文字を追加した時点で文字表示へ切り替える",
   const after = history.at(step).vars.find((v) => v.name === "v");
   expect(after.type).toBe("Vec<char>");
   expect(variableText(after)).toContain("猫");
-  expect(history.at(step - 1).vars.find((v) => v.name === "v").value).toEqual([]);
+  expect(history.at(step - 1).vars.find((v) => v.name === "v").value).toEqual(
+    [],
+  );
 });
 
 it("文字配列の代入から再生と巻き戻しで文字型を保持する", () => {
-  const events = trace("fn main(){let mut v=vec![];v=vec!['猫'];v.push('犬');}");
+  const events = trace(
+    "fn main(){let mut v=vec![];v=vec!['猫'];v.push('犬');}",
+  );
   const change = events.find((e) => e.kind === "VariableChanged");
   expect(change.layout).toBe("chars");
   const history = new History(events);
@@ -469,4 +473,15 @@ it("空の Vec への insert で文字と真偽値を表示する", () => {
   const vars = new History(events).at(events.length).vars;
   expect(variableText(vars.find((v) => v.name === "v"))).toContain("猫");
   expect(variableText(vars.find((v) => v.name === "b"))).toContain("true");
+});
+
+it.each([
+  ["(Reverse(3),2)", "3"],
+  ["Reverse(('猫',2))", "猫"],
+])("最小ヒープの追加と取り出しを追う %s", (arg, key) => {
+  const source = `use std::collections::BinaryHeap;use std::cmp::Reverse;fn main(){let mut h=BinaryHeap::new();h.push(${arg});h.pop();}`;
+  const events = trace(source);
+  const heap = structures(events, source).find((t) => t.kind === "最小ヒープ");
+  expect(heap?.points.map((p) => p.value)).toEqual([1, 0]);
+  expect(inspect(heap, events.length).message).toContain("(" + key + ", 2)");
 });

@@ -85,6 +85,8 @@ export type Event = Action & {
     | "refCharOption"
     | "inline"
     | "minPairs"
+    | "firstReversePairs"
+    | "minCharPairs"
     | "weighted"
     | "boolRows"
     | "charRows"
@@ -202,6 +204,13 @@ export function tupleWidth(type?: string) {
     : 1;
 }
 export const minPairHeap = "ReversePair";
+export const minCharPairHeap = "ReverseCharPair";
+export function numericPairHeap(layout: Event["layout"]) {
+  return layout === "minPairs" || layout === "firstReversePairs";
+}
+export function heapPair(data: number[], i: number, chars = false) {
+  return "(" + (chars ? charText(data[i]) : data[i]) + ", " + data[i + 1] + ")";
+}
 // The trace stores adjacent vertex and cost cells. Display one edge per pair.
 export function edgeLabels(row: number[], width = 2) {
   const labels: string[] = [];
@@ -231,6 +240,14 @@ export function variableText(v: Variable) {
       v.type === "Vec<Vec<bool>>")
   )
     return v.cols ? matrixText(data, v.cols, bools) : bools(data);
+  if (v.type === minCharPairHeap && Array.isArray(data))
+    return (
+      "[" +
+      Array.from({ length: data.length / 2 }, (_, i) =>
+        heapPair(data, 2 * i, true),
+      ).join(", ") +
+      "]"
+    );
   if (tupleWidth(v.type) > 1 && Array.isArray(data))
     return "[" + edgeLabels(data, tupleWidth(v.type)).join(", ") + "]";
   if (v.type === "Vec<char>" && Array.isArray(data)) return charsText(data);

@@ -358,6 +358,7 @@ impl Machine<'_> {
             let mut entry_bind = None;
             let mut tuple_bind = None;
             let mut ref_binding = false;
+            let mut copied_fields = Vec::new();
             let mut composite_bind = vec![];
             let result = match (&arm.pat, &subject) {
                 (Pat::Wild(_), _) => true,
@@ -454,6 +455,13 @@ impl Machine<'_> {
                                 match p {
                                     Pat::Wild(_) => (),
                                     Pat::Ident(_) => bind.push((binding(p)?, x)),
+                                    Pat::Reference(r) if ref_binding => {
+                                        if !matches!(*r.pat, Pat::Wild(_)) {
+                                            let b = binding(&r.pat)?;
+                                            copied_fields.push(b.0.clone());
+                                            bind.push((b, x));
+                                        }
+                                    }
                                     _ => yes &= self.integer_pattern(p, x)?,
                                 }
                             }
@@ -535,6 +543,7 @@ impl Machine<'_> {
                 )?;
             }
             for ((name, mutable), x) in bind {
+                let ref_binding = ref_binding && !copied_fields.contains(&name);
                 if let Some(ty) = payload_type {
                     if matches!(
                         subject,

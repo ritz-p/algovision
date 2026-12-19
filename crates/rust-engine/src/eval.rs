@@ -420,6 +420,29 @@ impl Machine<'_> {
             return Ok(v);
         }
         if let Expr::MethodCall(m) = e {
+            if matches!(m.method.to_string().as_str(), "peek" | "pop")
+                && ident(&m.receiver).is_ok_and(|n| {
+                    self.variable(&n, m.span())
+                        .is_ok_and(|v| v.shape == Shape::MinScalar)
+                })
+            {
+                if let Some(out) = shape {
+                    *out = if m.method == "peek" {
+                        Shape::RefOption
+                    } else {
+                        Shape::Plain
+                    };
+                }
+                return self
+                    .container_method(m, false)?
+                    .ok_or_else(|| err(m.span(), "値がありません"));
+            }
+            if let Some(v) = self.projected_map(m, shape.as_deref_mut())? {
+                return Ok(v);
+            }
+            if let Some(v) = self.range_step(m, shape.as_deref_mut())? {
+                return Ok(v);
+            }
             if let Some(v) = self.row_operation(m, shape.as_deref_mut())? {
                 return Ok(v);
             }
@@ -749,6 +772,9 @@ impl Machine<'_> {
                                 *dest = if matches!(
                                     self.variable(&items.name, m.span())?.shape,
                                     Shape::OrderedSet(_)
+                                        | Shape::OrderedMap
+                                        | Shape::Map
+                                        | Shape::RefKeyMap
                                 ) && (items.borrowed
                                     || matches!(&*m.receiver, Expr::Path(_)))
                                 {
@@ -1599,7 +1625,7 @@ impl Machine<'_> {
             Expr::MethodCall(m)
                 if m.method == "is_empty"
                     || m.method == "contains_key"
-                    || matches!(&*m.receiver,Expr::Path(_) if matches!(self.variable(&ident(&m.receiver)?,s)?.shape,Shape::OrderedMap|Shape::OrderedSet(_)|Shape::Map | Shape::RefKeyMap|Shape::Heap|Shape::MinPairs|Shape::Set|Shape::Record(_))) =>
+                    || matches!(&*m.receiver,Expr::Path(_) if matches!(self.variable(&ident(&m.receiver)?,s)?.shape,Shape::OrderedMap|Shape::OrderedSet(_)|Shape::Map | Shape::RefKeyMap|Shape::Heap|Shape::MinScalar|Shape::MinChars|Shape::MinRefChars|Shape::FirstReverse|Shape::MinPairs|Shape::Set|Shape::Record(_))) =>
             {
                 let result = self
                     .container_method(m, false)?

@@ -45,6 +45,12 @@ pub(super) enum Shape {
     RefTuple(usize),
     Heap,
     MinPairs,
+    MinChars,
+    MinRefChars,
+    NestedOrdered,
+    MinScalar,
+    FirstReverse,
+    RangeCursor(usize),
     Set,
     Tuple(usize),
     Record(String),
@@ -101,7 +107,10 @@ impl Shape {
                     .collect::<Vec<_>>()
                     .join(","),
             ),
-            Self::MinPairs => ("cells", "距離と頂点の最小ヒープ", "ReversePair", "".into()),
+            Self::MinScalar => ("heap", "最小値を根に保持", "BinaryHeap", "".into()),
+            Self::MinChars | Self::MinRefChars | Self::FirstReverse | Self::MinPairs => {
+                ("cells", "距離と頂点の最小ヒープ", "ReversePair", "".into())
+            }
             Self::Heap => (
                 "heap",
                 "BinaryHeap の最大値を根に保持",
@@ -542,10 +551,16 @@ impl Machine<'_> {
                 Value::SomeTuple(pair)
             }));
         }
-        if shape == Shape::MinPairs
-            || (shape == Shape::Heap
-                && op == "push"
-                && matches!(args.first(),Some(Expr::Call(c)) if matches!(&*c.func,Expr::Path(p) if p.path.segments.last().is_some_and(|n|n.ident=="Reverse"))))
+        if matches!(
+            shape,
+            Shape::MinScalar
+                | Shape::FirstReverse
+                | Shape::MinChars
+                | Shape::MinRefChars
+                | Shape::MinPairs
+        ) || (shape == Shape::Heap
+            && op == "push"
+            && args.first().is_some_and(priority::reverse_push))
         {
             return self.min_pairs(m, &name, unwrap);
         }
@@ -689,7 +704,7 @@ pub(super) fn queue_loop(w: &syn::ExprWhile) -> Option<(&syn::Pat, &syn::ExprMet
         return None;
     };
     let supported = match call.method.to_string().as_str() {
-        "pop_front" | "pop_back" | "pop_first" | "pop_last" | "pop" | "next" => {
+        "pop_front" | "pop_back" | "pop_first" | "pop_last" | "pop" | "next" | "next_back" => {
             call.args.is_empty()
         }
         "get" | "remove" => call.args.len() == 1,

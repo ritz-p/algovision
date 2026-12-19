@@ -532,6 +532,9 @@ impl Machine<'_> {
             let Ok(name) = ident(&inner.receiver) else {
                 return Ok(None);
             };
+            if matches!(self.variable(&name, s)?.shape, Shape::RangeCursor(_)) {
+                return Ok(None);
+            }
             Ok(Some(
                 self.next_word(&name, s, hint)?
                     .ok_or_else(|| err(s, "標準入力が不足しています"))?,

@@ -98,6 +98,18 @@ impl VisitMut for Lower {
         }
     }
     fn visit_pat_mut(&mut self, p: &mut Pat) {
+        // Scalar Reverse values are represented by their payload in bindings.
+        if let Pat::TupleStruct(t) = p {
+            if matches!(
+                input::path(&t.path).as_str(),
+                "Reverse" | "std::cmp::Reverse"
+            ) && t.elems.len() == 1
+                && matches!(t.elems[0], Pat::Ident(_) | Pat::Wild(_))
+            {
+                *p = t.elems[0].clone();
+                return;
+            }
+        }
         if let Pat::Path(path) = p {
             if let Some(lit) = self.tag(&path.path) {
                 *p = Pat::Lit(lit);

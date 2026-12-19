@@ -310,6 +310,9 @@ impl Machine<'_> {
         let n = ident(current)?;
         let source = self.variable(&n, e.span())?;
         let kind = &source.shape;
+        if *kind == Shape::Reference && matches!(source.value, Value::Array(_)) {
+            borrowed = true;
+        }
         let typed_cells = matches!(
             (&source.shape, &source.value),
             (

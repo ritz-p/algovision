@@ -50,7 +50,29 @@ impl Machine<'_> {
         let op = m.method.to_string();
         let bad = || err(s, "このコレクションでは使用できない操作です");
         if let Expr::MethodCall(entry) = &*m.receiver {
-            if op == "push"
+            if (op == "push" || op == "insert")
+                && m.args.len() == 1
+                && entry.method == "unwrap"
+                && entry.args.is_empty()
+            {
+                if let Expr::MethodCall(get) = &*entry.receiver {
+                    if get.method == "get_mut" && get.args.len() == 1 {
+                        let name = ident(&get.receiver)?;
+                        if self.is_composite(&name, s) {
+                            let i = self.composite_index(&name, &get.args[0], s)?;
+                            let v = self.typed_value(&m.args[0])?;
+                            let c = self.composite_mut(&name, s)?;
+                            if c.form != Form::Map {
+                                return Err(bad());
+                            }
+                            let result = entry_change(&mut c.items[i], &op, v, s)?;
+                            self.commit_composite(&name, s)?;
+                            return Ok(Some(result));
+                        }
+                    }
+                }
+            }
+            if (op == "push" || op == "insert")
                 && m.args.len() == 1
                 && (entry.method == "or_insert" || entry.method == "or_default")
             {
@@ -62,18 +84,32 @@ impl Machine<'_> {
                     || call.args.len() != 1
                     || !matches!(
                         self.variable(&name, s)?.shape,
-                        Shape::Map | Shape::RefKeyMap | Shape::Composite | Shape::Vacant(_)
+                        Shape::Map
+                            | Shape::OrderedMap
+                            | Shape::NestedOrdered
+                            | Shape::RefKeyMap
+                            | Shape::Composite
+                            | Shape::Vacant(_)
                     )
                 {
                     return Err(bad());
                 }
                 let key = self.typed_value(&call.args[0])?;
                 let init = match (entry.method.to_string().as_str(), entry.args.len()) {
-                    ("or_insert", 1) => self.eval(&entry.args[0])?,
+                    ("or_insert", 1) => self.typed_value(&entry.args[0])?,
+                    ("or_default", 0) if op == "insert" => group(Form::Set, vec![]),
                     ("or_default", 0) => Value::Array(vec![]),
                     _ => return Err(bad()),
                 };
-                let v = self.integer(&m.args[0])?;
+                let v = self.typed_value(&m.args[0])?;
+                let init = if op == "push"
+                    && !matches!(v, Value::Int(_))
+                    && matches!(init,Value::Array(ref a) if a.is_empty())
+                {
+                    group(Form::Vector, vec![])
+                } else {
+                    init
+                };
                 if !self.is_composite(&name, s) {
                     self.start_composite(&name, Form::Map, vec![], s)?;
                 }
@@ -82,12 +118,9 @@ impl Machine<'_> {
                     return Err(bad());
                 }
                 let (index, _) = put(&mut c.items, key, init, false, s)?;
-                let Value::Array(a) = &mut c.items[index] else {
-                    return Err(bad());
-                };
-                a.push(v);
+                let result = entry_change(&mut c.items[index], &op, v, s)?;
                 self.commit_composite(&name, s)?;
-                return Ok(Some(Value::Optional(None)));
+                return Ok(Some(result));
             }
         }
         let (name, index) = match &*m.receiver {
@@ -337,8 +370,10 @@ impl Machine<'_> {
         }
         if index.is_none() {
             if items.is_empty() && matches!(&result,Value::Composite(o) if o.form==Form::Some) {
-                self.writable(&name, s)?.shape =
-                    composite::vacant_shape(&result, &Shape::Composite);
+                if self.variable(&name, s)?.shape != Shape::NestedOrdered {
+                    self.writable(&name, s)?.shape =
+                        composite::vacant_shape(&result, &Shape::Composite);
+                }
             } else if !items.is_empty()
                 && matches!(self.variable(&name, s)?.shape, Shape::Vacant(_))
             {
@@ -348,4 +383,32 @@ impl Machine<'_> {
         self.commit_composite(&name, s)?;
         Ok(Some(result))
     }
+}
+
+fn entry_change(cell: &mut Value, op: &str, v: Value, s: Span) -> Result<Value> {
+    match (cell, op, v) {
+        (Value::Array(a), "push", Value::Int(x)) => a.push(x),
+        (Value::Composite(c), "push", v) if c.form == Form::Vector => {
+            push_checked(&mut c.items, v, false, s)?
+        }
+        (Value::Composite(c), "insert", v) if matches!(c.form, Form::Set | Form::OrderedSet) => {
+            if c.items.contains(&v) {
+                return Ok(Value::Bool(false));
+            }
+            if c.form == Form::OrderedSet {
+                let Value::Int(x) = v else {
+                    return Err(err(s, "整数の集合が必要です"));
+                };
+                let p = c
+                    .items
+                    .partition_point(|e| matches!(e,Value::Int(n) if *n<x));
+                c.items.insert(p, v);
+            } else {
+                push_checked(&mut c.items, v, false, s)?
+            }
+            return Ok(Value::Bool(true));
+        }
+        _ => return Err(err(s, "マップの値の型が一致しません")),
+    }
+    Ok(Value::Optional(None))
 }

@@ -184,6 +184,12 @@ impl Machine<'_> {
                         continue;
                     }
                     if let Expr::MethodCall(m) = &*init.expr {
+                        if m.method == "or_insert" || m.method == "or_default" {
+                            if let Some(item) = self.mutable_entry(&init.expr)? {
+                                self.bind_entry(&item, &l.pat, true)?;
+                                continue;
+                            }
+                        }
                         if m.method == "unwrap" && m.args.is_empty() {
                             if let Some(item) = self.mutable_entry(&m.receiver)? {
                                 self.bind_entry(&item, &l.pat, true)?;
@@ -232,9 +238,24 @@ impl Machine<'_> {
                         }
                         if t.path.is_ident("Reverse") && t.elems.len() == 1 {
                             if let Pat::Tuple(pattern) = &t.elems[0] {
-                                let (Value::Array(pair), Shape::Tuple(2)) =
-                                    self.initializer(&init.expr)?
-                                else {
+                                let (value, kind) = self.initializer(&init.expr)?;
+                                if matches!(value, Value::Composite(_)) {
+                                    let borrowed = matches!(&*init.expr,Expr::MethodCall(u) if matches!(&*u.receiver,Expr::MethodCall(pop) if ident(&pop.receiver).is_ok_and(|n|self.variable(&n,s).is_ok_and(|v|v.shape==Shape::MinRefChars))));
+                                    if borrowed && pattern.elems.len() == 2 {
+                                        let Value::Composite(c) = value else {
+                                            unreachable!()
+                                        };
+                                        for (i, (p, v)) in
+                                            pattern.elems.iter().zip(c.items).enumerate()
+                                        {
+                                            self.bind_composite(p, v, i == 0, true)?;
+                                        }
+                                    } else {
+                                        self.bind_composite(&t.elems[0], value, false, true)?;
+                                    }
+                                    continue;
+                                }
+                                let (Value::Array(pair), Shape::Tuple(2)) = (value, kind) else {
                                     return Err(err(s, "Reverse((d,u)) が必要です"));
                                 };
                                 self.unpack(pattern, &pair)?;
@@ -460,6 +481,14 @@ impl Machine<'_> {
                         "while let は Some(x) = queue.pop_front() / pop_back() / heap.pop() / lines.next() / map.get(&key) / map.remove(&key) に対応しています",
                     )
                 })?;
+                if (call.method == "next" || call.method == "next_back")
+                    && ident(&call.receiver).is_ok_and(|n| {
+                        self.variable(&n, s)
+                            .is_ok_and(|v| matches!(v.shape, Shape::RangeCursor(_)))
+                    })
+                {
+                    return self.range_loop(w, pat, call);
+                }
                 if call.method == "next" {
                     if !self.is_lines(&call.receiver) {
                         return Err(err(s, "lines() のイテレータが必要です"));
@@ -537,7 +566,8 @@ impl Machine<'_> {
                 if pair && call.method == "pop" && matches!(shape, Shape::Heap | Shape::MinPairs) {
                     return self.priority_loop(w, pat, call, &name);
                 }
-                if !(call.method == "pop" && *shape == Shape::Heap
+                if !(call.method == "pop"
+                    && matches!(shape, Shape::Heap | Shape::MinScalar | Shape::FirstReverse)
                     || matches!(call.method.to_string().as_str(), "pop_front" | "pop_back")
                         && shape.is_deque()
                     || matches!(call.method.to_string().as_str(), "pop_first" | "pop_last")

@@ -1,0 +1,121 @@
+use algovision_trace::Action;
+use rust_engine::execute;
+fn check(src: &str, expected: &str) {
+    let events = execute(src).unwrap_or_else(|e| panic!("{src} {e:?}"));
+    let out = events
+        .into_iter()
+        .filter_map(|e| {
+            if let Action::Output { text } = e.action {
+                Some(text)
+            } else {
+                None
+            }
+        })
+        .collect::<String>();
+    assert_eq!(out, expected, "{src}");
+}
+#[test]
+fn heap_maps_1() {
+    check(
+        r##"fn main(){use std::collections::HashMap;let mut m=HashMap::new();let c=m.entry(1).or_insert(0);*c+=1;println!("{}",m[&1]);}"##,
+        "1",
+    );
+}
+#[test]
+fn heap_maps_2() {
+    check(
+        r##"fn main(){use std::collections::BTreeMap;let mut m=BTreeMap::new();m.entry(1).or_insert(vec![]).push(3);println!("{}",m[&1][0]);}"##,
+        "3",
+    );
+}
+#[test]
+fn heap_maps_3() {
+    check(
+        r##"fn main(){use std::collections::HashMap;let mut m=HashMap::new();m.insert(1,3);let v:Vec<_>=m.values().cloned().collect();println!("{}",v[0]);}"##,
+        "3",
+    );
+}
+#[test]
+fn heap_maps_4() {
+    check(
+        r##"fn main(){use std::collections::BTreeMap;let mut m=BTreeMap::new();m.insert(1,3);let mut it=m.range(1..);println!("{}",it.next().unwrap().1);}"##,
+        "3",
+    );
+}
+#[test]
+fn heap_maps_5() {
+    check(
+        r##"fn main(){use std::collections::BinaryHeap;use std::cmp::Reverse;let mut h=BinaryHeap::new();h.push(Reverse(3));h.push(Reverse(1));let Reverse(x)=h.pop().unwrap();println!("{}",x);}"##,
+        "1",
+    );
+}
+#[test]
+fn heap_maps_6() {
+    check(
+        r##"fn main(){use std::collections::BinaryHeap;use std::cmp::Reverse;let mut h=BinaryHeap::new();h.push((Reverse(3),2));h.push((Reverse(1),4));let (Reverse(x),y)=h.pop().unwrap();println!("{} {}",x,y);}"##,
+        "1 4",
+    );
+}
+#[test]
+fn heap_maps_7() {
+    check(
+        r##"fn main(){use std::collections::BinaryHeap;use std::cmp::Reverse;let mut h=BinaryHeap::new();h.push(Reverse((3,2)));h.push(Reverse((1,4)));let Reverse((x,y))=h.pop().unwrap();println!("{} {}",x,y);}"##,
+        "1 4",
+    );
+}
+#[test]
+fn heap_maps_8() {
+    check(
+        r##"use std::collections::BinaryHeap;use std::cmp::Reverse;fn main(){let mut h=BinaryHeap::new();h.push((Reverse(1),2));h.push((Reverse(1),4));while let Some((Reverse(x),y))=h.pop(){println!("{} {}",x,y);}}"##,
+        "1 41 2",
+    );
+}
+#[test]
+fn heap_maps_9() {
+    check(
+        r##"use std::collections::BinaryHeap;use std::cmp::Reverse;fn main(){let mut h=BinaryHeap::new();h.push(Reverse(('c',1)));h.push(Reverse(('a',2)));let Reverse((d,j))=h.pop().unwrap();println!("{} {}",d,j);}"##,
+        "a 2",
+    );
+}
+#[test]
+fn heap_maps_10() {
+    check(
+        r##"use std::collections::BinaryHeap;use std::cmp::Reverse;fn main(){let mut h=BinaryHeap::new();h.push(Reverse(3));if let Some(&Reverse(x))=h.peek(){println!("{}",x);}let Reverse(y)=h.peek().unwrap();println!("{} {}",y,h.len());}"##,
+        "33 1",
+    );
+}
+#[test]
+fn heap_maps_11() {
+    check(
+        r##"use std::collections::BTreeMap;fn main(){let mut m=BTreeMap::new();m.insert(1,3);m.insert(2,5);let mut it=m.range(1..);if let Some((&k,v))=it.next_back(){println!("{} {}",k,*v);}while let Some((k,&v))=it.next(){println!("{} {}",*k,v);}}"##,
+        "2 51 3",
+    );
+}
+#[test]
+fn heap_maps_12() {
+    check(
+        r##"use std::collections::HashMap;fn main(){let mut m=HashMap::new();m.insert(2,Vec::new());m.get_mut(&2).unwrap().push(5);println!("{}",m[&2][0]);}"##,
+        "5",
+    );
+}
+#[test]
+fn heap_maps_13() {
+    check(
+        r##"use std::collections::{BTreeMap,BTreeSet};fn main(){let mut m=BTreeMap::new();m.entry(2).or_insert(BTreeSet::new()).insert(5);println!("{}",m[&2].contains(&5));}"##,
+        "true",
+    );
+}
+#[test]
+fn heap_maps_14() {
+    check(
+        r##"use std::collections::BTreeMap;fn main(){let mut m=BTreeMap::new();m.insert(1,3);if let Some((k,&v))=m.range(1..).next(){println!("{} {}",*k,v);}}"##,
+        "1 3",
+    );
+}
+#[test]
+fn nested_range() {
+    check(
+        r#"use std::collections::BTreeMap;fn main(){let mut m=BTreeMap::new();m.entry(3).or_insert(vec![]).push(7);m.entry(2).or_insert(vec![]).push(4);for (&k,row) in m.range_mut(2..){for v in row{println!("{} {}",k,*v);}}}"#,
+        "2 43 7",
+    );
+}

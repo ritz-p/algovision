@@ -66,6 +66,11 @@ impl Machine<'_> {
             | Shape::RefTupleItems(_)
             | Shape::Heap
             | Shape::MinPairs
+            | Shape::MinChars
+            | Shape::MinRefChars
+            | Shape::FirstReverse
+            | Shape::MinScalar
+            | Shape::RangeCursor(_)
             | Shape::OrderedSet(_)
             | Shape::Set
             | Shape::RefTuple(_)

@@ -62,7 +62,7 @@ impl Machine<'_> {
                     || call.args.len() != 1
                     || !matches!(
                         self.variable(&name, s)?.shape,
-                        Shape::Map | Shape::Composite | Shape::Vacant(_)
+                        Shape::Map | Shape::RefKeyMap | Shape::Composite | Shape::Vacant(_)
                     )
                 {
                     return Err(bad());

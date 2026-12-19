@@ -27,6 +27,7 @@ pub(super) enum Shape {
     Segments(RowKind, Vec<usize>),
     Reference,
     Map,
+    RefKeyMap,
     RefItems,
     DoubleRef,
     RefOption,
@@ -114,7 +115,7 @@ impl Shape {
                 "tuple",
                 (0..*n).map(|i| i.to_string()).collect::<Vec<_>>().join(","),
             ),
-            Self::Map => ("record", "HashMap のキーと値", "HashMap", "".into()),
+            Self::Map | Self::RefKeyMap => ("record", "HashMap のキーと値", "HashMap", "".into()),
             Self::TupleVec(w) => (
                 "list",
                 "整数タプルの配列",
@@ -542,7 +543,7 @@ impl Machine<'_> {
         if matches!(shape, Shape::Heap | Shape::Set) {
             return self.extra_method(m, &name, shape, unwrap);
         }
-        if matches!(shape, Shape::Map | Shape::OrderedMap) {
+        if matches!(shape, Shape::Map | Shape::RefKeyMap | Shape::OrderedMap) {
             if op == "len" && args.is_empty() {
                 return Ok(Some(Value::Int((self.array(&name, s)?.len() / 2) as i128)));
             }

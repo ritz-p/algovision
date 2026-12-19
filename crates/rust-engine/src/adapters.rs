@@ -62,7 +62,7 @@ impl Machine<'_> {
             .collect();
         Ok((indexed.into_iter().map(|p| p.1).collect(), kind))
     }
-    pub(super) fn count_items(&mut self, m: &ExprMethodCall) -> Result<Vec<i128>> {
+    pub(super) fn count_items(&mut self, m: &ExprMethodCall) -> Result<(Vec<i128>, Shape)> {
         let (data, kind) = self.adapter_values(&m.receiver)?;
         if kind == Shape::Chars {
             return Err(err(m.span(), "counts は整数列に対応しています"));
@@ -80,7 +80,14 @@ impl Machine<'_> {
             return Err(err(m.span(), "マップの上限を超えました"));
         }
         self.pending.cells.clear();
-        Ok(pairs)
+        Ok((
+            pairs,
+            if kind == Shape::RefItems {
+                Shape::RefKeyMap
+            } else {
+                Shape::Map
+            },
+        ))
     }
     pub(super) fn adapters(
         &mut self,
@@ -97,9 +104,9 @@ impl Machine<'_> {
                 .map(Some);
         }
         if m.method == "counts" && m.args.is_empty() {
-            let data = self.count_items(m)?;
+            let (data, kind) = self.count_items(m)?;
             if let Some(out) = shape {
-                *out = Shape::Map
+                *out = kind
             }
             return Ok(Some(Value::Array(data)));
         }

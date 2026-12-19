@@ -132,7 +132,7 @@ pub(super) fn replacement(current: &Value, next: Value, shape: Shape, s: Span) -
             (old.form, &shape),
             (Form::Vector, Shape::Plain)
                 | (Form::Queue, Shape::EmptyDeque)
-                | (Form::Map, Shape::Map)
+                | (Form::Map, Shape::Map | Shape::RefKeyMap)
                 | (Form::Set, Shape::Set)
         )
     {
@@ -187,7 +187,9 @@ pub(super) fn normalize_item(value: Value, kind: &Shape) -> Value {
         (Value::Array(a), Shape::Tuple(_) | Shape::RefTuple(_)) => {
             group(Form::Tuple, a.into_iter().map(Value::Int).collect())
         }
-        (Value::Array(a), Shape::Map) => group(Form::Map, a.into_iter().map(Value::Int).collect()),
+        (Value::Array(a), Shape::Map | Shape::RefKeyMap) => {
+            group(Form::Map, a.into_iter().map(Value::Int).collect())
+        }
         (Value::Array(a), Shape::OrderedSet(0 | 1)) => {
             group(Form::OrderedSet, a.into_iter().map(Value::Int).collect())
         }

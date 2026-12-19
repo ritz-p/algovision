@@ -663,6 +663,7 @@ impl Machine<'_> {
                     && matches!(
                         self.variable(&n, s)?.shape,
                         Shape::Map
+                            | Shape::RefKeyMap
                             | Shape::Composite
                             | Shape::Vacant(_)
                             | Shape::OrderedMap
@@ -776,7 +777,7 @@ impl Machine<'_> {
                     }
                     _ => return Err(err(s, "bool の要素には真偽値が必要です")),
                 },
-                Shape::Map | Shape::OrderedMap => {
+                Shape::Map | Shape::RefKeyMap | Shape::OrderedMap => {
                     return Err(err(s, "HashMap の更新は insert を使用してください"))
                 }
                 Shape::Chars | Shape::Segments(RowKind::Chars, _) => match value {

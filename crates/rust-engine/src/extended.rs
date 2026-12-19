@@ -1182,6 +1182,10 @@ impl Machine<'_> {
                     *dest = kind;
                 }
             }
+        } else if m.method == "collect" && source_borrowed && !converts && flat.is_none() {
+            if let Some(dest) = shape {
+                *dest = Shape::RefItems;
+            }
         }
         if combine.is_some() {
             if let Some(ty) = acc_type {

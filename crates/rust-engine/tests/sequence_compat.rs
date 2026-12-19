@@ -103,3 +103,27 @@ fn count_order() {
         check(&source.replace("STAGE", stage), "5 2\n");
     }
 }
+
+#[test]
+fn singleton_tuple() {
+    check(
+        r#"fn main(){let v=vec![(7,)];let p=v.first().unwrap();println!("{} {}",p.0,v.get(0).copied().unwrap().0);}"#,
+        "7 7\n",
+    );
+}
+#[test]
+fn named_cursor() {
+    check(
+        r#"fn main(){
+let a=vec![1,2,3,4];let mut win=a.windows(2);
+let found=win.any(|w|w[0]==1);
+let left=win.len();
+let all=win.all(|w|w[0]!=2);
+println!("{} {} {} {}",found,left,all,win.count());
+let mut win2=a.windows(2);let test=win2.any(|w|w[0]==1);
+for (i,w) in win2.enumerate(){println!("{} {}",i,w[0]);}
+let n=a.windows(2).map(|w|w[0]>0).count();println!("{n}");
+}"#,
+        "true 2 false 1\n0 2\n1 3\n3\n",
+    );
+}

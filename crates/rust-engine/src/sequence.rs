@@ -5,6 +5,7 @@ use syn::ExprMethodCall;
 pub(super) struct Windows {
     source: String,
     count: usize,
+    cursor: std::rc::Rc<std::cell::Cell<usize>>,
     size: usize,
     width: usize,
     shape: Shape,
@@ -80,6 +81,7 @@ impl Machine<'_> {
         let Some((len, width, kind)) = self.sequence_layout(&name, s) else {
             return Ok(None);
         };
+        let tuple = kind.tuple_width().is_some() || matches!(kind, Shape::Pairs | Shape::Tuples);
         let i = match op.as_str() {
             "last" => len.saturating_sub(1),
             "first" => 0,
@@ -90,13 +92,13 @@ impl Machine<'_> {
             *d = match kind {
                 Shape::Chars => Shape::RefCharOption,
                 Shape::Bools => Shape::RefBoolOption,
-                _ if width > 1 => Shape::RefTupleOption(width),
+                _ if tuple => Shape::RefTupleOption(width),
                 _ => Shape::RefOption,
             };
         }
         Ok(Some(if i >= len {
             Value::Optional(None)
-        } else if width > 1 {
+        } else if tuple {
             let row = if kind.tuple_width().is_some() {
                 self.sequence_tuple(&name, i, s)?
             } else {
@@ -149,6 +151,7 @@ impl Machine<'_> {
             width,
             shape,
             count,
+            cursor: Default::default(),
             owner,
             saved: None,
         }))
@@ -205,11 +208,12 @@ impl Machine<'_> {
     ) -> Result<()> {
         let s = f.span();
         self.emit(s, Action::LoopStarted { depth: 1 })?;
-        for i in 0..w.count {
+        let start = w.cursor.replace(w.count);
+        for (ordinal, i) in (start..w.count).enumerate() {
             self.pending = Inputs::default();
             self.emit(s, Action::LoopIteration)?;
             let (value, shape) = self.read_window(&w, i, s)?;
-            self.value_body(f, value, indexed.then_some(i), false, shape)?;
+            self.value_body(f, value, indexed.then_some(ordinal), false, shape)?;
             if self.end_iteration() {
                 break;
             }
@@ -239,9 +243,14 @@ impl Machine<'_> {
         let Some(w) = self.window_source(source)? else {
             return Ok(None);
         };
-        if closure.is_none() && m.args.is_empty() && (op == "count" || op == "len") {
+        let start = w.cursor.get();
+        let remaining = (w.count - start) as i128;
+        if !matches!(op.as_str(), "any" | "all" | "len") {
+            w.cursor.set(w.count);
+        }
+        if m.args.is_empty() && (op == "len" || closure.is_none() && op == "count") {
             self.note(&w.source, None);
-            return Ok(Some(Value::Int(w.count as i128)));
+            return Ok(Some(Value::Int(remaining)));
         }
         let Some(Expr::Closure(c)) = closure else {
             return Err(err(s, "windows には map または条件が必要です"));
@@ -253,7 +262,10 @@ impl Machine<'_> {
         let mut cells = Vec::new();
         let mut total = 0i128;
         let mut outer = std::mem::take(&mut self.pending);
-        for i in 0..w.count {
+        for i in start..w.count {
+            if op == "any" || op == "all" {
+                w.cursor.set(i + 1);
+            }
             let (v, shape) = self.read_window(&w, i, s)?;
             self.push_shaped_item(&c.inputs[0], v, shape)?;
             let val = self.eval(&c.body)?;
@@ -268,7 +280,7 @@ impl Machine<'_> {
                 if result == (op == "any") {
                     return Ok(Some(val));
                 }
-            } else {
+            } else if op != "count" {
                 let n = eval::int(val, s)?;
                 if op == "sum" {
                     total += n;
@@ -289,7 +301,7 @@ impl Machine<'_> {
         }
         Ok(Some(match op.as_str() {
             "any" | "all" => Value::Bool(op == "all"),
-            "count" => Value::Int(w.count as i128),
+            "count" => Value::Int(remaining),
             "collect" => Value::Array(items),
             "sum" => Value::Int(total),
             "min" => Value::Optional(items.into_iter().min()),

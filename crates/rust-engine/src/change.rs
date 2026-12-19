@@ -91,7 +91,7 @@ impl Machine<'_> {
                 (Shape::Bools | Shape::Segments(RowKind::Bools, _), Replacement::Bool(b)) => {
                     i128::from(b)
                 }
-                (Shape::Map | Shape::OrderedMap, r) if i % 2 == 1 => number(r)?,
+                (Shape::Map | Shape::RefKeyMap | Shape::OrderedMap, r) if i % 2 == 1 => number(r)?,
                 (
                     Shape::Plain
                     | Shape::Tuple(_)

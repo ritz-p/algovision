@@ -163,3 +163,15 @@ fn typed_adapters_keep_width() {
         "255255",
     );
 }
+
+#[test]
+fn counts_preserves_key_ownership() {
+    check(
+        r#"let a=vec![3,3];for (key,mut n) in a.iter().counts(){n+=1;println!("{} {}",*key,n);}let m=a.iter().filter(|x|**x>0).counts();for (key,n) in m {println!("{} {}",*key,n);}"#,
+        "3 33 2",
+    );
+    check(
+        r#"let a=vec![3,3];for (&key,n) in a.iter().counts(){println!("{} {}",key,n);}for (mut key,n) in a.iter().copied().counts(){key+=1;println!("{} {}",key,n);}"#,
+        "3 24 2",
+    );
+}

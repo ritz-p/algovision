@@ -125,13 +125,22 @@ impl Machine<'_> {
         values: &[i128],
         borrowed: bool,
     ) -> Result<()> {
-        self.unpack_pattern(t, values, borrowed, true)
+        self.unpack_pattern(
+            t,
+            values,
+            if borrowed {
+                TupleItem::Borrowed
+            } else {
+                TupleItem::Owned
+            },
+            true,
+        )
     }
     pub(super) fn unpack_pattern(
         &mut self,
         t: &syn::PatTuple,
         values: &[i128],
-        borrowed: bool,
+        mode: TupleItem,
         allow_shadowing: bool,
     ) -> Result<()> {
         if t.elems.len() != values.len() {
@@ -155,6 +164,11 @@ impl Machine<'_> {
             if let Some(inputs) = cells.get(i) {
                 self.pending.inputs = inputs.clone()
             }
+            let borrowed = match mode {
+                TupleItem::Owned => false,
+                TupleItem::BorrowedKey => i == 0,
+                TupleItem::Borrowed | TupleItem::MapEntry => true,
+            };
             let shared = borrowed && matches!(pat, Pat::Ident(_));
             let variable = Variable {
                 shape: if shared {
@@ -385,11 +399,16 @@ impl Machine<'_> {
                 return Ok(());
             }
             if m.method == "counts" && m.args.is_empty() && !indexed {
-                let data = self.count_items(m)?;
+                let (data, kind) = self.count_items(m)?;
+                let mode = if kind == Shape::RefKeyMap {
+                    TupleItem::BorrowedKey
+                } else {
+                    TupleItem::Owned
+                };
                 self.emit(f.span(), Action::LoopStarted { depth: 1 })?;
                 for p in data.as_chunks::<2>().0 {
                     self.emit(f.span(), Action::LoopIteration)?;
-                    self.tuple_body(&f.pat, p.to_vec(), &f.body, None, TupleItem::Owned)?;
+                    self.tuple_body(&f.pat, p.to_vec(), &f.body, None, mode)?;
                     if self.end_iteration() {
                         break;
                     }
@@ -508,7 +527,11 @@ impl Machine<'_> {
         }
         if let Some(items) = self.ordered_items(source)? {
             let mode = if !items.borrowed {
-                TupleItem::Owned
+                if self.variable(&items.name, f.span())?.shape == Shape::RefKeyMap {
+                    TupleItem::BorrowedKey
+                } else {
+                    TupleItem::Owned
+                }
             } else if matches!(
                 self.variable(&items.name, f.span())?.shape,
                 Shape::OrderedSet(_)

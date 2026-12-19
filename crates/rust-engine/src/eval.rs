@@ -639,7 +639,7 @@ impl Machine<'_> {
                         Value::Array(data) => {
                             data.len()
                                 / match layout {
-                                    Shape::Map | Shape::OrderedMap => 2,
+                                    Shape::Map | Shape::RefKeyMap | Shape::OrderedMap => 2,
                                     Shape::OrderedSet(w) => w.max(1),
                                     Shape::Tuple(_) | Shape::Record(_) => {
                                         return Err(err(m.span(), "コレクションが必要です"))
@@ -1046,6 +1046,7 @@ impl Machine<'_> {
                     | Shape::Deque
                     | Shape::EmptyDeque
                     | Shape::Map
+                    | Shape::RefKeyMap
                     | Shape::OrderedMap
                     | Shape::Set
                     | Shape::Heap
@@ -1518,7 +1519,7 @@ impl Machine<'_> {
             Expr::MethodCall(m)
                 if m.method == "is_empty"
                     || m.method == "contains_key"
-                    || matches!(&*m.receiver,Expr::Path(_) if matches!(self.variable(&ident(&m.receiver)?,s)?.shape,Shape::OrderedMap|Shape::OrderedSet(_)|Shape::Map|Shape::Heap|Shape::MinPairs|Shape::Set|Shape::Record(_))) =>
+                    || matches!(&*m.receiver,Expr::Path(_) if matches!(self.variable(&ident(&m.receiver)?,s)?.shape,Shape::OrderedMap|Shape::OrderedSet(_)|Shape::Map | Shape::RefKeyMap|Shape::Heap|Shape::MinPairs|Shape::Set|Shape::Record(_))) =>
             {
                 let result = self
                     .container_method(m, false)?

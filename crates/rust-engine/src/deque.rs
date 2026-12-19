@@ -7,6 +7,8 @@ pub(super) enum TupleItem {
     Borrowed,
     // Map iterators yield (&K, &V), whereas a set iterator yields &(K1, K2).
     MapEntry,
+    // A consumed counts() map can yield (&K, usize).
+    BorrowedKey,
 }
 
 // An unannotated empty deque acquires its element kind on the first push.
@@ -353,7 +355,7 @@ impl Machine<'_> {
         };
         match pat {
             // The ordinal and the fields are all part of one pattern.
-            Pat::Tuple(t) => self.unpack_pattern(t, &values, mode != TupleItem::Owned, false)?,
+            Pat::Tuple(t) => self.unpack_pattern(t, &values, mode, false)?,
             Pat::Wild(_) => (),
             _ => {
                 let (name, mutable) = binding(pat)?;

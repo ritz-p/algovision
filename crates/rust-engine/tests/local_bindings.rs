@@ -172,3 +172,27 @@ fn main(){
         "0\nhi\n",
     );
 }
+
+#[test]
+fn moved_entry_binding_keeps_owner() {
+    check(
+        r#"use std::collections::BTreeMap;
+fn main(){let mut m=BTreeMap::new();m.insert(1,10);
+ let v=m.get_mut(&1).unwrap();let mut w=v;*w+=1;println!("{}",m[&1]);
+}"#,
+        "11\n",
+    );
+}
+#[test]
+fn captured_origins_before_shadow() {
+    let trace = execute(r#"fn main(){let x=7;let f=||x+1;let x=9;println!("{}",f());}"#).unwrap();
+    let x = trace
+        .iter()
+        .find(|e| matches!(&e.action,Action::VariableDeclared{name,..} if name=="x"))
+        .unwrap();
+    let enter = trace
+        .iter()
+        .find(|e| matches!(e.action, Action::FunctionEntered { .. }))
+        .unwrap();
+    assert_eq!(enter.flow.as_ref().unwrap().args[0].inputs[0].step, x.step);
+}

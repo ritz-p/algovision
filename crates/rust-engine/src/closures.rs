@@ -5,7 +5,7 @@ use syn::visit::Visit;
 pub(super) struct LocalClosure {
     expr: syn::ExprClosure,
     closures: HashMap<String, std::rc::Rc<LocalClosure>>,
-    captured: Vec<(String, Variable)>,
+    captured: Vec<(String, Variable, Inputs)>,
 }
 
 #[derive(Default)]
@@ -155,12 +155,17 @@ impl Machine<'_> {
                     continue;
                 }
                 let mut v = self.variable(&n, expr.span())?.clone();
+                self.note(&n, None);
+                if matches!(v.value, Value::Array(_) | Value::Matrix { .. }) {
+                    self.capture_row(&n);
+                }
+                let origins = std::mem::take(&mut self.pending);
                 self.budget = self
                     .budget
-                    .checked_sub(calls::cost(&v.value))
+                    .checked_sub(calls::cost(&v.value) + flow::input_cost(&origins))
                     .ok_or_else(|| err(expr.span(), "クロージャの保存上限です"))?;
                 v.mutable = false;
-                captured.push((n, v));
+                captured.push((n, v, origins));
             }
         }
         self.clear_binding(&name, pat.span())?;
@@ -263,7 +268,8 @@ impl Machine<'_> {
                 return Err(err(s, "引数名が重複しています"));
             }
         }
-        for (name, v) in &closure.captured {
+        for (name, v, origins) in &closure.captured {
+            self.pending = origins.clone();
             available = available
                 .checked_sub(calls::cost(&v.value))
                 .ok_or_else(|| err(s, "引数の記録上限です"))?;

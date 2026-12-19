@@ -166,6 +166,9 @@ impl Machine<'_> {
                         .as_ref()
                         .filter(|i| i.diverge.is_none())
                         .ok_or_else(|| err(s, "未対応: let には初期値を指定してください"))?;
+                    if self.move_entry(&l.pat, &init.expr, s)? {
+                        continue;
+                    }
                     if let Expr::MethodCall(m) = &*init.expr {
                         if m.method == "unwrap" && m.args.is_empty() {
                             if let Some(item) = self.mutable_entry(&m.receiver)? {

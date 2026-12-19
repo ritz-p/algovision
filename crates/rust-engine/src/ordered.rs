@@ -347,6 +347,40 @@ impl Machine<'_> {
             _ => Err(err(pat.span(), "マップの要素とパターンが一致しません")),
         }
     }
+    pub(super) fn move_entry(&mut self, pat: &Pat, e: &Expr, s: Span) -> Result<bool> {
+        let Expr::Path(p) = e else { return Ok(false) };
+        let Some(id) = p.path.get_ident() else {
+            return Ok(false);
+        };
+        let source = id.to_string();
+        let Some(frame) = self.frames[self.base..]
+            .iter()
+            .rev()
+            .find(|f| f.vars.contains_key(&source))
+        else {
+            return Ok(false);
+        };
+        let Some(entry) = frame.entries.get(&source).cloned() else {
+            return Ok(false);
+        };
+        if matches!(pat, Pat::Wild(_)) {
+            return Ok(true);
+        }
+        let scope = frame.id;
+        let (name, _) = binding(pat)?;
+        let value = self.variable(&source, s)?.clone();
+        self.note(&source, None);
+        self.pending.moved = Some((source.clone(), scope));
+        self.frames[self.base..]
+            .iter_mut()
+            .find(|f| f.id == scope)
+            .unwrap()
+            .moved
+            .insert(source);
+        self.bind_local(name.clone(), value, s)?;
+        self.frames.last_mut().unwrap().entries.insert(name, entry);
+        Ok(true)
+    }
     pub(super) fn update_entry(&mut self, n: &str, s: Span) -> Result<()> {
         let Some((name, key, owner)) = self.frames[self.base..]
             .iter()

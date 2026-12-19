@@ -163,6 +163,17 @@ impl Machine<'_> {
                         .as_ref()
                         .filter(|i| i.diverge.is_none())
                         .ok_or_else(|| err(s, "未対応: let には初期値を指定してください"))?;
+                    if matches!(l.pat, Pat::Wild(_)) {
+                        self.initializer(&init.expr)?;
+                        continue;
+                    }
+                    if matches!(&*init.expr,Expr::MethodCall(m) if m.method=="windows") {
+                        if let Some(w) = self.window_source(&init.expr)? {
+                            let (name, _) = binding(&l.pat)?;
+                            self.frames.last_mut().unwrap().windows.insert(name, w);
+                            continue;
+                        }
+                    }
                     if let Pat::TupleStruct(t) = &l.pat {
                         if t.path.is_ident("__av_vec_fields") {
                             let Expr::Tuple(values) = &*init.expr else {
@@ -683,6 +694,7 @@ impl Machine<'_> {
                         | Shape::Chars
                         | Shape::CharOption
                         | Shape::RefOption
+                        | Shape::RefVacant(_)
                         | Shape::RefTupleOption(_)
                         | Shape::TupleOption(_)
                         | Shape::TupleVec(_)
@@ -752,14 +764,16 @@ impl Machine<'_> {
                     return Err(err(s, "Option の要素型が異なります"));
                 }
             }
-            if var.shape == Shape::RefOption {
-                if !(rhs_shape == Shape::RefOption
+            if matches!(var.shape, Shape::RefOption | Shape::RefVacant(_)) {
+                if !(matches!(rhs_shape, Shape::RefOption | Shape::RefVacant(_))
                     || matches!(value, Value::Optional(None)) && rhs_shape == Shape::Plain)
                 {
                     return Err(err(s, "参照を含む Option が必要です"));
                 }
-            } else if matches!(var.value, Value::Optional(None)) && rhs_shape == Shape::RefOption {
-                var.shape = Shape::RefOption;
+            } else if matches!(var.value, Value::Optional(None))
+                && matches!(rhs_shape, Shape::RefOption | Shape::RefVacant(_))
+            {
+                var.shape = rhs_shape.clone();
             }
             if matches!(var.shape, Shape::TupleOption(_) | Shape::RefTupleOption(_)) {
                 if !(matches!(value, Value::Optional(None)) && rhs_shape == Shape::Plain
@@ -772,12 +786,48 @@ impl Machine<'_> {
             {
                 var.shape = rhs_shape.clone();
             }
+            // Some(&T) is a tagged composite while None uses the scalar option
+            // representation. Keep a default for T even for an explicit None.
+            let mut ref_option = false;
+            if matches!(var.shape, Shape::RefOption | Shape::RefVacant(_)) {
+                let payload = |v: &Value, kind: &Shape| -> Option<Box<Value>> {
+                    if let Shape::RefVacant(default) = kind {
+                        return Some(default.clone());
+                    }
+                    if matches!(v,Value::Composite(c) if c.form==Form::Some) {
+                        if let Shape::Vacant(default) = composite::vacant_shape(v, kind) {
+                            return Some(default);
+                        }
+                    }
+                    None
+                };
+                let prev = payload(&var.value, &var.shape);
+                let next = payload(&value, &rhs_shape);
+                if matches!((&prev,&next),(Some(a),Some(b)) if !composite::same_kind(a,b)) {
+                    return Err(err(s, "Option の要素型が異なります"));
+                }
+                if let Some(default) = next.or(prev) {
+                    if matches!(value, Value::Optional(Some(_)))
+                        || matches!(var.value, Value::Optional(Some(_)))
+                    {
+                        return Err(err(s, "Option の要素型が異なります"));
+                    }
+                    ref_option = true;
+                    var.shape = if matches!(value, Value::Optional(None)) {
+                        Shape::RefVacant(default)
+                    } else {
+                        Shape::RefOption
+                    };
+                }
+            }
             let tuple_option = matches!(
                 (&var.value, &value),
                 (Value::SomeTuple(_), Value::Optional(None))
                     | (Value::Optional(None), Value::SomeTuple(_))
             );
-            if !tuple_option && std::mem::discriminant(&var.value) != std::mem::discriminant(&value)
+            if !tuple_option
+                && !ref_option
+                && std::mem::discriminant(&var.value) != std::mem::discriminant(&value)
             {
                 return Err(err(s, "代入する値の型が異なります"));
             }
@@ -811,7 +861,7 @@ impl Machine<'_> {
         }
     }
     fn method(&mut self, m: &syn::ExprMethodCall) -> Result<()> {
-        if self.composite_method(m)?.is_some() {
+        if self.window_method(m)?.is_some() || self.composite_method(m)?.is_some() {
             return Ok(());
         }
         if let Some(call) = self.record_call(m) {

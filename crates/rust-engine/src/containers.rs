@@ -28,6 +28,7 @@ pub(super) enum Shape {
     RefItems,
     DoubleRef,
     RefOption,
+    RefVacant(Box<Value>),
     OrderedMap,
     OrderedSet(usize),
     EmptyDeque,
@@ -49,7 +50,7 @@ impl Shape {
     pub(super) fn borrowed_option(&self) -> bool {
         matches!(
             self,
-            Self::RefOption | Self::RefCharOption | Self::RefBoolOption
+            Self::RefOption | Self::RefVacant(_) | Self::RefCharOption | Self::RefBoolOption
         )
     }
     pub(super) fn character_payload(borrowed: bool) -> Self {

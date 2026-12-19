@@ -335,12 +335,15 @@ impl Machine<'_> {
         self.push_shaped_item(p, value, shape)
     }
     pub(super) fn push_shaped_item(&mut self, p: &Pat, value: Value, shape: Shape) -> Result<()> {
-        let (name, mutable) = value_arg(p)?;
         self.sequence += 1;
         self.frames.push(Frame {
             id: self.sequence,
             ..Default::default()
         });
+        if matches!(p, Pat::Wild(_)) {
+            return Ok(());
+        }
+        let (name, mutable) = value_arg(p)?;
         self.declare(
             name,
             Variable {
@@ -508,7 +511,6 @@ impl Machine<'_> {
         shape: Option<&mut Shape>,
     ) -> Result<Value> {
         let s = m.span();
-        let mut acc = None;
         let combine = if m.method == "fold" || m.method == "reduce" {
             let fold = m.method == "fold";
             if m.args.len() != 1 + usize::from(fold) {
@@ -520,9 +522,6 @@ impl Machine<'_> {
             if c.inputs.len() != 2 || c.asyncness.is_some() {
                 return Err(err(s, "畳み込みには引数2個が必要です"));
             }
-            if fold {
-                acc = Some(self.integer(&m.args[0])?);
-            }
             Some(c)
         } else {
             None
@@ -531,6 +530,7 @@ impl Machine<'_> {
             return Err(err(s, "終端操作の引数が不正です"));
         }
         let mut stages = vec![];
+        let mut counts = vec![];
         let mut source = &*m.receiver;
         let mut flat = None;
         if let Expr::MethodCall(stage) = source {
@@ -556,18 +556,8 @@ impl Machine<'_> {
                 }
                 if matches!(inner,Expr::MethodCall(c) if matches!(c.method.to_string().as_str(),"map"|"filter"|"filter_map"|"take_while"|"skip_while"))
                 {
-                    let Expr::Lit(lit) = &stage.args[0] else {
-                        return Err(err(s, "回数には整数リテラルが必要です"));
-                    };
-                    let syn::Lit::Int(k) = &lit.lit else {
-                        return Err(err(s, "回数には整数が必要です"));
-                    };
-                    stages.push((
-                        stage.method.to_string(),
-                        None,
-                        false,
-                        k.base10_parse::<usize>().map_err(syntax)?,
-                    ));
+                    counts.push((stages.len(), &stage.args[0]));
+                    stages.push((stage.method.to_string(), None, false, 0));
                     source = &stage.receiver;
                     continue;
                 }
@@ -656,6 +646,15 @@ impl Machine<'_> {
             }
             row_cells = it.row_cells;
             (it.name, it.indices, it.borrowed)
+        };
+        for (index, arg) in counts.into_iter().rev() {
+            stages[index].3 = self.index(arg)?;
+        }
+        // A method receiver (including its adapter arguments) precedes the fold seed.
+        let mut acc = if m.method == "fold" {
+            Some(self.integer(&m.args[0])?)
+        } else {
+            None
         };
         let ordinary = pairs.is_none() && !flatten_rows;
         let compound = ordinary && self.is_composite(&name, s);

@@ -405,6 +405,9 @@ impl Machine<'_> {
             if let Some(call) = self.record_call(m) {
                 return self.call_value(&call, shape);
             }
+            if let Some(value) = self.scalar_method(m, hint, shape.as_deref_mut())? {
+                return Ok(value);
+            }
             if let Some(value) = self.range_method(m, hint, shape.as_deref_mut())? {
                 return Ok(value);
             }
@@ -1034,7 +1037,7 @@ impl Machine<'_> {
                         | "err"
                         | "unwrap_err"
                 ) && !(m.method == "unwrap"
-                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"unwrap"|"unwrap_or"|"unwrap_or_default"|"clone"|"nth"|"to_digit"|"map"|"map_err"|"and_then"|"find"|"reduce"|"ok"|"ok_or"|"err"|"min"|"max"|"first"|"last"|"next"|"next_back"|"first_key_value"|"last_key_value"|"binary_search"|"binary_search_by"|"binary_search_by_key"))) =>
+                    && matches!(&*m.receiver, Expr::MethodCall(inner) if !matches!(inner.method.to_string().as_str(),"checked_pow"|"unwrap"|"unwrap_or"|"unwrap_or_default"|"clone"|"nth"|"to_digit"|"map"|"map_err"|"and_then"|"find"|"reduce"|"ok"|"ok_or"|"err"|"min"|"max"|"first"|"last"|"next"|"next_back"|"first_key_value"|"last_key_value"|"binary_search"|"binary_search_by"|"binary_search_by_key"))) =>
             {
                 let value = self.variant_method(m, shape.as_deref_mut())?;
                 if let (Value::Array(row), Some(out)) = (&value, shape) {
@@ -1311,9 +1314,17 @@ impl Machine<'_> {
                 }
                 Ok(value)
             }
+            Expr::MethodCall(m) => Err(err(
+                m.method.span(),
+                format!(
+                    "未対応のメソッドまたは引数です: .{}()（引数 {} 個）",
+                    m.method,
+                    m.args.len()
+                ),
+            )),
             _ => Err(err(
                 s,
-                "未対応の式です。整数・bool・配列・len() などを使用してください",
+                "未対応の式です。式を小さな代入に分けて確認してください",
             )),
         }
     }

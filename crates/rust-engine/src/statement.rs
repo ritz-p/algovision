@@ -228,7 +228,22 @@ impl Machine<'_> {
                         self.bind_local(name.clone(), variable, s)?;
                         self.frames.last_mut().unwrap().shared_slices.insert(name);
                     } else {
-                        self.bind_local(name, variable, s)?;
+                        let ty = if let Pat::Type(t) = &l.pat {
+                            stdio::type_name(&t.ty)
+                                .as_deref()
+                                .and_then(scalars::IntType::named)
+                        } else {
+                            None
+                        }
+                        .or_else(|| self.number_type(&init.expr));
+                        self.bind_local(name.clone(), variable, s)?;
+                        if let Some(kind) = ty {
+                            self.frames
+                                .last_mut()
+                                .unwrap()
+                                .integer_types
+                                .insert(name, kind);
+                        }
                     }
                 }
                 Stmt::Expr(e, semi) => {
@@ -1072,15 +1087,27 @@ impl Machine<'_> {
                     .ok_or_else(|| err(m.span(), "書式文字列の波括弧が対応していません"))?;
                 rest = suffix;
                 let (key, spec) = field.split_once(':').unwrap_or((field, ""));
+                let (spec, radix) = if let Some(prefix) = spec.strip_suffix('b') {
+                    (prefix, 2)
+                } else if let Some(prefix) = spec.strip_suffix('o') {
+                    (prefix, 8)
+                } else {
+                    (spec, 10)
+                };
+                let (spec, align) = if let Some(w) = spec.strip_prefix("0>") {
+                    (w, true)
+                } else {
+                    (spec, false)
+                };
                 let width = match spec {
-                    "" | "?" => 0,
-                    _ if spec.starts_with('.') => 0,
-                    _ if spec.starts_with('0') => spec
+                    "" | "?" if !align => 0,
+                    _ if spec.starts_with('.') && radix == 10 && !align => 0,
+                    _ if spec.starts_with('0') || align => spec
                         .parse::<usize>()
                         .ok()
                         .filter(|n| *n <= 1024)
                         .ok_or_else(|| err(m.span(), "ゼロ埋めの幅は 1024 以下です"))?,
-                    _ => return Err(err(m.span(), "未対応の書式です")),
+                    _ => return Err(err(m.span(), format!("未対応の書式です: {field}"))),
                 };
                 let captured;
                 let arg = if key.is_empty() {
@@ -1102,13 +1129,34 @@ impl Machine<'_> {
                     &captured
                 };
                 let (value, shape) = self.eval_shaped(arg)?;
-                text.push_str(&match value {
+                if radix != 10 && !matches!(value, Value::Int(_)) {
+                    return Err(err(arg.span(), "基数指定には整数が必要です"));
+                }
+                let digits = if align { 0 } else { width };
+                let rendered = match value {
                     Value::Composite(c) => c.display(),
                     Value::Text(t) if spec == "?" => format!("{t:?}"),
                     Value::Character(c) if spec == "?" => format!("{c:?}"),
                     Value::Text(t) => t,
                     Value::Character(c) => c.to_string(),
-                    Value::Int(i) => format!("{i:0width$}"),
+                    Value::Int(i) if radix != 10 => {
+                        let n = self.number_type(arg).map_or_else(
+                            || {
+                                if i < 0 {
+                                    (i as i32 as u32) as u128
+                                } else {
+                                    i as u128
+                                }
+                            },
+                            |ty| ty.mask(i),
+                        );
+                        if radix == 2 {
+                            format!("{n:0digits$b}")
+                        } else {
+                            format!("{n:0digits$o}")
+                        }
+                    }
+                    Value::Int(i) => format!("{i:0digits$}"),
                     Value::Float(x) => {
                         if let Some(p) = spec.strip_prefix('.') {
                             let digits = p
@@ -1220,7 +1268,12 @@ impl Machine<'_> {
                     Value::Matrix { data, cols } => {
                         format!("{:?}", data.chunks(cols).collect::<Vec<_>>())
                     }
-                });
+                };
+                if align {
+                    text.push_str(&format!("{rendered:0>width$}"));
+                } else {
+                    text.push_str(&rendered);
+                }
                 if text.len() > limit {
                     return Err(err(m.span(), "出力が長すぎます"));
                 }

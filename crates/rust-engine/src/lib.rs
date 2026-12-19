@@ -54,6 +54,7 @@ const MIN_INT: i128 = i64::MIN as i128;
 mod btree;
 mod builtins;
 mod numeric;
+mod scalars;
 type Result<T> = std::result::Result<T, Diagnostic>;
 fn location(s: Span) -> Location {
     Location {
@@ -112,6 +113,7 @@ struct Variable {
 }
 #[derive(Default)]
 struct Frame {
+    integer_types: HashMap<String, scalars::IntType>,
     id: usize,
     moved: std::collections::HashSet<String>,
     reference_params: std::collections::HashSet<String>,
@@ -426,6 +428,7 @@ impl Machine<'_> {
                         .entry(n.clone())
                         .or_insert((old.value, old.shape, last));
                 }
+                frame.integer_types.remove(&n);
                 frame.shared_slices.remove(&n);
                 frame.moved.remove(&n);
                 frame.loans.remove(&n);

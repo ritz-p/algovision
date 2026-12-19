@@ -1,0 +1,213 @@
+use super::*;
+
+#[derive(Clone, Copy)]
+pub(super) struct IntType {
+    bits: u32,
+    signed: bool,
+}
+impl IntType {
+    pub(super) fn named(name: &str) -> Option<Self> {
+        let (bits, signed) = match name {
+            "usize" | "u64" | "Usize1" => (64, false),
+            "isize" | "i64" => (64, true),
+            "u8" => (8, false),
+            "i8" => (8, true),
+            "u16" => (16, false),
+            "i16" => (16, true),
+            "u32" => (32, false),
+            "i32" => (32, true),
+            "i128" => (128, true),
+            "u128" => (128, false),
+            _ => return None,
+        };
+        Some(Self { bits, signed })
+    }
+    fn limits(self) -> (i128, i128) {
+        if self.bits == 128 {
+            return (if self.signed { i128::MIN } else { 0 }, i128::MAX);
+        }
+        let end = 1i128 << (self.bits - u32::from(self.signed));
+        (if self.signed { -end } else { 0 }, end - 1)
+    }
+    pub(super) fn mask(self, v: i128) -> u128 {
+        (v as u128) & (u128::MAX >> (128 - self.bits))
+    }
+}
+
+impl Machine<'_> {
+    pub(super) fn number_type(&self, e: &Expr) -> Option<IntType> {
+        match e {
+            Expr::Path(p) => {
+                if let Some(id) = p.path.get_ident() {
+                    let name = id.to_string();
+                    self.frames[self.base..]
+                        .iter()
+                        .rev()
+                        .find(|f| f.vars.contains_key(&name))?
+                        .integer_types
+                        .get(&name)
+                        .copied()
+                } else {
+                    IntType::named(&p.path.segments.iter().rev().nth(1)?.ident.to_string())
+                }
+            }
+            Expr::Lit(l) => match &l.lit {
+                syn::Lit::Int(i) => IntType::named(i.suffix()),
+                _ => None,
+            },
+            Expr::Cast(c) => IntType::named(&stdio::type_name(&c.ty)?),
+            Expr::Index(i) => self.number_type(&i.expr),
+            Expr::Paren(p) => self.number_type(&p.expr),
+            Expr::Unary(u) => self.number_type(&u.expr),
+            Expr::Binary(b) => self
+                .number_type(&b.left)
+                .or_else(|| self.number_type(&b.right)),
+            Expr::MethodCall(m) => match m.method.to_string().as_str() {
+                "len" => IntType::named("usize"),
+                "count_ones" => IntType::named("u32"),
+                "saturating_sub" | "saturating_add" | "saturating_mul" | "checked_pow"
+                | "unwrap" | "unwrap_or" => self.number_type(&m.receiver),
+                "parse" => IntType::named(&stdio::generic(m)?),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    fn text_argument(&mut self, e: &Expr, allow_char: bool) -> Result<String> {
+        let e = match e {
+            Expr::Reference(r) if r.mutability.is_none() => &*r.expr,
+            _ => e,
+        };
+        match self.eval(e)? {
+            Value::Text(t) => Ok(t),
+            Value::Character(c) if allow_char => Ok(c.to_string()),
+            _ => Err(err(e.span(), "文字列が必要です")),
+        }
+    }
+    pub(super) fn scalar_method(
+        &mut self,
+        m: &syn::ExprMethodCall,
+        hint: Option<&str>,
+        shape: Option<&mut Shape>,
+    ) -> Result<Option<Value>> {
+        let s = m.span();
+        let name = m.method.to_string();
+        let op = name.as_str();
+        let recv = &*m.receiver;
+        let case_method = matches!(
+            op,
+            "is_uppercase"
+                | "is_lowercase"
+                | "is_ascii_lowercase"
+                | "is_ascii_uppercase"
+                | "to_ascii_lowercase"
+                | "to_ascii_uppercase"
+                | "to_uppercase"
+                | "to_lowercase"
+        );
+        let arithmetic = matches!(
+            op,
+            "saturating_sub"
+                | "saturating_add"
+                | "saturating_mul"
+                | "checked_pow"
+                | "div_euclid"
+                | "rem_euclid"
+        );
+        let v = match (op, m.args.len()) {
+            ("as_str", 0) => Value::Text(self.text_argument(recv, false)?),
+            ("replace", 2) => {
+                let text = self.text_argument(recv, false)?;
+                let from = self.text_argument(&m.args[0], true)?;
+                let to = self.text_argument(&m.args[1], false)?;
+                let n = text.matches(&from).count();
+                let size = (text.len() - n * from.len()).saturating_add(n.saturating_mul(to.len()));
+                if size > if self.profile.is_some() { 1024 * 1024 } else { MAX_STDIN } {
+                    return Err(err(s, "置換後の文字列が長すぎます"));
+                }
+                Value::Text(text.replace(&from, &to))
+            }
+            ("next", 0) if matches!(recv,Expr::MethodCall(c) if c.args.is_empty()&&(c.method=="to_lowercase"||c.method=="to_uppercase")) => {
+                let Expr::MethodCall(c) = recv else { unreachable!() };
+                let Value::Character(ch) = self.eval(&c.receiver)? else {
+                    return Err(err(s, "文字が必要です"));
+                };
+                let first = if c.method == "to_lowercase" {
+                    ch.to_lowercase().next()
+                } else {
+                    ch.to_uppercase().next()
+                };
+                if let Some(dest) = shape {
+                    *dest = Shape::CharOption;
+                }
+                Value::Optional(first.map(|ch| ch as i128))
+            }
+            (_, 0) if case_method => match (op, self.eval(recv)?) {
+                ("is_lowercase", Value::Character(c)) => Value::Bool(c.is_lowercase()),
+                ("is_uppercase", Value::Character(c)) => Value::Bool(c.is_uppercase()),
+                ("is_ascii_lowercase", Value::Character(c)) => Value::Bool(c.is_ascii_lowercase()),
+                ("is_ascii_uppercase", Value::Character(c)) => Value::Bool(c.is_ascii_uppercase()),
+                ("to_ascii_lowercase", Value::Character(c)) => Value::Character(c.to_ascii_lowercase()),
+                ("to_ascii_uppercase", Value::Character(c)) => Value::Character(c.to_ascii_uppercase()),
+                ("to_ascii_lowercase", Value::Text(t)) => Value::Text(t.to_ascii_lowercase()),
+                ("to_ascii_uppercase", Value::Text(t)) => Value::Text(t.to_ascii_uppercase()),
+                ("to_lowercase", Value::Text(t)) => self.checked_text(t.to_lowercase(), s)?,
+                ("to_uppercase", Value::Text(t)) => self.checked_text(t.to_uppercase(), s)?,
+                _ => return Err(err(s, format!("{op} の対象を確認してください。文字の Unicode 変換には .next() を指定してください"))),
+            },
+            ("parse", 0) => {
+                let t = stdio::generic(m);
+                let Some(ty) = IntType::named(t.as_deref().or(hint).unwrap_or("i64")) else {
+                    return Err(err(s, "parse の整数型を指定してください"));
+                };
+                let text = self.text_value(recv)?;
+                let (lo, hi) = ty.limits();
+                let value = text.parse::<i128>().ok().filter(|x| (lo..=hi).contains(x) && (ty.signed || !text.starts_with('-')));
+                if value.is_some_and(|v| !(MIN_INT..=MAX_INT).contains(&v)) {
+                    return Err(err(s, "整数の実行範囲を超えました"));
+                }
+                Value::Outcome(value.ok_or(0))
+            }
+            (_, n) if (n == 0 && matches!(op, "count_ones" | "is_negative" | "is_positive")) || (n == 1 && arithmetic) => {
+                let x = self.integer(recv)?;
+                let ty = self
+                    .number_type(recv)
+                    .or_else(|| hint.and_then(IntType::named))
+                    .unwrap_or(IntType { bits: 64, signed: x < 0 });
+                let (lo, hi) = ty.limits();
+                if !(lo..=hi).contains(&x) {
+                    return Err(err(s, "整数型の範囲外です"));
+                }
+                let y = if m.args.is_empty() { 0 } else { self.integer(&m.args[0])? };
+                if op != "checked_pow" && !(lo..=hi).contains(&y) {
+                    return Err(err(s, "整数型の範囲外です"));
+                }
+                let n = match op {
+                    "is_negative" => return Ok(Some(Value::Bool(x < 0))),
+                    "is_positive" => return Ok(Some(Value::Bool(x > 0))),
+                    "count_ones" => i128::from(ty.mask(x).count_ones()),
+                    "saturating_sub" => x.saturating_sub(y).clamp(lo, hi),
+                    "saturating_add" => x.saturating_add(y).clamp(lo, hi),
+                    "saturating_mul" => x.saturating_mul(y).clamp(lo, hi),
+                    "checked_pow" => {
+                        let pow = u32::try_from(y).map_err(|_| err(s, "指数は u32 が必要です"))?;
+                        let result = x.checked_pow(pow).filter(|n| (lo..=hi).contains(n));
+                        if result.is_some_and(|v| !(MIN_INT..=MAX_INT).contains(&v)) {
+                            return Err(err(s, "整数の実行範囲を超えました"));
+                        }
+                        return Ok(Some(Value::Optional(result)));
+                    }
+                    "div_euclid" | "rem_euclid" if y == 0 => return Err(err(s, "0 で除算できません")),
+                    "div_euclid" => x.div_euclid(y),
+                    _ => x.rem_euclid(y),
+                };
+                if !(MIN_INT..=MAX_INT).contains(&n) || !(lo..=hi).contains(&n) {
+                    return Err(err(s, "整数の範囲超過です"));
+                }
+                Value::Int(n)
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(v))
+    }
+}

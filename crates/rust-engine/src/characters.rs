@@ -72,7 +72,7 @@ impl Machine<'_> {
         };
         Ok(string)
     }
-    fn checked_text(&self, text: String, s: Span) -> Result<Value> {
+    pub(super) fn checked_text(&self, text: String, s: Span) -> Result<Value> {
         let limit = if self.profile.is_some() {
             1024 * 1024
         } else {

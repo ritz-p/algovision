@@ -523,6 +523,16 @@ impl Machine<'_> {
                 return Err(err(s, "引数が不正です"));
             };
             let (name, mutable) = binding(&p.pat)?;
+            let declared = match &*p.ty {
+                Type::Reference(r) => &*r.elem,
+                other => other,
+            };
+            if let Some(ty) = stdio::type_name(declared)
+                .as_deref()
+                .and_then(scalars::IntType::named)
+            {
+                frame.integer_types.insert(name.clone(), ty);
+            }
             let mut borrow = None;
             let (value, mutable, fixed, shape) = if let Type::Reference(t) = &*p.ty {
                 frame.reference_params.insert(name.clone());

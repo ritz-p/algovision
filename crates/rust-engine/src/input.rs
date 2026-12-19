@@ -229,7 +229,7 @@ impl Machine<'_> {
             })?;
             let name = f.name.to_string();
             self.bind_local(
-                name,
+                name.clone(),
                 Variable {
                     value,
                     shape,
@@ -238,6 +238,16 @@ impl Machine<'_> {
                 },
                 s,
             )?;
+            if let Some(kind) = stdio::type_name(ty)
+                .as_deref()
+                .and_then(scalars::IntType::named)
+            {
+                self.frames
+                    .last_mut()
+                    .unwrap()
+                    .integer_types
+                    .insert(name, kind);
+            }
         }
         Ok(())
     }

@@ -1,0 +1,84 @@
+use algovision_trace::Action;
+use rust_engine::{execute, run_profile};
+
+fn check(src: &str, expected: &str) {
+    let events = execute(src).unwrap_or_else(|e| panic!("{:?}", e));
+    let output: String = events
+        .iter()
+        .filter_map(|e| match &e.action {
+            Action::Output { text } => Some(format!("{text}\n")),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(output, expected);
+    assert_eq!(
+        run_profile(src, "", Default::default()).unwrap().output,
+        expected
+    );
+}
+
+#[test]
+fn strings_and_chars() {
+    check(
+        r#"fn main(){
+ let c='Ä';let a=c.is_uppercase();let b='a'.to_ascii_uppercase();
+ let d=c.to_lowercase().next().unwrap();let t="nana".replace("na","nya");
+ let s=match t.as_str() {"x"|"nyanya"=>1,_=>0};
+ println!("{a} {b} {d} {t} {s}");
+ }"#,
+        "true A ä nyanya 1\n",
+    );
+}
+#[test]
+fn integer_widths() {
+    check(
+        r#"fn main(){
+ let n=2usize;let b:i8=-1;let a=3u8;
+ let p=a.checked_pow(6).unwrap_or(7);
+ println!("{} {} {p} {} {} {}",n.saturating_sub(4),b.count_ones(),2u32.checked_pow(4).unwrap(),255u8.saturating_add(1),3i32.saturating_sub(5));
+ }"#,
+        "0 8 7 16 255 -2\n",
+    );
+}
+#[test]
+fn formatting_and_parse() {
+    check(
+        r#"fn main(){
+ let v="255".parse::<u8>();let bad="256".parse::<u8>();
+ let n=if let Ok(x)=v {x}else{0};
+ let f=format!("{n:08b} {n:o} {:0>3} {:0>4} {:04}",7,"b",-2);
+ println!("{f} {}",bad.is_err());
+ }"#,
+        "11111111 377 007 000b -002 true\n",
+    );
+}
+#[test]
+fn diagnostic_and_limits() {
+    assert!(execute("fn main(){let x=7.unknown();}")
+        .unwrap_err()
+        .message
+        .contains("unknown"));
+    assert!(execute("fn main(){let x=format!(\"{:01025b}\",1);}").is_err());
+}
+
+// Compile the same expressions with rustc as an independent reference.
+#[test]
+fn compare_native_scalar_results() {
+    macro_rules! same {
+        ($expr:expr) => {{
+            let source = concat!("fn main(){println!(\"{}\",", stringify!($expr), ");}");
+            check(source, &format!("{}\n", $expr));
+        }};
+    }
+    same!(2usize.saturating_sub(3));
+    same!(3i8.saturating_sub(5));
+    same!((-1i16).count_ones());
+    same!('猫'.is_uppercase());
+    same!("banana".replace("na", "nya"));
+    same!(format!("{:03b}", 5));
+    same!(format!("{:o}", 9));
+    same!(format!("{:0>3}", 7));
+    same!(format!("{:b}", -2i8));
+    same!("123".parse::<usize>().unwrap());
+    same!(3u8.checked_pow(6).unwrap_or(9));
+}

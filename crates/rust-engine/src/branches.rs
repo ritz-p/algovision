@@ -316,6 +316,22 @@ impl Machine<'_> {
                 (p @ (Pat::Lit(_) | Pat::Range(_) | Pat::Or(_)), Value::Character(ch)) => {
                     self.scalar_pattern(p, *ch as i128, true)?
                 }
+                (p @ Pat::Ident(_), v @ Value::Text(_)) => {
+                    self.payload_matches(p, v, false, &mut composite_bind)?
+                }
+                (Pat::Or(o), Value::Text(t)) => {
+                    let mut found = false;
+                    for p in &o.cases {
+                        let Pat::Lit(l) = p else {
+                            return Err(err(p.span(), "文字列リテラルが必要です"));
+                        };
+                        let syn::Lit::Str(v) = &l.lit else {
+                            return Err(err(p.span(), "文字列が必要です"));
+                        };
+                        found |= v.value() == *t;
+                    }
+                    found
+                }
                 (Pat::Lit(l), _) => self.eval(&Expr::Lit(l.clone()))? == subject,
                 (Pat::Ident(id), Value::SomeTuple(_)) if id.ident == "None" => false,
                 (Pat::TupleStruct(t), Value::SomeTuple(row))

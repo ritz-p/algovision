@@ -33,10 +33,10 @@
 |---|---|
 |参照引数|整数、bool、char、String、&str、整数・文字・真偽値の Vec とスライス、整数タプル、下記のコレクション。例は fn inc(x: &mut i32) { *x += 1; }、fn update(a: &mut [i32]) { a[0] += 1; }。呼び出し時は &変数、&mut 変数 を明示。受け取った参照引数はその名前で次の関数へ渡せる。スライスは長さ固定。可変参照を含む同じ変数の重複指定を拒否。呼び出し中は引数の値を記録し、復帰時に変更分を呼び出し元に反映|
 |構造体|トップレベルで struct Visit { id: i32, count: i32 } のように 1 ～ 64 個の名前付き整数フィールドを宣言。let mut item = Visit { id: 1, count: 0 }; item.count += 1; のように初期化・読み書きする。構造体型を通常の関数に値渡しする操作は対象外|
-|HashMap|let mut m = HashMap::new(); で整数キーと整数値の表を作成。最大 512 組。m.insert(k,v);、m[&k]、*m.get(&k).unwrap()、m.contains_key(&k)、m.remove(&k);、m.remove(&k).unwrap()、len、is_empty。履歴にはキーと値の順に交互に格納|
-|VecDeque|let mut q = VecDeque::new(); で作成。整数 1,024 個または2～4 要素の整数タプルを合計 1,024 セルまで。push_front、push_back、pop_front、pop_back、front、back、len、is_empty、添字アクセス。取り出した値を使うときは q.pop_front().unwrap() または while let Some(x) = q.pop_front() { … }。pop_back も同様。空の取り出しに unwrap を使うと診断を表示|
+|HashMap|let mut m = HashMap::new(); で整数キーと整数値の表を作成。最大 4,096 組。m.insert(k,v);、m[&k]、*m.get(&k).unwrap()、m.contains_key(&k)、m.remove(&k);、m.remove(&k).unwrap()、len、is_empty。履歴にはキーと値の順に交互に格納|
+|VecDeque|let mut q = VecDeque::new(); で作成。整数 8,192 個または2～4 要素の整数タプルを合計 8,192 セルまで。push_front、push_back、pop_front、pop_back、front、back、len、is_empty、添字アクセス。取り出した値を使うときは q.pop_front().unwrap() または while let Some(x) = q.pop_front() { … }。pop_back も同様。空の取り出しに unwrap を使うと診断を表示|
 |BinaryHeap|整数の最大ヒープ。BinaryHeap::new()、push、pop、pop().unwrap()、*h.peek().unwrap()、while let Some(x) = h.pop()、len、is_empty。空の unwrap は診断。内部のヒープ配列を木で描画|
-|HashSet|整数の集合。HashSet::new()、insert(x)、remove(&x)、contains(&x)、len、is_empty。挿入と削除は変更があれば true。表示順は挿入順。ヒープと集合はそれぞれ 1,024 要素まで|
+|HashSet|整数の集合。HashSet::new()、insert(x)、remove(&x)、contains(&x)、len、is_empty。挿入と削除は変更があれば true。表示順は挿入順。ヒープと集合はそれぞれ 8,192 要素まで|
 |タプル|1 ～ 64 個の整数のローカル変数。let mut pair = (2,3)、pair.0、pair.1 += 1、let (x,y) = pair。整数タプルは引数・戻り値にも指定可能|
 |イテレータ|整数配列・Vec・VecDeque の for、&a、iter()、into_iter()、copied()、cloned()、rev()、末尾の enumerate() と (i,x) の束縛。iter().sum::<i32>()、iter().count() に対応。iter() の要素は *x で読み取れる。反復中の変更は対象外|
 |use|標準入力用の std::io、proconio::input、proconio::marker の一部。std::cmp::Reverse と std::collections の HashMap、VecDeque、BinaryHeap、HashSet。コレクションは波括弧でまとめてもよい。外部モジュールのロードは行わない|
@@ -66,8 +66,8 @@ fn main() {
 
 入力例「最小ヒープで Dijkstra」に実行可能なコードがあります。`use std::cmp::Reverse;` と `use std::collections::BinaryHeap;` を指定します。
 
-- `let mut pq = BinaryHeap::new();` の後に `pq.push(Reverse((d, u)));` で整数ペアを入れます。`while let Some(Reverse((d, u))) = pq.pop()` で距離が小さい順、同距離なら頂点番号が小さい順に取り出します。`let Reverse((d, u)) = pq.pop().unwrap();`、`len()`、`is_empty()` も使えます。通常実行では最大 512 組で、整数の最大ヒープと混在できません。
-- `let mut g = vec![vec![]; n];` に `g[u].push((to, cost));` で辺を追加し、`for &(to, cost) in &g[u]` で走査します。通常実行では 1 辺を 2 要素として合計 1,024 要素まで保持します。無向辺を両方向に登録すると 2 辺分になります。`g[u][i]` からタプルを直接取り出す操作は対象外です。
+- `let mut pq = BinaryHeap::new();` の後に `pq.push(Reverse((d, u)));` で整数ペアを入れます。`while let Some(Reverse((d, u))) = pq.pop()` で距離が小さい順、同距離なら頂点番号が小さい順に取り出します。`let Reverse((d, u)) = pq.pop().unwrap();`、`len()`、`is_empty()` も使えます。通常実行では最大 4,096 組で、整数の最大ヒープと混在できません。
+- `let mut g = vec![vec![]; n];` に `g[u].push((to, cost));` で辺を追加し、`for &(to, cost) in &g[u]` で走査します。通常実行では 1 辺を 2 要素として合計 8,192 要素まで保持します。無向辺を両方向に登録すると 2 辺分になります。`g[u][i]` からタプルを直接取り出す操作は対象外です。
 
 ### 整数ペアと集計
 
@@ -163,7 +163,7 @@ fn main() {
 
 ## 制限
 
-入力 32 KiB、識別子 80 バイト、括弧などの入れ子 32 段、配列 1,024 要素（二次元では行数 × 列数）、main を除く呼び出しの深さ 32 段、60,000 イベント。評価時はイベント発行ごとに 2 秒の上限を確認し、親プロセスは 5 秒を超える子プロセスを停止する。関数の引数・戻り値、配列の作成・全体代入、出力、依存関係の入力元と式に合計 4 MiB の記録予算（整数 1 個を 16 バイトで換算）を設ける。単一出力の置換途中にも長さ制限がある。これらはデータ量の制限であり、OS のプロセスメモリ総量を固定するものではない。
+入力 32 KiB、識別子 80 バイト、括弧などの入れ子 32 段、配列 8,192 要素（二次元では行数 × 列数）、main を除く呼び出しの深さ 32 段、60,000 イベント。評価時はイベント発行ごとに 2 秒の上限を確認し、親プロセスは 5 秒を超える子プロセスを停止する。関数の引数・戻り値、配列の作成・全体代入、出力、依存関係の入力元と式に合計 4 MiB の記録予算（整数 1 個を 16 バイトで換算）を設ける。単一出力の置換途中にも長さ制限がある。これらはデータ量の制限であり、OS のプロセスメモリ総量を固定するものではない。
 
 ## 標準入力
 
@@ -302,12 +302,12 @@ fn main() {
 ### 整数のペアと隣接リスト
 
 - 一次元の整数列では `for (i, &x) in a.iter().enumerate()` や `for (&x, &y) in a.iter().zip(&b)` を使えます。`zip` は短い列の末尾で終了します。
-- ペアを直接 `collect::<Vec<_>>()` する場合は 512 組までです。`a.iter().zip(&b).map(|(&x,&y)|x+y).collect::<Vec<_>>()` のように、最初に `map` または `filter_map` で整数に変換して後続の処理に渡すこともできます。ペアの入れ子には未対応です。
-- `let mut g = vec![vec![]; n];` または `let mut g = vec![Vec::new(); n];` で整数の隣接リストを作成できます。`g[u].push(v);` で辺を追加し、`for &v in &g[u]` や `for &v in g[u].iter()` でたどれます。無向にする場合は逆方向の辺も追加します。行数、要素数の合計ともに 1,024 までです。反復中の変更は避けてください。
+- ペアを直接 `collect::<Vec<_>>()` する場合は 4,096 組までです。`a.iter().zip(&b).map(|(&x,&y)|x+y).collect::<Vec<_>>()` のように、最初に `map` または `filter_map` で整数に変換して後続の処理に渡すこともできます。ペアの入れ子には未対応です。
+- `let mut g = vec![vec![]; n];` または `let mut g = vec![Vec::new(); n];` で整数の隣接リストを作成できます。`g[u].push(v);` で辺を追加し、`for &v in &g[u]` や `for &v in g[u].iter()` でたどれます。無向にする場合は逆方向の辺も追加します。行数、要素数の合計ともに 8,192 までです。反復中の変更は避けてください。
 
 ### 通常実行の制限と保存
 
-入力は実行前に用意し、毎回先頭から読みます。UTF-8 で 32 KiB まで、整数は既存の正確に扱える範囲、配列・行列は各変数につき合計 1,024 要素まで（文字列配列は合計 1,024 文字まで）です。浮動小数点の配列、任意のイテレータ連鎖、対話式の入力待ち、外部クレートの実行には対応していません。
+入力は実行前に用意し、毎回先頭から読みます。UTF-8 で 32 KiB まで、整数は既存の正確に扱える範囲、配列・行列は各変数につき合計 8,192 要素まで（文字列配列は合計 8,192 文字まで）です。浮動小数点の配列、任意のイテレータ連鎖、対話式の入力待ち、外部クレートの実行には対応していません。
 
 標準入力はサンプル別の下書きに含まれます。履歴 JSON にも保存されるため、共有前に内容を確認してください。標準入力を記録していない古い JSON は空入力で再検証します。
 
@@ -353,16 +353,16 @@ fn main() {
 
 ### タプル列と分岐
 
-空の Vec への push と VecDeque の両端操作は整数 2～4 個のタプルに対応します。合計 1024 セルまでで、空になっても幅は維持します。if let Some((x,y)) = q.pop_front()、Some((1,2))、while let、添字・位置フィールドと for を使用できます。異なる型を含むタプルの操作は「文字や文字列を含むコレクション」を参照してください。
+空の Vec への push と VecDeque の両端操作は整数 2～4 個のタプルに対応します。合計 8,192 セルまでで、空になっても幅は維持します。if let Some((x,y)) = q.pop_front()、Some((1,2))、while let、添字・位置フィールドと for を使用できます。異なる型を含むタプルの操作は「文字や文字列を含むコレクション」を参照してください。
 
 ### 整数コレクションと探索
 
 - 関数の引数と戻り値には、整数の `HashMap` / `BTreeMap` / `HashSet` / `BinaryHeap`、整数または整数2～4個のタプルを入れる `BTreeSet` / `VecDeque` / `Vec`、整数タプルを指定できます。型名と型引数を明記します。例は `fn visit(s: &mut BTreeSet<(usize, usize)>, p: (usize, usize)) -> bool { s.insert(p) }` です。`&` と `&mut` の引数は次の関数に転送できます。値渡しで集合・マップ・キューを渡した後も元の変数を使うときは `.clone()` で複製します。参照の戻り値、任意の深さの入れ子、任意のジェネリック型は対象外です。
-- `BTreeSet` の要素は整数または整数2～4個のタプルです。`new()`、`BTreeSet::from([(1, 3), (1, 2)])`、`insert`、`remove`、`contains`、`get`、`pop_first()`、`pop_last()`、`while let Some((x,y)) = s.pop_first()` に対応します。タプルは辞書順で比較し、反復と `range((1, 0)..)` にも使えます。通常の履歴では全フィールド合計で最大1,024個です。
+- `BTreeSet` の要素は整数または整数2～4個のタプルです。`new()`、`BTreeSet::from([(1, 3), (1, 2)])`、`insert`、`remove`、`contains`、`get`、`pop_first()`、`pop_last()`、`while let Some((x,y)) = s.pop_first()` に対応します。タプルは辞書順で比較し、反復と `range((1, 0)..)` にも使えます。通常の履歴では全フィールド合計で最大8,192個です。
 - `BTreeSet` では `for (i, x) in s.iter().enumerate() { println!("{} {}", i, *x); }` や `for (i, &(x, y)) in s.range((1, 0)..).rev().enumerate() { println!("{i} {x} {y}"); }` が使えます。範囲と順序が決まってから 0 から数えるため、逆順でも最初の要素は 0 番です。タプルは `(i, p)` で受け取り、`p.0` や `*p` で読むこともできます。
 - BTreeMap / BTreeSet はキー順に反復します。整数キーと整数値、range、keys / values、next / next_back、集合の first / last、マップの first_key_value / last_key_value に対応します。HashMap と BTreeMap で `*m.entry(k).or_insert(0) += 1` と or_default() が使えます。
 - 整数列・タプル列の sort_by_key / sort_unstable_by_key は整数、Reverse、複合キー、sort_by / sort_unstable_by は cmp と then / reverse を使った比較式に対応します。二分探索には binary_search、binary_search_by、binary_search_by_key、partition_point を使えます。
-- 整数列と有限範囲から itertools の permutations(k) / combinations(k) を for または count() で列挙できます。入力は 1024 要素までで、各候補はステップ上限に含みます。任意のイテレータ連鎖は対象外です。
+- 整数列と有限範囲から itertools の permutations(k) / combinations(k) を for または count() で列挙できます。入力は 8,192 要素までで、各候補はステップ上限に含みます。任意のイテレータ連鎖は対象外です。
 
 ### 数値
 

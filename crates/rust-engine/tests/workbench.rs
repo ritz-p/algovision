@@ -86,7 +86,7 @@ fn empty_zip_and_limits() {
         ["[]"]
     );
     assert!(execute_with_input(
-        "fn main(){let mut g=vec![vec![];1];for i in 0..1025{g[0].push(i);}}",
+        "fn main(){let mut g=vec![vec![];1];for i in 0..8193{g[0].push(i);}}",
         ""
     )
     .is_err());

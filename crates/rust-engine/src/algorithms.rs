@@ -372,7 +372,7 @@ impl Machine<'_> {
                     break;
                 }
                 if values.len() >= MAX_ARRAY {
-                    return Err(err(s, "列挙元は 1024 要素までです"));
+                    return Err(err(s, "列挙元は 8,192 要素までです"));
                 }
                 values.push(x);
             }

@@ -79,7 +79,7 @@ impl Machine<'_> {
         {
             return Err(err(
                 st.span(),
-                "同じ型の全フィールドを指定し、合計 1024 要素以内にしてください",
+                "同じ型の全フィールドを指定し、合計 8,192 要素以内にしてください",
             ));
         }
         data.resize(offset + cols, -1);

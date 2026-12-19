@@ -1,3 +1,5 @@
+import { useState, useEffect } from "react";
+import { gridWindow, useFullPlot } from "./window";
 import { editCell } from "../studio/Direct";
 import { cellText } from "../playback/types";
 import { transition } from "../explore/transition";
@@ -10,14 +12,34 @@ export function Grid({ v, info, event, mode }: ViewProps) {
   const { animate, playing, speed, history, seek } = useSession();
   const reads = recentReads(history.events, event, v.name);
   const active = highlights(event, v.name);
+  const [focus, setFocus] = useState(0);
+  const full = useFullPlot((s) => s.full);
+  const hit = active[0] ?? (maze ? info.current : undefined);
+  useEffect(() => {
+    setFocus(0);
+  }, [v.name, v.scope]);
+  useEffect(() => {
+    if (hit !== undefined && hit >= 0) setFocus(hit);
+  }, [v.name, v.scope, hit, event?.step]);
+  const {
+    indices,
+    top,
+    left,
+    bottom,
+    right,
+    height: pageRows,
+    width: pageCols,
+    paged,
+  } = gridWindow(v.value.length, cols, focus, full);
+  const visible = new Set(indices);
   const max = Math.max(0, ...v.value),
     min = Math.min(0, ...v.value);
   const path = new Set(info.path),
     queue = new Set(info.frontier);
   const w = maze ? 40 : 55,
     h = maze ? 40 : 34;
-  const width = w * cols + 36,
-    height = h * rows + 30;
+  const width = w * (right - left) + 36,
+    height = h * (bottom - top) + 30;
   if (!v.value.length) return <div className="empty">空の配列</div>;
   const write =
     mode === "grid" && event?.kind === "ArrayWrite" && event.name === v.name
@@ -37,8 +59,8 @@ export function Grid({ v, info, event, mode }: ViewProps) {
     evidence.has(i) &&
     evidence.get(i) !== choice.decision;
   const xy = (i: number) => ({
-    x: 28 + w * (i % cols) + w / 2 - 2,
-    y: 22 + h * Math.floor(i / cols) + h / 2 - 2,
+    x: 28 + w * ((i % cols) - left) + w / 2 - 2,
+    y: 22 + h * (Math.floor(i / cols) - top) + h / 2 - 2,
   });
   const cell = (i: number) =>
     "[" + Math.floor(i / cols) + "," + (i % cols) + "]";
@@ -68,24 +90,71 @@ export function Grid({ v, info, event, mode }: ViewProps) {
   }
   return (
     <>
+      {paged && (
+        <nav className="grid-pager" aria-label="行列の表示範囲">
+          <button
+            disabled={!top}
+            onClick={() => setFocus((top - pageRows) * cols + left)}
+            aria-label="前の行へ"
+          >
+            ↑
+          </button>
+          <span>
+            行 {top}–{bottom - 1} / {rows}
+          </span>
+          <button
+            disabled={bottom === rows}
+            onClick={() =>
+              setFocus(
+                bottom * cols +
+                  Math.min(left, v.value.length - 1 - bottom * cols),
+              )
+            }
+            aria-label="次の行へ"
+          >
+            ↓
+          </button>
+          <button
+            disabled={!left}
+            onClick={() => setFocus(top * cols + left - pageCols)}
+            aria-label="前の列へ"
+          >
+            ←
+          </button>
+          <span>
+            列 {left}–{right - 1} / {cols}
+          </span>
+          <button
+            disabled={right === cols || top * cols + right >= v.value.length}
+            onClick={() => setFocus(top * cols + right)}
+            aria-label="次の列へ"
+          >
+            →
+          </button>
+        </nav>
+      )}
       <div className="scene">
         <svg
           viewBox={"0 0 " + width + " " + height}
-          style={{ minWidth: cols * 27 + 25, minHeight: rows * 19 + 17 }}
+          style={{
+            minWidth: (right - left) * 27 + 25,
+            minHeight: (bottom - top) * 19 + 17,
+          }}
           role="img"
           aria-label={v.name + " " + rows + " 行 " + cols + " 列"}
         >
-          {Array.from({ length: cols }, (_, i) => (
+          {Array.from({ length: right - left }, (_, i) => (
             <text className="coord" key={i} x={28 + w * (i + 0.5)} y={14}>
-              {i}
+              {i + left}
             </text>
           ))}
-          {Array.from({ length: rows }, (_, r) => (
+          {Array.from({ length: bottom - top }, (_, r) => (
             <text className="coord" key={r} x={12} y={22 + h * (r + 0.5)}>
-              {r}
+              {r + top}
             </text>
           ))}
-          {v.value.map((n, i) => {
+          {indices.map((i) => {
+            const n = v.value[i];
             const r = Math.floor(i / cols),
               c = i % cols;
             const wall = maze && n !== 0;
@@ -151,7 +220,11 @@ export function Grid({ v, info, event, mode }: ViewProps) {
                 onDoubleClick={() => editCell(v.name, v.scope, i)}
                 style={{ cursor: "pointer" }}
                 transform={
-                  "translate(" + (28 + w * c) + " " + (22 + h * r) + ")"
+                  "translate(" +
+                  (28 + w * (c - left)) +
+                  " " +
+                  (22 + h * (r - top)) +
+                  ")"
                 }
               >
                 <title>
@@ -223,6 +296,8 @@ export function Grid({ v, info, event, mode }: ViewProps) {
           </defs>
           {links.map(([i, j], k) => {
             if (
+              !visible.has(i) ||
+              !visible.has(j) ||
               i < 0 ||
               j < 0 ||
               i >= v.value.length ||
@@ -266,6 +341,8 @@ export function Grid({ v, info, event, mode }: ViewProps) {
             info.path.slice(1).map((to, i) => {
               const from = info.path[i];
               if (
+                !visible.has(from) ||
+                !visible.has(to) ||
                 from < 0 ||
                 to < 0 ||
                 from >= v.value.length ||
@@ -275,8 +352,8 @@ export function Grid({ v, info, event, mode }: ViewProps) {
               const dx = (to % cols) - (from % cols),
                 dy = Math.floor(to / cols) - Math.floor(from / cols);
               if (Math.abs(dx) + Math.abs(dy) !== 1) return null;
-              const x = 28 + w * ((from % cols) + 0.5) - 2,
-                y = 22 + h * (Math.floor(from / cols) + 0.5) - 2;
+              const x = 28 + w * ((from % cols) - left + 0.5) - 2,
+                y = 22 + h * (Math.floor(from / cols) - top + 0.5) - 2;
               return (
                 <line
                   key={i}

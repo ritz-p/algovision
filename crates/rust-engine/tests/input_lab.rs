@@ -87,7 +87,7 @@ fn string_lists_and_jagged_chars() {
         output(src, "2 one 日本 abc 猫"),
         ["2 one 6 猫", "one", "日本", r#"["one", "日本"]"#]
     );
-    assert!(execute_with_input("fn main(){input!{s:[String;1]}}", &"a".repeat(1025)).is_err());
+    assert!(execute_with_input("fn main(){input!{s:[String;1]}}", &"a".repeat(8193)).is_err());
     assert!(execute_with_input("fn main(){input!{a:[[i32]]}}", "2 1 2 1").is_err());
 }
 #[test]

@@ -1,8 +1,15 @@
+import {
+  serializeBundle,
+  parseBundle,
+  bundleLimit,
+  type Settings,
+} from "../editor/caseBundle";
 import { importPairs, retrySets, retryIndices } from "../editor/caseFiles";
 import { useState, useRef, useEffect } from "react";
 import { cancel } from "../engine";
 import {
   savedCases,
+  savedSettings,
   saveCases,
   maxCaseInput,
   maxCaseOutput,
@@ -76,6 +83,7 @@ function CaseGroup({
       return [];
     }
   });
+  const bundle = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   function switchGroup(name: string) {
     if (name === problem || running || pending || warning || refWarning) return;
@@ -123,9 +131,10 @@ function CaseGroup({
   const revision = useRef(0);
   useEffect(() => {
     let active = true;
-    savedCases(key)
-      .then((stored) => {
+    Promise.all([savedCases(key), savedSettings(key)])
+      .then(([stored, settings]) => {
         if (active && stored?.length) setItems(stored);
+        if (active && settings && !prior) applySettings(settings);
       })
       .catch(() => {
         if (active) warn("ケースの保存領域を開けませんでした");
@@ -197,6 +206,70 @@ function CaseGroup({
         warn("保存できませんでした　" + String(e));
     } finally {
       if (version === revision.current) saving(false);
+    }
+  }
+  function applySettings(settings: Settings) {
+    setMode(settings.mode);
+    setEpsilon(settings.epsilon);
+    speed(settings.fast);
+  }
+  function exportGroup() {
+    try {
+      const json = serializeBundle(problem, items, {
+        mode: mode ?? "exact",
+        epsilon: mode === "numeric" ? epsilon : "0.000001",
+        fast: preferFast,
+      });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(
+        new Blob([json], { type: "application/json" }),
+      );
+      a.download =
+        (problem || "cases").replace(/[^\p{L}\p{N}_.-]/gu, "_") + ".cases.json";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    } catch (e) {
+      notify(String(e));
+    }
+  }
+  async function importGroup(file: File) {
+    busy(true);
+    setTask("import");
+    try {
+      if (file.size > bundleLimit) throw Error("JSON は 192 MiB までです");
+      const data = parseBundle(
+        new TextDecoder("utf-8", { fatal: true }).decode(
+          await file.arrayBuffer(),
+        ),
+      );
+      if (
+        !window.confirm(
+          (data.problem || "ファイル専用") +
+            " の " +
+            data.items.length +
+            " 件と判定設定で「" +
+            (problem || "このファイル専用") +
+            "」の " +
+            items.length +
+            " 件を置き換えますか？",
+        )
+      )
+        return;
+      await saveCases(key, data.items, data.settings);
+      setItems(data.items);
+      applySettings(data.settings);
+      setReference(false);
+      retrySets.delete(key);
+      show([]);
+      mark([]);
+      select(0);
+      plot([]);
+      warn("");
+      notify(data.items.length + " 件と比較設定を読み込みました");
+    } catch (e) {
+      notify(String(e));
+    } finally {
+      busy(false);
     }
   }
   function change(patch: Partial<TestCase>) {
@@ -472,6 +545,31 @@ function CaseGroup({
             </button>
           </div>
           <div className="judge-bar">
+            <input
+              type="file"
+              accept=".json"
+              hidden
+              ref={bundle}
+              aria-label="テストケース JSON"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (f) void importGroup(f);
+              }}
+            />
+            <button
+              disabled={running || pending || !!warning}
+              onClick={() => bundle.current?.click()}
+            >
+              JSON 読込
+            </button>
+            <button
+              disabled={running || pending || invalid}
+              title="入力・期待出力と比較設定を保存します。参照コードは含みません"
+              onClick={exportGroup}
+            >
+              JSON 保存
+            </button>
             <select
               aria-label="比較方法"
               disabled={running}

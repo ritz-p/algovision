@@ -138,3 +138,18 @@ fn empty_map_vector_promotes_on_first_push() {
         "2",
     );
 }
+
+#[test]
+fn heap_peek_pair_borrows_fields() {
+    check(
+        r#"use std::collections::BinaryHeap;use std::cmp::Reverse;fn main(){let mut h=BinaryHeap::new();h.push(Reverse((3,2)));let Reverse((a,b))=h.peek().unwrap();println!("{} {}",*a,*b);}"#,
+        "3 2",
+    );
+}
+#[test]
+fn nested_order_and_defaults() {
+    check(
+        r#"use std::collections::{BTreeMap,BTreeSet};fn main(){let mut m=BTreeMap::new();m.entry(2).or_insert(BTreeSet::new()).insert(3);m.entry(2).or_default().insert(4);let mut n=m.clone();n.entry(1).or_default().insert(5);for (&k,row) in n.range_mut(..){println!("{} {}",k,row.len());}}"#,
+        "1 12 2",
+    );
+}

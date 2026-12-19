@@ -594,7 +594,9 @@ impl Machine<'_> {
                         }
                         "clone" if matches!(&*m.receiver, Expr::Path(_)) => {
                             match &self.variable(&ident(&m.receiver)?, m.span())?.shape {
-                                kind @ (Shape::RefOption | Shape::Vacant(_)) => kind.clone(),
+                                kind @ (Shape::RefOption
+                                | Shape::NestedOrdered
+                                | Shape::Vacant(_)) => kind.clone(),
                                 _ => composite::item_kind(&value),
                             }
                         }
@@ -1614,7 +1616,7 @@ impl Machine<'_> {
                     .ok_or_else(|| err(s, "値がありません"))?;
                 if let Some(dest) = shape {
                     if let Value::Array(a) = &value {
-                        *dest = if inner.method == "get" {
+                        *dest = if inner.method == "peek" || inner.method == "get" {
                             Shape::RefTuple(a.len())
                         } else {
                             Shape::Tuple(a.len())

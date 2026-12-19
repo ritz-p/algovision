@@ -323,7 +323,10 @@ impl Machine<'_> {
                 }
                 let mut cells = std::mem::take(&mut self.pending.cells);
                 let hint = self.element_hint(&name, &call.args[1]);
-                let item = self.eval_with_hint(&call.args[1], hint.as_deref())?;
+                // The existing row and the insertion index may already have
+                // exhausted the aggregate input budget. Capture this cell separately.
+                let (item, source) =
+                    self.address_inputs(|vm| vm.eval_with_hint(&call.args[1], hint.as_deref()))?;
                 if kind == Shape::Plain && data.is_empty() {
                     let inferred = match item {
                         Value::Bool(_) => Shape::Bools,
@@ -335,7 +338,7 @@ impl Machine<'_> {
                 }
                 data.insert(j, cell(&kind, item)?);
                 if j <= cells.len() {
-                    cells.insert(j, self.pending.inputs.clone());
+                    cells.insert(j, source.inputs);
                 }
                 self.pending.cells = cells;
             }

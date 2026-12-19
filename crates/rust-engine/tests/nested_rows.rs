@@ -416,3 +416,28 @@ fn row_count_links_collection_without_reading_cells() {
             .any(|e| matches!(e.action, Action::ArrayRead { .. })));
     }
 }
+
+#[test]
+fn inserted_cell_only_depends_on_its_value() {
+    for init in ["vec![vec![0;32]]", "vec![];rows.push(vec![0;32])"] {
+        let events = execute(&format!(
+            "fn main(){{let mut rows={init};let n=99;let pos=1;rows[0].insert(pos,n);}}"
+        ))
+        .unwrap();
+        let n = events
+            .iter()
+            .find(|e| matches!(&e.action,Action::VariableDeclared{name,..} if name=="n"))
+            .unwrap();
+        let change = events
+            .iter()
+            .rev()
+            .find(|e| matches!(&e.action,Action::VariableChanged{name,..} if name=="rows"))
+            .unwrap();
+        let cells = &change.flow.as_ref().unwrap().data.cells;
+        assert_eq!(
+            cells[1].iter().map(|o| o.step).collect::<Vec<_>>(),
+            [n.step]
+        );
+        assert_eq!((cells[0][0].index, cells[2][0].index), (Some(0), Some(1)));
+    }
+}

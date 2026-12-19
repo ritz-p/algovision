@@ -114,3 +114,43 @@ it("標準入力だけの変更を再実行し、サンプル別の入力を保�
   session().load(0);
   expect(execute).toHaveBeenLastCalledWith(src, "new");
 });
+
+it("要素の停止を往復し、編集中のエラーを挟んでも同じ書き込みに戻る", async () => {
+  const program = "let mut a=vec![1];\na[0]=2;";
+  const events = [
+    { kind: "ArrayCreated", name: "a", value: [1], line: 1 },
+    { kind: "LineExecuted", line: 2 },
+    { kind: "ArrayWrite", name: "a", index: 0, value: 2, line: 2 },
+    { kind: "ExecutionFinished", line: 3 },
+  ].map((e, i) => ({ ...e, scope: 1, step: i + 1, column: 1 }));
+  execute.mockResolvedValue({ Ok: events });
+  session().edit(program);
+  await session().run(false, 0);
+  session().monitor({ name: "a", row: 0 });
+  expect(session().dataHits).toEqual([3]);
+  session().toggle();
+  session().tick();
+  session().tick();
+  expect(session().step).toBe(3);
+  expect(session().playing).toBe(false);
+  session().seek(4);
+  session().rewind();
+  session().tick();
+  expect(session().step).toBe(3);
+  expect(session().playing).toBe(false);
+  session().edit("bad");
+  execute.mockResolvedValueOnce({
+    Err: { line: 1, column: 1, message: "syntax" },
+  });
+  await session().run(true);
+  session().edit("\n" + program);
+  execute.mockResolvedValueOnce({
+    Ok: events.map((e) => ({ ...e, line: e.line + 1 })),
+  });
+  await session().run();
+  expect(session().step).toBe(3);
+  expect(session().playing).toBe(false);
+  expect(session().dataHits).toEqual([3]);
+  session().load(1);
+  expect(session().cell).toBeUndefined();
+});

@@ -189,3 +189,20 @@ fn empty_appends_and_row_permutations() {
         assert_eq!((cells[0][0].index, cells[1][0].index), (Some(1), Some(0)));
     }
 }
+
+#[test]
+fn append_rectangular_and_sort_origins() {
+    check(
+        r#"fn main(){let mut a=vec![vec![1,2]];a.push(vec![3,4]);a.push(vec![5]);println!("{} {}",a[1][1],a[2][0]);}"#,
+        "4 5",
+    );
+    let events = execute("fn main(){let mut rows=vec![vec![2],vec![1]];rows.sort();}").unwrap();
+    let change = events
+        .iter()
+        .find(|e| matches!(&e.action,Action::VariableChanged{name,..} if name=="rows"))
+        .unwrap();
+    assert_eq!(
+        change.flow.as_ref().unwrap().data.cells[0][0].index,
+        Some(1)
+    );
+}

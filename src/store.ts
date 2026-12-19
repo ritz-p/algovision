@@ -1,3 +1,10 @@
+import {
+  changes,
+  remember,
+  resume,
+  type DataPoint,
+  type Anchor,
+} from "./playback/dataPoint";
 import { matches, firstHit } from "./explore/condition";
 import type { Selection } from "./explore/activity";
 import { infer } from "./visualization/infer";
@@ -25,6 +32,11 @@ type Session = Workspace & {
   inspectHistory: (t: Selection) => void;
   enableRule: (on: boolean) => void;
   hits: number[];
+  anchor?: Anchor;
+  cell?: DataPoint;
+  dataHits: number[];
+  monitor: (cell?: DataPoint) => void;
+  resumed?: number;
   setRule: (text: string) => void;
   toggleBreak: (line: number) => void;
   clearBreaks: () => void;
@@ -63,6 +75,10 @@ let generation = 0;
 const clean = {
   route: undefined,
   hits: [] as number[],
+  dataHits: [] as number[],
+  anchor: undefined,
+  cell: undefined,
+  resumed: undefined,
   selection: undefined,
   views: infer("", []),
   points: [] as number[],
@@ -108,6 +124,14 @@ export const useSession = create<Session>((set, get) => ({
       ),
       stoppedAt: undefined,
       playing: false,
+    });
+  },
+  monitor(cell) {
+    set({
+      cell,
+      dataHits: changes(get().history, cell),
+      playing: false,
+      stoppedAt: undefined,
     });
   },
   setRule(text) {
@@ -168,7 +192,15 @@ export const useSession = create<Session>((set, get) => ({
     drafts[get().sample] = source;
     if (source.split("\n").length !== get().source.split("\n").length)
       get().clearBreaks();
-    set({ ...clean, source, drafts, inputs });
+    const { step, history, cell, anchor } = get();
+    set({
+      ...clean,
+      source,
+      drafts,
+      inputs,
+      cell,
+      anchor: anchor ?? remember(get().source, history.events, step),
+    });
     // Debounce edits, leaving manual execution, sample changes and stop in control.
     if (get().auto) {
       const id = generation;
@@ -221,7 +253,8 @@ export const useSession = create<Session>((set, get) => ({
   },
   async run(previewOnly = false, target?: number) {
     const id = ++generation;
-    set({ ...clean, busy: true });
+    const { anchor, cell } = get();
+    set({ ...clean, busy: true, anchor, cell });
     try {
       const result = await execute(get().source, get().inputs[get().sample]);
       if (id !== generation) return;
@@ -233,6 +266,7 @@ export const useSession = create<Session>((set, get) => ({
           error,
           history,
           hits: matches(history, get().rules[get().sample]),
+          dataHits: changes(history, cell),
           step: events.length,
           views: infer(get().source, events),
           points: [
@@ -246,6 +280,10 @@ export const useSession = create<Session>((set, get) => ({
       }
       const history = new History(result.Ok);
       const views = infer(get().source, result.Ok);
+      const restored =
+        target === undefined && anchor
+          ? resume(anchor, get().source, result.Ok)
+          : undefined;
       const spec = views.primary;
       const tree = history.tree;
       const useTree =
@@ -255,16 +293,20 @@ export const useSession = create<Session>((set, get) => ({
         history,
         views,
         hits: matches(history, get().rules[get().sample]),
+        dataHits: changes(history, cell),
         points: stops(result.Ok, spec, useTree),
+        anchor: undefined,
+        resumed: restored,
         step:
-          target !== undefined
+          restored ??
+          (target !== undefined
             ? Math.min(target, result.Ok.length)
             : previewOnly
               ? useTree
                 ? tree.preview
                 : preview(result.Ok, spec)
-              : 0,
-        playing: target === undefined && !previewOnly,
+              : 0),
+        playing: restored === undefined && target === undefined && !previewOnly,
       });
     } catch (error) {
       if (id === generation)
@@ -281,7 +323,14 @@ export const useSession = create<Session>((set, get) => ({
   stop() {
     generation++;
     if (get().busy) cancel();
-    set({ busy: false, playing: false, step: 0, stoppedAt: undefined });
+    set({
+      anchor: undefined,
+      resumed: undefined,
+      busy: false,
+      playing: false,
+      step: 0,
+      stoppedAt: undefined,
+    });
   },
   rewind() {
     const s = get();
@@ -341,12 +390,14 @@ export const useSession = create<Session>((set, get) => ({
             : Math.max(0, step - 1);
       let stoppedAt: number | undefined;
       if (!path?.length) {
+        const data = get().dataHits.findLast((n) => n < step && n >= next);
         const hit = disabledRules[sample]
           ? undefined
           : hits.findLast((n) => n < step && n >= next);
         for (let i = step - 1; i >= Math.max(1, next); i--) {
           const e = history.events[i - 1];
           if (
+            i === data ||
             i === hit ||
             (e.kind === "LineExecuted" && breaks[sample].includes(e.line))
           ) {
@@ -380,8 +431,11 @@ export const useSession = create<Session>((set, get) => ({
           : Math.min(history.events.length, step + 1);
     const { breaks, sample } = get();
     const hit = breakpoint(history.events, step, next, breaks[sample]);
-    const conditionHit =
-      !get().disabledRules[sample] && firstHit(get().hits, step, next);
+    const rule = get().disabledRules[sample]
+      ? undefined
+      : firstHit(get().hits, step, next);
+    const data = firstHit(get().dataHits, step, next);
+    const conditionHit = rule && data ? Math.min(rule, data) : (rule ?? data);
     if (conditionHit && (!hit || conditionHit <= hit.step)) {
       set({
         step: conditionHit,

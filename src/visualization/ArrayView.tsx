@@ -1,3 +1,4 @@
+import { CollectionView, neighbors } from "./CollectionView";
 import { Lineage } from "./Lineage";
 import { scratch } from "../samples";
 import { Viewport } from "./Viewport";
@@ -386,9 +387,26 @@ function Plot({ v, event: currentEvent, info, mode }: ViewProps) {
 
 function InputRows({ v, event }: ViewProps) {
   const offsets = v.rowOffsets!;
+  const [selected, pick] = useState<number>();
+  const graph = v.type === "Vec<Vec<int>>" || v.type === weightedRows;
+  const chosen =
+    graph && selected !== undefined && selected < offsets.length - 1
+      ? selected
+      : undefined;
+  const edges =
+    chosen !== undefined
+      ? neighbors(v.value, offsets, chosen, v.type === weightedRows ? 2 : 1)
+      : undefined;
   const active = highlights(event, v.name);
   return (
     <div className="input-rows" aria-label="入力配列の行">
+      {edges && (
+        <div className="neighbor-summary">
+          <button onClick={() => pick(undefined)}>選択解除</button>頂点 {chosen}
+          　入辺 {edges.incoming.length} · 出辺 {edges.outgoing.length}　入辺元
+          [{edges.incoming.join(", ")}]
+        </div>
+      )}
       {offsets.slice(1).map((end, row) => {
         const start = offsets[row];
         const values = v.value.slice(start, end);
@@ -396,7 +414,17 @@ function InputRows({ v, event }: ViewProps) {
         const cells = pairs ? edgeLabels(values) : values;
         return (
           <div key={row}>
-            <small>[{row}]</small>
+            {graph ? (
+              <button
+                aria-label={"頂点 " + row + " の入出辺"}
+                aria-pressed={chosen === row}
+                onClick={() => pick(chosen === row ? undefined : row)}
+              >
+                [{row}] · {cells.length}
+              </button>
+            ) : (
+              <small>[{row}]</small>
+            )}
             {start === end ? (
               <i>空</i>
             ) : (
@@ -404,6 +432,9 @@ function InputRows({ v, event }: ViewProps) {
                 <span
                   key={i}
                   className={
+                    (chosen !== undefined &&
+                      (row === chosen ||
+                        values[i * (pairs ? 2 : 1)] === chosen)) ||
                     active.some(
                       (index) =>
                         Math.floor((index - start) / (pairs ? 2 : 1)) === i,
@@ -424,8 +455,15 @@ function InputRows({ v, event }: ViewProps) {
   );
 }
 function Drawing(props: ViewProps) {
+  if (
+    (props.mode === "cells" || props.mode === "record") &&
+    ["HashSet", "BTreeSet", "HashMap", "BTreeMap"].includes(
+      props.info.kind || props.v.type,
+    )
+  )
+    return <CollectionView key={props.v.name} {...props} />;
   if (props.v.rowOffsets && props.mode === "cells")
-    return <InputRows {...props} />;
+    return <InputRows key={props.v.name} {...props} />;
   switch (props.mode) {
     case "access":
       return <AccessMap v={props.v} />;

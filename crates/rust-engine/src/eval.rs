@@ -112,7 +112,7 @@ impl Machine<'_> {
         }
         let (value, kind) = self.eval_shaped_with_hint(e, hint)?;
         // Tuple literals and collection entries must compare in the same representation.
-        let v = if comparison || kind == Shape::Set {
+        let v = if (comparison && !matches!(kind, Shape::OrderedSet(_))) || kind == Shape::Set {
             composite::normalize_item(value, &kind)
         } else {
             value
@@ -417,6 +417,12 @@ impl Machine<'_> {
                     }
                 };
                 let value = var.value.clone();
+                self.note(&name, None);
+                self.capture_row(&name);
+                let mut tail = self.pending.clone();
+                if !self.pending.cells.is_empty() && matches!(part, Value::Array(_)) {
+                    tail.cells = self.pending.cells.split_off(at);
+                }
                 self.emit(
                     m.span(),
                     Action::VariableChanged {
@@ -424,7 +430,7 @@ impl Machine<'_> {
                         value,
                     },
                 )?;
-                self.note(&name, None);
+                self.pending = tail;
                 if let Some(dest) = shape {
                     *dest = kind
                 }

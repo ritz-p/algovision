@@ -381,7 +381,7 @@ impl Machine<'_> {
         let (source, indexed) = Self::split_enumerate(&f.expr);
         if let Expr::MethodCall(m) = source {
             if m.method == "iter_mut" && m.args.is_empty() {
-                return self.mutable_items(&m.receiver, &f.pat, &f.body, indexed);
+                return self.mutable_items(&m.receiver, &f.pat, &f.body, indexed, false);
             }
             if m.method == "rev" && m.args.is_empty() {
                 if let Expr::MethodCall(c) = &*m.receiver {
@@ -393,7 +393,7 @@ impl Machine<'_> {
         }
         if let Expr::Reference(r) = source {
             if r.mutability.is_some() {
-                return self.mutable_items(&r.expr, &f.pat, &f.body, indexed);
+                return self.mutable_items(&r.expr, &f.pat, &f.body, indexed, false);
             }
         }
         if let Some(w) = self.window_source(source)? {

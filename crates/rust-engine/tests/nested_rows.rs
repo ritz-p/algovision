@@ -124,3 +124,18 @@ fn pop_row_and_sum() {
         "true",
     );
 }
+#[test]
+fn fixed_outer_and_fixed_inner() {
+    check(
+        r#"fn main(){let mut a=[vec![1,2]];a[0].pop();a[0].insert(0,4);a[0]=vec![9];println!("{}",a[0][0]);}"#,
+        "9",
+    );
+    assert!(execute("fn main(){let mut a=vec![[1,2]];a[0].pop();}").is_err());
+}
+#[test]
+fn sort_bool_row_and_repeat_tuple() {
+    check(
+        r#"fn main(){let mut a=vec![vec![false,true]];a[0].sort_by_key(|b| !*b);println!("{}",a[0][0]);a[0].sort_by(|a,b|a.cmp(b));let t=(0,false);let b=vec![t;4];println!("{} {}",a[0][0],b[3].1);}"#,
+        "truefalse false",
+    );
+}

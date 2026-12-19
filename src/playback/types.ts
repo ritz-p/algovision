@@ -158,7 +158,11 @@ export function charText(code: number) {
     : JSON.stringify(ch).slice(1, -1).replace(/\\"/g, '"');
 }
 export function cellText(type: string, value: number) {
-  if (type === "Vec<bool>" || type === "Vec<Vec<bool>>")
+  if (
+    type === "Vec<Vec<Vec<bool>>>" ||
+    type === "Vec<bool>" ||
+    type === "Vec<Vec<bool>>"
+  )
     return String(Boolean(value));
   return type === "Vec<char>" ||
     type === "Vec<Vec<char>>" ||
@@ -220,7 +224,9 @@ export function variableText(v: Variable) {
   if (
     Array.isArray(data) &&
     !v.rowOffsets &&
-    (v.type === "Vec<bool>" || v.type === "Vec<Vec<bool>>")
+    (v.type === "Vec<Vec<Vec<bool>>>" ||
+      v.type === "Vec<bool>" ||
+      v.type === "Vec<Vec<bool>>")
   )
     return v.cols ? matrixText(data, v.cols, bools) : bools(data);
   if (tupleWidth(v.type) > 1 && Array.isArray(data))

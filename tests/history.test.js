@@ -284,3 +284,28 @@ it("同名の変数があっても参照先のマップだけを更新する", (
   const maps = h.at(first.step).vars.filter((v) => v.name === "m");
   expect(maps.map((v) => v.value)).toEqual([[1, 11], 0]);
 });
+
+it("三次元の真偽値とソートした文字列の型を復元する", () => {
+  const events = execute(
+    "fn main(){let mut a=vec![vec![vec![false;2];2];2];a[0][0][0]=true;}",
+  );
+  const a = new History(events).at(events.length).vars[0];
+  expect(a.type).toBe("Vec<Vec<Vec<bool>>>");
+  expect(variableText(a)).toContain("true");
+  const out = JSON.parse(
+    execFileSync(
+      "cargo",
+      ["run", "-q", "-p", "rust-engine", "--example", "trace", "--", "--input"],
+      {
+        input: JSON.stringify([
+          "use proconio::input;fn main(){input!{mut s:[String;2]}s.sort();}",
+          "b a",
+        ]),
+        encoding: "utf8",
+      },
+    ),
+  ).Ok;
+  const v = new History(out).at(out.length).vars[0];
+  expect(v.type).toBe("Vec<String>");
+  expect(variableText(v)).toBe('["a", "b"]');
+});

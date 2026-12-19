@@ -126,7 +126,7 @@ impl Machine<'_> {
             ));
         }
         match kind {
-            Shape::Bools | Shape::Chars => *shape = kind,
+            Shape::Composite | Shape::Bools | Shape::Chars => *shape = kind,
             Shape::Tuple(_) | Shape::RefTuple(_) => *shape = Shape::Tuples,
             _ => (),
         }

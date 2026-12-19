@@ -132,3 +132,33 @@ fn splitted_origins() {
         assert_eq!((cell.step, cell.index), (from.step, Some(i)));
     }
 }
+
+#[test]
+fn tuple_destination_width() {
+    check(
+        r#"let mut a=0u8;let mut b=0u8;(a,b)=("256".parse().unwrap_or_default(),0);println!("{} {}",a,b);"#,
+        "0 0",
+    );
+}
+#[test]
+fn mutable_helpers() {
+    check(
+        r#"fn bump(v:&mut Vec<i64>){for x in v.iter_mut(){*x+=1;}}fn sort_row(v:&mut Vec<i64>){v.sort();}let mut a=vec![vec![2,1];2];for row in a.iter_mut(){sort_row(row);bump(row);}println!("{:?}",a);"#,
+        "[[2, 3], [2, 3]]",
+    );
+}
+#[test]
+fn equal_writes_are_visible() {
+    let events =
+        execute("fn main(){let n=1;let mut a=vec![1];for x in a.iter_mut(){*x=n;}let y=a[0];}")
+            .unwrap();
+    let write = events
+        .iter()
+        .find(|e| matches!(&e.action,Action::VariableChanged{name,..} if name=="x"))
+        .unwrap();
+    let back = events
+        .iter()
+        .find(|e| matches!(&e.action,Action::ArrayWrite{name,..} if name=="a"))
+        .unwrap();
+    assert_eq!(back.flow.as_ref().unwrap().data.inputs[0].step, write.step);
+}

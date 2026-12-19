@@ -547,7 +547,19 @@ impl Machine<'_> {
         hint: Option<&str>,
         shape: Option<&mut Shape>,
     ) -> Result<Value> {
+        self.pipeline_loop(m, hint, shape, None)
+    }
+    pub(super) fn pipeline_loop(
+        &mut self,
+        m: &syn::ExprMethodCall,
+        hint: Option<&str>,
+        shape: Option<&mut Shape>,
+        consumer: Option<(&syn::ExprForLoop, bool, &str)>,
+    ) -> Result<Value> {
         let s = m.span();
+        let mut seen = std::collections::HashSet::new();
+        let mut last = None;
+        let mut ordinal = 0;
         let combine = if m.method == "fold" || m.method == "reduce" {
             let fold = m.method == "fold";
             if m.args.len() != 1 + usize::from(fold) {
@@ -805,7 +817,10 @@ impl Machine<'_> {
             .iter()
             .find(|(op, ..)| op == "map" || op == "filter_map")
             .and_then(|(_, c, ..)| *c);
-        for i in indices {
+        if let Some((f, _, _)) = consumer {
+            self.emit(f.span(), Action::LoopStarted { depth: 1 })?
+        }
+        'pipeline: for i in indices {
             if stages
                 .iter()
                 .any(|(op, _, _, remaining)| op == "take" && *remaining == 0)
@@ -889,7 +904,30 @@ impl Machine<'_> {
                 } else {
                     None
                 };
-                let (value, result_kind) = if chars && matches!(op.as_str(), "map" | "filter_map") {
+                let (value, result_kind) = if let Expr::Block(b) = &*c.body {
+                    let frame = &mut self.frames[self.base];
+                    let ret = std::mem::replace(
+                        &mut frame.return_type,
+                        output_hint.and_then(scalars::IntType::named),
+                    );
+                    let tuple = frame.return_tuple.take();
+                    let error = frame.return_error.take();
+                    let guard = self.guard;
+                    let parent = self.returning.take();
+                    self.block(&b.block, true)?;
+                    self.check_control(s)?;
+                    let (_, v) = self
+                        .returning
+                        .take()
+                        .ok_or_else(|| err(s, "クロージャに戻り値が必要です"))?;
+                    self.returning = parent;
+                    self.guard = guard;
+                    let frame = &mut self.frames[self.base];
+                    frame.return_type = ret;
+                    frame.return_tuple = tuple;
+                    frame.return_error = error;
+                    v.ok_or_else(|| err(s, "クロージャに戻り値が必要です"))?
+                } else if chars && matches!(op.as_str(), "map" | "filter_map") {
                     self.eval_shaped_with_hint(&c.body, output_hint)?
                 } else {
                     (self.eval_with_hint(&c.body, output_hint)?, Shape::Plain)
@@ -1033,6 +1071,30 @@ impl Machine<'_> {
                 continue;
             }
             for &x in expanded.as_deref().unwrap_or(std::slice::from_ref(&x)) {
+                if let Some((f, indexed, mode)) = consumer {
+                    if mode == "unique" && !seen.insert(x) || mode == "dedup" && last == Some(x) {
+                        continue;
+                    }
+                    if seen.len() > self.array_limit() {
+                        return Err(err(s, "重複除去の上限を超えました"));
+                    }
+                    last = Some(x);
+                    self.pending = deps.clone();
+                    self.emit(f.span(), Action::LoopIteration)?;
+                    let item = if typed_item && chars {
+                        eval::character(x, s)?
+                    } else if typed_item {
+                        Value::Bool(x != 0)
+                    } else {
+                        Value::Int(x)
+                    };
+                    self.scalar_body(f, item, indexed.then_some(ordinal), borrowed)?;
+                    ordinal += 1;
+                    if self.end_iteration() {
+                        break 'pipeline;
+                    }
+                    continue;
+                }
                 if data.len() >= self.array_limit() {
                     return Err(err(s, "反復結果の要素数が上限を超えました"));
                 }

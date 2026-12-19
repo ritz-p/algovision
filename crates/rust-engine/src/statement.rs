@@ -620,7 +620,12 @@ impl Machine<'_> {
         if op.is_none() {
             self.pending = flow::expression(right);
             if let Expr::Tuple(t) = left {
-                let (v, kind) = self.eval_shaped(right)?;
+                let types = t
+                    .elems
+                    .iter()
+                    .map(|e| self.number_type(e))
+                    .collect::<Vec<_>>();
+                let (v, kind) = self.local_tuple(right, Some(&types))?;
                 let Value::Array(items) = v else {
                     return Err(err(s, "整数タプルが必要です"));
                 };
@@ -628,7 +633,7 @@ impl Machine<'_> {
                     return Err(err(s, "タプルの要素数を確認してください"));
                 }
                 let inputs = self.pending.clone();
-                for (dst, x) in t.elems.iter().zip(items) {
+                for (i, (dst, x)) in t.elems.iter().zip(items).enumerate() {
                     if matches!(dst, Expr::Infer(_)) {
                         continue;
                     }
@@ -639,6 +644,10 @@ impl Machine<'_> {
                     }
                     var.value = Value::Int(x);
                     self.pending = inputs.clone();
+                    if let Some(origins) = inputs.cells.get(i) {
+                        self.pending.inputs.clone_from(origins)
+                    }
+                    self.pending.cells.clear();
                     self.emit(
                         dst.span(),
                         Action::VariableChanged {

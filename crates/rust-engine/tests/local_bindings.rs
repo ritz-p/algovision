@@ -88,3 +88,37 @@ println!("{} {}",m.len(),m[&5]);}"#,
         "empty\n1 1\n",
     );
 }
+
+#[test]
+fn lexical_closure_shadowing() {
+    check(
+        r#"fn main(){
+ let f=5;
+ let f=|x:i64| x+f;
+ let g=|x:i64| f(x)*2;
+ let f=|x:i64| x-1;
+ println!("{} {}",g(3),f(4));
+ let g=10;println!("{g}");
+}"#,
+        "16 3\n10\n",
+    );
+}
+#[test]
+fn entry_writeback_and_failed_unwrap() {
+    check(
+        r#"use std::collections::BTreeMap;
+fn bump(x:&mut i64){*x+=1;}
+fn main(){
+ let mut m=BTreeMap::new();m.insert(1,10);
+ let v=m.get_mut(&1).unwrap();bump(v);
+ println!("{}",m[&1]);
+ if let Some((_,x))=m.iter_mut().next_back(){bump(x);}
+ println!("{}",m[&1]);
+}"#,
+        "11\n12\n",
+    );
+    for method in ["get_mut(&1)", "iter_mut().next()", "iter_mut().next_back()"] {
+        let src=format!("use std::collections::BTreeMap;fn main(){{let mut m:BTreeMap<i64,i64>=BTreeMap::new();let _=m.{method}.unwrap();}}");
+        assert!(execute(&src).unwrap_err().message.contains("unwrap"));
+    }
+}

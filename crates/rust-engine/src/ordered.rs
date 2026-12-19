@@ -337,6 +337,7 @@ impl Machine<'_> {
             Ok(())
         };
         match (&entry.value, pat) {
+            (Value::Optional(None), _) => Err(err(pat.span(), "None を unwrap できません")),
             (_, Pat::Wild(_)) => Ok(()),
             (Value::SomeTuple(row), Pat::Tuple(t)) if t.elems.len() == 2 => {
                 bind(&t.elems[0], row[0], false)?;

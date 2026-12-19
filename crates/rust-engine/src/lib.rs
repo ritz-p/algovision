@@ -416,6 +416,11 @@ impl Machine<'_> {
         }
     }
     fn bind_local(&mut self, n: String, v: Variable, s: Span) -> Result<()> {
+        self.clear_binding(&n, s)?;
+        self.declare(n, v, s)
+    }
+    fn clear_binding(&mut self, name: &str, s: Span) -> Result<()> {
+        let n = name.to_owned();
         // The initializer and its input origins have already been evaluated.
         // Only replace the current block's binding, never an enclosing one.
         if let Some(frame) = self.frames.last_mut() {
@@ -437,7 +442,7 @@ impl Machine<'_> {
                 frame.loans.remove(&n);
             }
         }
-        self.declare(n, v, s)
+        Ok(())
     }
     fn declare(&mut self, n: String, v: Variable, s: Span) -> Result<()> {
         if n.len() > 80 {

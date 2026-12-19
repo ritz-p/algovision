@@ -787,7 +787,14 @@ impl Machine<'_> {
                 if let Some(origin) = origin {
                     self.add_origin(origin);
                 }
-                self.emit(s, Action::VariableChanged { name, value })?;
+                self.emit(
+                    s,
+                    Action::VariableChanged {
+                        name: name.clone(),
+                        value,
+                    },
+                )?;
+                self.update_entry(&name, s)?;
             }
         }
         self.pending = outer;

@@ -4,6 +4,7 @@ use syn::visit::Visit;
 
 pub(super) struct LocalClosure {
     expr: syn::ExprClosure,
+    closures: HashMap<String, std::rc::Rc<LocalClosure>>,
     captured: Vec<(String, Variable)>,
 }
 
@@ -51,11 +52,17 @@ impl Machine<'_> {
             names.0.remove(&binding(p)?.0);
         }
         let mut captured = Vec::new();
+        let mut closures = HashMap::new();
         for n in names.0 {
-            if self.frames[self.base..]
+            if let Some(f) = self.frames[self.base..]
                 .iter()
-                .any(|f| f.vars.contains_key(&n))
+                .rev()
+                .find(|f| f.vars.contains_key(&n) || f.closures.contains_key(&n))
             {
+                if let Some(closure) = f.closures.get(&n) {
+                    closures.insert(n, closure.clone());
+                    continue;
+                }
                 let mut v = self.variable(&n, expr.span())?.clone();
                 self.budget = self
                     .budget
@@ -65,15 +72,14 @@ impl Machine<'_> {
                 captured.push((n, v));
             }
         }
+        self.clear_binding(&name, pat.span())?;
         let f = self.frames.last_mut().unwrap();
-        if f.vars.contains_key(&name) {
-            return Err(err(pat.span(), "同名の変数が存在します"));
-        }
         f.closures.insert(
             name,
             std::rc::Rc::new(LocalClosure {
                 expr: expr.clone(),
                 captured,
+                closures,
             }),
         );
         Ok(())
@@ -94,7 +100,10 @@ impl Machine<'_> {
             return Err(err(s, "呼び出し深度の上限です"));
         }
         let outer = std::mem::take(&mut self.pending);
-        let mut frame = Frame::default();
+        let mut frame = Frame {
+            closures: closure.closures.clone(),
+            ..Default::default()
+        };
         let mut args = Vec::new();
         let mut available = self.budget;
         for (p, a) in expr.inputs.iter().zip(&call.args) {

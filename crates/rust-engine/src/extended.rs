@@ -188,7 +188,9 @@ impl Machine<'_> {
                 } else {
                     let x = self.iter_read(&name, i, s)?;
                     let value = self.item_value(&name, x, s)?;
+                    let ty = self.number_type(&m.receiver);
                     self.closure_item(&c.inputs[0], value, borrowed, op == "find")?;
+                    self.item_integer_type(ty);
                     x
                 };
                 let result = self.eval(&c.body)?;
@@ -237,8 +239,15 @@ impl Machine<'_> {
             kind,
             Shape::RefOption | Shape::RefCharOption | Shape::RefBoolOption
         );
+        let ty = if op == "map_err" {
+            self.error_type(&m.receiver)
+        } else {
+            self.number_type(&m.receiver)
+        };
         self.closure_item(&c.inputs[0], item, borrowed, false)?;
+        self.item_integer_type(ty);
         let (out, output_kind) = self.eval_shaped(&c.body)?;
+        self.retain_branch_type(m.span(), &c.body);
         self.leave_binding(c.body.span())?;
         if let Some(dest) = dest {
             if op == "and_then" {
@@ -260,6 +269,14 @@ impl Machine<'_> {
             (Value::Optional(_), "and_then", y @ Value::Optional(_))
             | (Value::Outcome(_), "and_then", y @ Value::Outcome(_)) => Ok(y),
             _ => Err(err(s, "クロージャの戻り値を確認してください")),
+        }
+    }
+    fn item_integer_type(&mut self, ty: Option<scalars::IntType>) {
+        if let Some(ty) = ty {
+            let frame = self.frames.last_mut().unwrap();
+            for n in frame.vars.keys() {
+                frame.integer_types.insert(n.clone(), ty);
+            }
         }
     }
     fn bind_composite_item(
@@ -785,12 +802,7 @@ impl Machine<'_> {
                         Value::Int(x)
                     };
                     self.closure_item(&c.inputs[0], value, borrowed, predicate)?;
-                    if let Some(ty) = item_type {
-                        let frame = self.frames.last_mut().unwrap();
-                        for n in frame.vars.keys() {
-                            frame.integer_types.insert(n.clone(), ty);
-                        }
-                    }
+                    self.item_integer_type(item_type);
                 }
                 let output_hint = if last_map.is_some_and(|last| std::ptr::eq(last, *c))
                     && matches!(

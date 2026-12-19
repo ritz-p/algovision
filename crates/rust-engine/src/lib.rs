@@ -132,6 +132,7 @@ struct Frame {
 }
 struct Machine<'a> {
     constants: HashMap<String, Value>,
+    constant_types: HashMap<String, scalars::IntType>,
     change: Option<Change>,
     profile: Option<profile::Recorder>,
     stdin: input::Cursor,
@@ -556,6 +557,7 @@ fn run(
     }
     let mut vm = Machine {
         constants: HashMap::new(),
+        constant_types: HashMap::new(),
         change,
         budget: if profile.is_some() {
             64 * 1024 * 1024

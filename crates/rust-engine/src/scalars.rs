@@ -10,7 +10,7 @@ impl IntType {
         let (bits, signed) = match name {
             "usize" | "u64" | "Usize1" => (64, false),
             "isize" | "i64" => (64, true),
-            "u8" => (8, false),
+            "u8" | "Bytes" | "marker::Bytes" | "proconio::marker::Bytes" => (8, false),
             "i8" => (8, true),
             "u16" => (16, false),
             "i16" => (16, true),
@@ -90,6 +90,16 @@ impl Machine<'_> {
                     .copied()
             }
             Expr::Paren(p) => self.error_type(&p.expr),
+            Expr::MethodCall(m) if m.method == "ok_or" => self.number_type(m.args.first()?),
+            Expr::MethodCall(m)
+                if m.method == "map" || m.method == "clone" || m.method == "and_then" =>
+            {
+                self.error_type(&m.receiver)
+            }
+            Expr::MethodCall(m) if m.method == "map_err" => self.frames[self.base]
+                .branch_types
+                .get(&m.span().byte_range())
+                .copied(),
             Expr::Call(c) => {
                 let n = ident(&c.func).ok()?;
                 if n == "Err" {
@@ -138,18 +148,20 @@ impl Machine<'_> {
             Expr::Path(p) => {
                 if let Some(id) = p.path.get_ident() {
                     let name = id.to_string();
-                    self.frames[self.base..]
+                    match self.frames[self.base..]
                         .iter()
                         .rev()
-                        .find(|f| f.vars.contains_key(&name))?
-                        .integer_types
-                        .get(&name)
-                        .copied()
+                        .find(|f| f.vars.contains_key(&name))
+                    {
+                        Some(f) => f.integer_types.get(&name).copied(),
+                        None => self.constant_types.get(&name).copied(),
+                    }
                 } else {
                     IntType::named(&p.path.segments.iter().rev().nth(1)?.ident.to_string())
                 }
             }
             Expr::Lit(l) => match &l.lit {
+                syn::Lit::Byte(_) => IntType::named("u8"),
                 syn::Lit::Int(i) => IntType::named(i.suffix()),
                 _ => None,
             },
@@ -223,18 +235,30 @@ impl Machine<'_> {
                             self.number_type(&m.receiver)
                         }
                     }),
-                "map" | "filter_map" => {
+                "map" | "filter_map" | "and_then" => {
+                    if let Some(ty) = self.frames[self.base]
+                        .branch_types
+                        .get(&m.span().byte_range())
+                    {
+                        return Some(*ty);
+                    }
                     if let Expr::Closure(c) = m.args.first()? {
                         self.number_type(&c.body)
                     } else {
                         None
                     }
                 }
-                "count_ones" => IntType::named("u32"),
+                "count_ones" | "to_digit" => IntType::named("u32"),
+                "abs_diff" => self.number_type(&m.receiver).map(|mut t| {
+                    t.signed = false;
+                    t
+                }),
+                "bytes" | "as_bytes" => IntType::named("u8"),
                 "saturating_sub" | "saturating_add" | "saturating_mul" | "checked_pow"
                 | "div_euclid" | "rem_euclid" | "abs" | "min" | "max" | "pow" | "unwrap"
                 | "unwrap_or_default" | "ok" | "expect" | "clone" | "copied" | "cloned" | "get"
-                | "last" | "first" => self.number_type(&m.receiver),
+                | "last" | "first" | "find" | "ok_or" | "map_err" | "nth" | "next" | "pop"
+                | "pop_front" | "pop_back" => self.number_type(&m.receiver),
                 "unwrap_or" => self
                     .number_type(&m.receiver)
                     .or_else(|| self.number_type(m.args.first()?)),
@@ -285,6 +309,8 @@ impl Machine<'_> {
                 | "div_euclid"
                 | "rem_euclid"
         );
+        let case_next = matches!(recv,Expr::MethodCall(c) if c.args.is_empty()&&(c.method=="to_lowercase"||c.method=="to_uppercase"));
+        let unary = matches!(op, "count_ones" | "is_negative" | "is_positive");
         let v = match (op, m.args.len()) {
             ("as_str", 0) => Value::Text(self.text_argument(recv, false)?),
             ("replace", 2) => {
@@ -298,7 +324,7 @@ impl Machine<'_> {
                 }
                 Value::Text(text.replace(&from, &to))
             }
-            ("next", 0) if matches!(recv,Expr::MethodCall(c) if c.args.is_empty()&&(c.method=="to_lowercase"||c.method=="to_uppercase")) => {
+            ("next", 0) if case_next => {
                 let Expr::MethodCall(c) = recv else { unreachable!() };
                 let Value::Character(ch) = self.eval(&c.receiver)? else {
                     return Err(err(s, "文字が必要です"));
@@ -339,7 +365,7 @@ impl Machine<'_> {
                 }
                 Value::Outcome(value.ok_or(0))
             }
-            (_, n) if (n == 0 && matches!(op, "count_ones" | "is_negative" | "is_positive")) || (n == 1 && arithmetic) => {
+            (_, n) if (n == 0 && unary) || (n == 1 && arithmetic) => {
                 let expected=self.number_type(recv)
                   .or_else(||if arithmetic{hint.and_then(IntType::named)}else{None})
                   .or_else(||if arithmetic && op!="checked_pow" {self.number_type(m.args.first()?)}else{None});

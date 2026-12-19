@@ -231,3 +231,18 @@ fn missing_payload_fallback_uses_its_declared_type() {
         "0 8 8\n",
     );
 }
+
+#[test]
+fn widths_of_bytes_constants_and_converted_options() {
+    check(
+        r#"const MAX:u8=255;
+fn main(){
+ let b=b'\xff';let r=Some(255u8).ok_or(-1i8);
+ let err=None.ok_or(-1i8);
+ let m=Some(255u8).map(|x| x.saturating_add(1));
+ let a=vec![255u8];let ok=a.iter().any(|&x|x.saturating_add(1)==255);
+ println!("{} {} {} {} {} {} {}",b.saturating_add(1),b'\xff'.saturating_add(1),MAX.saturating_add(1),r.unwrap().saturating_add(1),err.unwrap_err().count_ones(),m.unwrap().saturating_add(1),ok);
+}"#,
+        "255 255 255 255 8 255 true\n",
+    );
+}

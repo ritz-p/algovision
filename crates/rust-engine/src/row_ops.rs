@@ -214,6 +214,11 @@ impl Machine<'_> {
             return Ok(None);
         }
         let i = self.index(&r.index)?;
+        if op == "is_empty" && call.args.is_empty() {
+            let empty = self.row_bounds(&name, i, s)?.0.is_empty();
+            self.note(&name, None);
+            return Ok(Some(Value::Bool(empty)));
+        }
         let kind = self.row_kind(&name, s)?;
         let Value::Array(mut data) = self.read_segment(&name, i, s)? else {
             return Ok(None);
@@ -241,7 +246,7 @@ impl Machine<'_> {
                 }
                 return Ok(Some(Value::Array(data)));
             }
-            ("is_empty", 0) => return Ok(Some(Value::Bool(data.is_empty()))),
+
             ("contains", 1) => {
                 let arg = composite::inner(&call.args[0]);
                 let hint = self.element_hint(&name, arg);

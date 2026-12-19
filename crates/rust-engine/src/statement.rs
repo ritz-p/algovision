@@ -1149,7 +1149,8 @@ impl Machine<'_> {
             return self.sort_rows(&name, s);
         }
         if m.method == "push" && m.args.len() == 1 && matches!(shape, Shape::Segments(..)) {
-            let (v, k) = self.initializer(&m.args[0])?;
+            let hint = self.element_hint(&name, &m.args[0]);
+            let (v, k) = self.initializer_with_hint(&m.args[0], hint.as_deref())?;
             let Value::Array(row) = v else {
                 return Err(err(s, "配列の行が必要です"));
             };

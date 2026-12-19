@@ -701,6 +701,30 @@ impl Machine<'_> {
         Ok(())
     }
     pub(super) fn reduce(&mut self, m: &syn::ExprMethodCall) -> Result<Value> {
+        if let Some((name, row)) = self.row_iterator(&m.receiver)? {
+            let range = self.row_bounds(&name, row, m.span())?.0;
+            if m.method == "count" {
+                return Ok(Value::Int(
+                    (range.len()
+                        / if self.row_kind(&name, m.span())? == Shape::Pairs {
+                            2
+                        } else {
+                            1
+                        }) as i128,
+                ));
+            }
+            if self.row_kind(&name, m.span())? != Shape::Plain {
+                return Err(err(m.span(), "整数の行が必要です"));
+            }
+            let mut sum = 0i128;
+            for i in range {
+                sum += self.iter_read(&name, i, m.span())?;
+                if !(MIN_INT..=MAX_INT).contains(&sum) {
+                    return Err(err(m.span(), "合計が整数の範囲を超えました"));
+                }
+            }
+            return Ok(Value::Int(sum));
+        }
         let Iteration {
             name,
             indices,

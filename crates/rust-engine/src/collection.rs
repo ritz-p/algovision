@@ -11,7 +11,7 @@ impl Machine<'_> {
                 let r = self.index(&row.index)?;
                 let c = self.index(&i.index)?;
                 let v = self.variable(&name, s)?;
-                if let (Shape::Cube(h, w), Value::Matrix { data, cols }) = (&v.shape, &v.value) {
+                if let (Shape::Cube(h, w, _), Value::Matrix { data, cols }) = (&v.shape, &v.value) {
                     if d < data.len() / cols && r < *h && c < *w {
                         return Ok((name, d * cols + r * w + c));
                     }
@@ -114,7 +114,7 @@ impl Machine<'_> {
             *shape = Shape::Chars;
             return Ok(Value::Int(c as i128));
         }
-        if matches!(value, Value::Matrix { .. }) && kind != Shape::Plain {
+        if matches!(value, Value::Matrix { .. }) && !matches!(kind, Shape::Plain | Shape::Bools) {
             return Err(err(
                 expr.span(),
                 "三次元配列は整数の矩形行列から作成してください",
@@ -261,7 +261,7 @@ impl Machine<'_> {
         let v = self.eval_element(&r.expr, &mut kind, hint)?;
         if let Value::Matrix { data, cols } = v {
             let n = self.index(&r.len)?;
-            if kind != Shape::Plain
+            if !matches!(kind, Shape::Plain | Shape::Bools)
                 || cols == 0
                 || data.is_empty()
                 || n > self.array_limit() / data.len()
@@ -277,7 +277,7 @@ impl Machine<'_> {
             let Some(dest) = shape else {
                 return Err(err(r.span(), "三次元配列は変数に束縛してください"));
             };
-            *dest = Shape::Cube(data.len() / cols, cols);
+            *dest = Shape::Cube(data.len() / cols, cols, kind == Shape::Bools);
             if self.pending.cells.len() == data.len() {
                 self.pending.cells = self
                     .pending
@@ -292,6 +292,16 @@ impl Machine<'_> {
                 cols: data.len(),
                 data: data.repeat(n),
             });
+        }
+        if kind == Shape::Composite {
+            let n = self.index(&r.len)?;
+            if n > self.array_limit() / composite::cells(&v) {
+                return Err(err(r.span(), "複合配列の上限を超えました"));
+            }
+            if let Some(out) = shape {
+                *out = Shape::Composite;
+            }
+            return Ok(composite::group(Form::Vector, vec![v; n]));
         }
         let limit = if matches!(kind, Shape::Plain | Shape::Bools) {
             self.repeat_limit()
@@ -349,7 +359,7 @@ impl Machine<'_> {
                 let d = self.index(&plane.index)?;
                 let r = self.index(&row.index)?;
                 let v = self.variable(&ident(&plane.expr)?, s)?;
-                if let (Shape::Cube(h, w), Value::Matrix { data, cols }) = (&v.shape, &v.value) {
+                if let (Shape::Cube(h, w, _), Value::Matrix { data, cols }) = (&v.shape, &v.value) {
                     if d < data.len() / cols && r < *h {
                         return Ok(Value::Int(*w as i128));
                     }
@@ -372,7 +382,7 @@ impl Machine<'_> {
             }
             match &var.value {
                 Value::Matrix { data, cols } if r < data.len() / cols => {
-                    if let Shape::Cube(h, _) = var.shape {
+                    if let Shape::Cube(h, _, _) = var.shape {
                         h
                     } else {
                         *cols

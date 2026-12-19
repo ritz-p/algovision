@@ -170,7 +170,14 @@ export function apply(s: State, e: Event) {
         if (e.layout === "weighted") next.type = weightedRows;
         if (e.layout === "minPairs")
           next.type = "BinaryHeap<Reverse<(int,int)>>";
-        if (e.row_offsets) next.rowOffsets = e.row_offsets;
+        if (e.row_offsets) {
+          next.rowOffsets = e.row_offsets;
+          next.cols = undefined;
+          if (!e.layout) next.type = "Vec<Vec<int>>";
+        } else if (!Array.isArray(value)) {
+          next.rowOffsets = undefined;
+          next.cols = undefined;
+        }
         if (Array.isArray(value)) {
           next.cells = value.map((_, index) => ({ step: e.step, index }));
           next.keys = value.map((_, i) => i);

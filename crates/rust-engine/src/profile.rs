@@ -184,12 +184,12 @@ impl Recorder {
             remaining -= data.len();
             self.report.arrays.push(Snapshot {
                 name,
-                plane_rows: if let Shape::Cube(h, _) = v.shape {
+                plane_rows: if let Shape::Cube(h, _, _) = v.shape {
                     Some(h)
                 } else {
                     None
                 },
-                cols: if let Shape::Cube(_, w) = v.shape {
+                cols: if let Shape::Cube(_, w, _) = v.shape {
                     w
                 } else {
                     *cols

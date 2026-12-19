@@ -1,0 +1,126 @@
+use algovision_trace::Action;
+use rust_engine::execute;
+fn check(src: &str, expected: &str) {
+    let events = execute(src).unwrap_or_else(|e| panic!("{src} {e:?}"));
+    let out = events
+        .into_iter()
+        .filter_map(|e| {
+            if let Action::Output { text } = e.action {
+                Some(text)
+            } else {
+                None
+            }
+        })
+        .collect::<String>();
+    assert_eq!(out, expected, "{src}");
+}
+#[test]
+fn nested_rows_1() {
+    check(
+        r##"fn main(){let mut v=vec![]; let row=vec![3usize,4]; v.push(row); println!("{}",v[0][1]);}"##,
+        "4",
+    );
+}
+#[test]
+fn nested_rows_2() {
+    check(
+        r##"fn main(){let mut v=vec![]; let a=vec![3,4]; v.push((1,a)); println!("{}",v[0].1[1]);}"##,
+        "4",
+    );
+}
+#[test]
+fn nested_rows_3() {
+    check(
+        r##"fn main(){let mut a=vec![vec![0;2];2]; a[1]=vec![1,2]; println!("{}",a[1][1]);}"##,
+        "2",
+    );
+}
+#[test]
+fn nested_rows_4() {
+    check(
+        r##"fn main(){let mut v=vec![vec![1,2]];let last=v[0].pop().unwrap();println!("{}",last);}"##,
+        "2",
+    );
+}
+#[test]
+fn nested_rows_5() {
+    check(
+        r##"fn main(){let a=vec![vec![1,2]]; println!("{}",a[0].contains(&2));}"##,
+        "true",
+    );
+}
+#[test]
+fn nested_rows_6() {
+    check(
+        r##"fn main(){let mut seen=vec![vec![vec![false;2];2];2];seen[1][1][0]=true;println!("{}",seen[1][1][0]);}"##,
+        "true",
+    );
+}
+#[test]
+fn nested_rows_7() {
+    check(
+        r##"fn main(){let a=vec![(0,false);4];println!("{}",a[1].1);}"##,
+        "false",
+    );
+}
+#[test]
+fn nested_rows_8() {
+    check(
+        r##"fn main(){let mut a=vec![None;3];a[1]=Some(true);println!("{}",a[1].unwrap());}"##,
+        "true",
+    );
+}
+#[test]
+fn nested_rows_9() {
+    check(
+        r##"fn main(){use std::collections::HashSet;let mut v=vec![];let mut s=HashSet::new();s.insert(1);v.push(s);println!("{}",v[0].contains(&1));}"##,
+        "true",
+    );
+}
+#[test]
+fn nested_rows_10() {
+    check(
+        r##"fn main(){use std::collections::HashMap;let mut v=vec![];let mut m=HashMap::new();m.insert(1,2);v.push(m);println!("{}",v[0][&1]);}"##,
+        "2",
+    );
+}
+#[test]
+fn nested_rows_11() {
+    check(
+        r##"fn main(){let mut v=vec!["b".to_string(),"a".to_string()];v.sort();println!("{}",v[0]);}"##,
+        "a",
+    );
+}
+#[test]
+fn nested_rows_12() {
+    check(
+        r##"fn main(){let mut v=vec![vec![];2];v[0].push(1);v[0].insert(0,2); v[0].sort_by(|a,b|a.cmp(b));println!("{}",v[0][0]);}"##,
+        "1",
+    );
+}
+#[test]
+fn nested_rows_13() {
+    check(
+        r##"fn main(){let mut v=vec![];v.push(vec![1,2]);v.push(vec![3]);for row in v{println!("{}",row[0]);}}"##,
+        "13",
+    );
+}
+#[test]
+fn nested_rows_14() {
+    check(
+        r##"fn main(){let mut rows=vec![vec![];2];rows[0].push((2,true));for (x,b) in &rows[0]{if *b {println!("{}",x);}}}"##,
+        "2",
+    );
+}
+
+#[test]
+fn pop_row_and_sum() {
+    check(
+        r#"fn main(){let mut rows=vec![vec![];2];rows[0].push(2);rows[0].push(4);println!("{}",rows[0].iter().sum::<usize>());while let Some(v)=rows[0].pop(){println!("{}",v);}}"#,
+        "642",
+    );
+    check(
+        r#"fn main(){let a=vec![vec![1,2]];let i=1;println!("{}",a[0].contains(&(&i+1)));}"#,
+        "true",
+    );
+}

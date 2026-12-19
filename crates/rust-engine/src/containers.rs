@@ -23,7 +23,7 @@ pub(super) enum Shape {
     Bools,
     Pairs,
     Tuples,
-    Cube(usize, usize),
+    Cube(usize, usize, bool),
     Segments(RowKind, Vec<usize>),
     Reference,
     Map,

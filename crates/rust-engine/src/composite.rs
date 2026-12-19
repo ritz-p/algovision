@@ -16,10 +16,12 @@ pub(super) fn tuple(items: Vec<Value>, s: Span) -> Result<(Value, Shape)> {
                     | Value::Bool(_)
                     | Value::Text(_)
                     | Value::Float(_)
+                    | Value::Array(_)
+                    | Value::Composite(_)
             )
         })
     {
-        return Err(err(s, "タプルにはスカラー値を指定してください"));
+        return Err(err(s, "このタプルの要素型または長さには対応していません"));
     }
     if items.iter().all(|x| matches!(x, Value::Int(_))) {
         let n = items.len();
@@ -37,6 +39,12 @@ pub(super) fn tuple(items: Vec<Value>, s: Span) -> Result<(Value, Shape)> {
 }
 pub(super) fn same_kind(a: &Value, b: &Value) -> bool {
     match (a, b) {
+        (Value::Optional(None), Value::Composite(c))
+        | (Value::Composite(c), Value::Optional(None))
+            if c.form == Form::Some =>
+        {
+            true
+        }
         (Value::Array(a), Value::Composite(c)) | (Value::Composite(c), Value::Array(a))
             if a.is_empty() && c.form == Form::Vector =>
         {
@@ -201,13 +209,42 @@ pub(super) fn normalize_item(value: Value, kind: &Shape) -> Value {
 impl Machine<'_> {
     pub(super) fn typed_value(&mut self, e: &Expr) -> Result<Value> {
         let (value, kind) = self.initializer(e)?;
+        Self::nested_item(value, kind, e.span())
+    }
+    pub(super) fn nested_item(value: Value, kind: Shape, s: Span) -> Result<Value> {
         Ok(match (value, kind) {
-            (v, Shape::CharOption) => stored_char_option(v, e.span())?,
+            (v, Shape::CharOption) => stored_char_option(v, s)?,
+            (Value::Array(a), Shape::Segments(k, offsets))
+                if matches!(k, RowKind::Chars | RowKind::Numbers | RowKind::Bools) =>
+            {
+                let kind = match k {
+                    RowKind::Chars => Shape::Chars,
+                    RowKind::Bools => Shape::Bools,
+                    _ => Shape::Plain,
+                };
+                group(
+                    Form::Vector,
+                    offsets
+                        .windows(2)
+                        .map(|w| {
+                            Self::nested_item(Value::Array(a[w[0]..w[1]].to_vec()), kind.clone(), s)
+                        })
+                        .collect::<Result<_>>()?,
+                )
+            }
+            (Value::Matrix { data, cols }, k @ (Shape::Plain | Shape::Chars | Shape::Bools)) => {
+                group(
+                    Form::Vector,
+                    data.chunks(cols)
+                        .map(|r| Self::nested_item(Value::Array(r.to_vec()), k.clone(), s))
+                        .collect::<Result<_>>()?,
+                )
+            }
             // Nested values have no separate Shape field, so preserve their scalar tags here.
             (Value::Array(a), Shape::Chars) => group(
                 Form::Vector,
                 a.into_iter()
-                    .map(|x| eval::character(x, e.span()))
+                    .map(|x| eval::character(x, s))
                     .collect::<Result<_>>()?,
             ),
             (Value::Array(a), Shape::Bools) => group(
@@ -241,7 +278,8 @@ impl Machine<'_> {
         for (i, e) in t.elems.iter().enumerate() {
             let outer = std::mem::take(&mut self.pending);
             let hint = types.get(i).copied().flatten().map(scalars::IntType::name);
-            items.push(self.eval_with_hint(e, hint.as_deref())?);
+            let (value, kind) = self.initializer_with_hint(e, hint.as_deref())?;
+            items.push(Self::nested_item(value, kind, e.span())?);
             let inputs = std::mem::replace(&mut self.pending, outer);
             self.merge_inputs(&inputs);
             cells.push(inputs.inputs);
@@ -392,14 +430,31 @@ impl Machine<'_> {
         }
         borrowed |= matches!(cur, Expr::Reference(_));
         let s = f.span();
-        let Ok(name) = ident(inner(cur)) else {
+        let (name, child) = if let Expr::Index(i) = inner(cur) {
+            let Ok(n) = ident(&i.expr) else {
+                return Ok(false);
+            };
+            if !self.is_composite(&n, s) {
+                return Ok(false);
+            }
+            let k = self.composite_index(&n, &i.index, s)?;
+            (n, Some(k))
+        } else {
+            let Ok(n) = ident(inner(cur)) else {
+                return Ok(false);
+            };
+            (n, None)
+        };
+        let Value::Composite(c) = &self.variable(&name, s)?.value else {
             return Ok(false);
         };
-        if !self.is_composite(&name, s) {
-            return Ok(false);
-        }
-        let Value::Composite(c) = &self.variable(&name, s)?.value else {
-            unreachable!()
+        let c = if let Some(k) = child {
+            match c.items.get(k) {
+                Some(Value::Composite(row)) => row,
+                _ => return Err(err(s, "反復可能な行が必要です")),
+            }
+        } else {
+            c
         };
         let mut rows = match c.form {
             Form::Map => c

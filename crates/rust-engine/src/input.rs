@@ -293,7 +293,10 @@ impl Machine<'_> {
                             };
                             data.push(v);
                         }
-                        return Ok((Value::Matrix { data, cols: width }, Shape::Cube(rows, cols)));
+                        return Ok((
+                            Value::Matrix { data, cols: width },
+                            Shape::Cube(rows, cols, false),
+                        ));
                     }
                 }
             }

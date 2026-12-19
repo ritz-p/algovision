@@ -309,6 +309,11 @@ impl Machine<'_> {
                         Value::Character(ch) => *ch,
                         _ => unreachable!(),
                     });
+                } else if items.iter().all(|v| matches!(v, Value::Text(_))) {
+                    items.sort_by(|a, b| match (a, b) {
+                        (Value::Text(a), Value::Text(b)) => a.cmp(b),
+                        _ => unreachable!(),
+                    })
                 } else if items.iter().all(|v| matches!(v, Value::Bool(_))) {
                     items.sort_by_key(|v| matches!(v, Value::Bool(true)));
                 } else {

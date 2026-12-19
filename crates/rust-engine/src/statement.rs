@@ -467,6 +467,37 @@ impl Machine<'_> {
                     self.writable(&ident(&call.receiver)?, s)?;
                     return self.lines_loop(pat, &w.body, s, false);
                 }
+                if call.method == "pop" && matches!(&*call.receiver, Expr::Index(_)) {
+                    self.emit(s, Action::LoopStarted { depth: 1 })?;
+                    loop {
+                        self.pending = Inputs::default();
+                        let mut k = Shape::Plain;
+                        let Some(Value::Optional(v)) = self.row_operation(call, Some(&mut k))?
+                        else {
+                            return Err(err(s, "pop できる行が必要です"));
+                        };
+                        self.emit(
+                            w.cond.span(),
+                            Action::ConditionEvaluated {
+                                result: v.is_some(),
+                            },
+                        )?;
+                        let Some(x) = v else { break };
+                        self.emit(s, Action::LoopIteration)?;
+                        let value = match k {
+                            Shape::CharOption => eval::character(x, s)?,
+                            Shape::BoolOption => Value::Bool(x != 0),
+                            _ => Value::Int(x),
+                        };
+                        self.push_binding(pat, value)?;
+                        self.block(&w.body, false)?;
+                        self.leave_binding(s)?;
+                        if self.end_iteration() {
+                            break;
+                        }
+                    }
+                    return Ok(());
+                }
                 let name = ident(&call.receiver)?;
                 if self.is_composite(&name, s) {
                     if (call.method == "get" || call.method == "remove")
@@ -730,6 +761,18 @@ impl Machine<'_> {
         }
         if let Expr::Index(i) = left {
             if let Ok(n) = ident(&i.expr) {
+                if op.is_none()
+                    && self.segment_name(&i.expr).is_some()
+                    && matches!(value, Value::Array(_))
+                {
+                    if self.row_kind(&n, s)? != rhs_shape {
+                        return Err(err(s, "行の型が一致しません"));
+                    }
+                    let r = self.index(&i.index)?;
+                    if let Value::Array(row) = value {
+                        return self.replace_row(&n, r, row, s);
+                    }
+                }
                 if self.is_composite(&n, s) {
                     let k = self.composite_index(&n, &i.index, s)?;
                     let c = self.composite_mut(&n, s)?;
@@ -762,21 +805,23 @@ impl Machine<'_> {
             };
             self.pending.operands = operands;
             let mut v = match self.variable(&name, s)?.shape {
-                Shape::Bools | Shape::Segments(RowKind::Bools, _) => match value {
-                    Value::Bool(b)
-                        if matches!(
-                            op,
-                            None | Some(
-                                BinOp::BitAndAssign(_)
-                                    | BinOp::BitOrAssign(_)
-                                    | BinOp::BitXorAssign(_)
-                            )
-                        ) =>
-                    {
-                        i128::from(b)
+                Shape::Bools | Shape::Cube(_, _, true) | Shape::Segments(RowKind::Bools, _) => {
+                    match value {
+                        Value::Bool(b)
+                            if matches!(
+                                op,
+                                None | Some(
+                                    BinOp::BitAndAssign(_)
+                                        | BinOp::BitOrAssign(_)
+                                        | BinOp::BitXorAssign(_)
+                                )
+                            ) =>
+                        {
+                            i128::from(b)
+                        }
+                        _ => return Err(err(s, "bool の要素には真偽値が必要です")),
                     }
-                    _ => return Err(err(s, "bool の要素には真偽値が必要です")),
-                },
+                }
                 Shape::Map | Shape::RefKeyMap | Shape::OrderedMap => {
                     return Err(err(s, "HashMap の更新は insert を使用してください"))
                 }
@@ -1034,6 +1079,9 @@ impl Machine<'_> {
             self.eval(&Expr::MethodCall(m.clone()))?;
             return Ok(());
         }
+        if self.row_operation(m, None)?.is_some() {
+            return Ok(());
+        }
         if self.window_method(m)?.is_some() || self.composite_method(m)?.is_some() {
             return Ok(());
         }
@@ -1079,6 +1127,19 @@ impl Machine<'_> {
             )
         {
             return self.vec_insert(&name, m);
+        }
+        if matches!(m.method.to_string().as_str(), "sort" | "sort_unstable")
+            && m.args.is_empty()
+            && self.segment_name(&m.receiver).is_some()
+        {
+            return self.sort_rows(&name, s);
+        }
+        if m.method == "push" && m.args.len() == 1 && matches!(shape, Shape::Segments(..)) {
+            let (v, k) = self.initializer(&m.args[0])?;
+            let Value::Array(row) = v else {
+                return Err(err(s, "配列の行が必要です"));
+            };
+            return self.append_row(&name, row, k, s);
         }
         let tuple_push = m.method == "push"
             && m.args.len() == 1
@@ -1169,8 +1230,25 @@ impl Machine<'_> {
             if tuple_push {
                 let hint = self.element_hint(&name, arg);
                 let (v, kind) = self.initializer_with_hint(arg, hint.as_deref())?;
-                if let (Value::Array(row), Shape::Tuple(_)) = (&v, kind) {
+                if let (Value::Array(row), Shape::Tuple(_)) = (&v, &kind) {
                     return self.push_tuple(name, row.clone(), false, s);
+                }
+                if matches!(kind, Shape::Segments(..)) || matches!(v, Value::Matrix { .. }) {
+                    let item = Self::nested_item(v, kind, s)?;
+                    return self.start_composite(&name, Form::Vector, vec![item], s);
+                }
+                if let Value::Array(row) = v {
+                    if matches!(
+                        kind,
+                        Shape::Plain | Shape::Chars | Shape::Bools | Shape::Reference
+                    ) {
+                        return self.append_row(&name, row, kind, s);
+                    }
+                    let item = composite::normalize_item(Value::Array(row), &kind);
+                    if matches!(item, Value::Composite(_)) {
+                        return self.start_composite(&name, Form::Vector, vec![item], s);
+                    }
+                    return Err(err(s, "行の型に対応していません"));
                 }
                 if matches!(
                     v,
@@ -1462,15 +1540,25 @@ impl Machine<'_> {
                         format!("[{}]", rows.join(", "))
                     }
                     Value::Matrix { data, cols } if matches!(shape, Shape::Cube(..)) => {
-                        let Shape::Cube(_, w) = shape else {
+                        let Shape::Cube(_, w, flags) = shape else {
                             unreachable!()
                         };
-                        format!(
-                            "{:?}",
-                            data.chunks(cols)
-                                .map(|a| a.chunks(w).collect::<Vec<_>>())
-                                .collect::<Vec<_>>()
-                        )
+                        if flags {
+                            let b: Vec<_> = data.iter().map(|x| *x != 0).collect();
+                            format!(
+                                "{:?}",
+                                b.chunks(cols)
+                                    .map(|a| a.chunks(w).collect::<Vec<_>>())
+                                    .collect::<Vec<_>>()
+                            )
+                        } else {
+                            format!(
+                                "{:?}",
+                                data.chunks(cols)
+                                    .map(|a| a.chunks(w).collect::<Vec<_>>())
+                                    .collect::<Vec<_>>()
+                            )
+                        }
                     }
                     Value::Matrix { data, cols } if shape == Shape::Chars => {
                         let rows = data

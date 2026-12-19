@@ -7,6 +7,7 @@ mod containers;
 mod deque;
 mod input;
 mod iter_pairs;
+mod row_ops;
 mod segments;
 use segments::RowKind;
 mod recursive;
@@ -278,7 +279,11 @@ impl Machine<'_> {
                 value: Value::Array(v),
                 ..
             } => v.len() * 16,
-            Action::ArrayCreated {
+            Action::VariableChanged {
+                value: Value::Matrix { data, .. },
+                ..
+            }
+            | Action::ArrayCreated {
                 value: Value::Matrix { data, .. },
                 ..
             } => data.len() * 16,
@@ -355,7 +360,7 @@ impl Machine<'_> {
                 }
                 _ if char_cell => Some("chars".into()),
                 Action::VariableChanged { name, .. } => match self.variable(name, s)?.shape {
-                    Shape::Bools
+                    Shape::Bools | Shape::Cube(_, _, true)
                         if matches!(
                             &a,
                             Action::VariableChanged {

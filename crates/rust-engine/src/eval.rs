@@ -102,7 +102,7 @@ impl Machine<'_> {
         hint: Option<&str>,
     ) -> Result<(Value, Shape, Option<Access>)> {
         let mut e = e;
-        if comparison {
+        {
             while let Expr::Reference(r) = e {
                 if r.mutability.is_some() {
                     break;
@@ -420,6 +420,9 @@ impl Machine<'_> {
             return Ok(v);
         }
         if let Expr::MethodCall(m) = e {
+            if let Some(v) = self.row_operation(m, shape.as_deref_mut())? {
+                return Ok(v);
+            }
             if let Some(v) = self.adapters(m, hint, shape.as_deref_mut())? {
                 return Ok(v);
             }
@@ -861,6 +864,12 @@ impl Machine<'_> {
                 Lit::Bool(b) => Ok(Value::Bool(b.value)),
                 _ => Err(err(s, "未対応のリテラルです")),
             },
+            Expr::Reference(r)
+                if r.mutability.is_none()
+                    && matches!(&*r.expr,Expr::Index(row) if !matches!(&*row.index, Expr::Range(_)) && self.segment_name(&row.expr).is_some()) =>
+            {
+                self.eval_into(&r.expr, hint, shape)
+            }
             Expr::Reference(r)
                 if r.mutability.is_none()
                     && matches!(&*r.expr,Expr::Index(i) if matches!(&*i.index,Expr::Range(_))) =>
@@ -1418,19 +1427,32 @@ impl Machine<'_> {
                 Ok(Value::Int(value))
             }
             Expr::Index(i) => {
-                if let Expr::Index(row) = &*i.expr {
-                    if ident(&row.expr).is_ok_and(|n| self.is_composite(&n, s)) {
-                        let row = self.eval(&i.expr)?;
-                        let index = self.index(&i.index)?;
-                        return match row {
-                            Value::Array(a) => a.get(index).copied().map(Value::Int),
-                            Value::Composite(c) if c.form == Form::Vector => {
-                                c.items.get(index).cloned()
-                            }
-                            _ => None,
+                if matches!(&*i.expr, Expr::Field(_))
+                    || matches!(&*i.expr,Expr::Index(row) if ident(&row.expr).is_ok_and(|n|self.is_composite(&n,s)))
+                {
+                    let row = self.eval(&i.expr)?;
+                    if let Value::Composite(c) = &row {
+                        if c.form == Form::Map {
+                            let key = self.typed_value(composite::inner(&i.index))?;
+                            return c
+                                .items
+                                .as_chunks::<2>()
+                                .0
+                                .iter()
+                                .find(|p| p[0] == key)
+                                .map(|p| p[1].clone())
+                                .ok_or_else(|| err(s, "キーが見つかりません"));
                         }
-                        .ok_or_else(|| err(s, "コレクションの添字が不正です"));
                     }
+                    let index = self.index(&i.index)?;
+                    return match row {
+                        Value::Array(a) => a.get(index).copied().map(Value::Int),
+                        Value::Composite(c) if c.form == Form::Vector => {
+                            c.items.get(index).cloned()
+                        }
+                        _ => None,
+                    }
+                    .ok_or_else(|| err(s, "コレクションの添字が不正です"));
                 }
                 if let Ok(name) = ident(&i.expr) {
                     if self.is_composite(&name, s) {

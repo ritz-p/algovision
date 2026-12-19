@@ -1,0 +1,263 @@
+use super::*;
+use syn::ExprMethodCall;
+
+impl Machine<'_> {
+    pub(super) fn append_row(
+        &mut self,
+        name: &str,
+        row: Vec<i128>,
+        shape: Shape,
+        s: Span,
+    ) -> Result<()> {
+        let next = match shape {
+            Shape::Plain | Shape::Reference => RowKind::Numbers,
+            Shape::Bools => RowKind::Bools,
+            Shape::Chars => RowKind::Chars,
+            _ => return Err(err(s, "行の要素型を確認してください")),
+        };
+        let cap = self.array_limit();
+        let v = self.writable(name, s)?;
+        if v.fixed {
+            return Err(err(s, "固定長配列の行は追加できません"));
+        }
+        if v.shape == Shape::Plain && matches!(&v.value,Value::Array(a) if a.is_empty()) {
+            v.shape = Shape::Segments(next, vec![0]);
+        }
+        let (Shape::Segments(kind, offsets), Value::Array(data)) = (&mut v.shape, &mut v.value)
+        else {
+            return Err(err(s, "可変長の行が必要です"));
+        };
+        if data.is_empty() && *kind == RowKind::Numbers {
+            *kind = next
+        }
+        if *kind != next || data.len() + row.len() > cap || offsets.len() > MAX_ARRAY {
+            return Err(err(s, "行の要素型または配列の上限を確認してください"));
+        }
+        data.extend(row);
+        offsets.push(data.len());
+        let value = v.value.clone();
+        self.note(name, None);
+        self.emit(
+            s,
+            Action::VariableChanged {
+                name: name.to_owned(),
+                value,
+            },
+        )
+    }
+    pub(super) fn replace_row(
+        &mut self,
+        name: &str,
+        i: usize,
+        row: Vec<i128>,
+        s: Span,
+    ) -> Result<()> {
+        let (range, len) = self.row_bounds(name, i, s)?;
+        if row.len() > range.len() && len - range.len() + row.len() > self.array_limit() {
+            return Err(err(s, "配列の要素数が上限を超えました"));
+        }
+        let v = self.writable(name, s)?;
+        if let Value::Matrix { data, cols } = &v.value {
+            if row.len() != range.len() && !v.fixed {
+                let kind = match v.shape {
+                    Shape::Plain => RowKind::Numbers,
+                    Shape::Chars => RowKind::Chars,
+                    Shape::Bools => RowKind::Bools,
+                    _ => return Err(err(s, "可変長の行が必要です")),
+                };
+                let n = data.len() / cols;
+                if n > MAX_ARRAY || data.len() > MAX_ARRAY {
+                    return Err(err(s, "可変長の行は8,192要素までです"));
+                }
+                v.shape = Shape::Segments(kind, (0..=n).map(|i| i * cols).collect());
+                v.value = Value::Array(data.clone());
+            }
+        }
+        match (&mut v.shape, &mut v.value) {
+            (Shape::Segments(_, offsets), Value::Array(data)) => {
+                for pos in &mut offsets[i + 1..] {
+                    *pos = *pos - range.len() + row.len();
+                }
+                data.splice(range, row);
+            }
+            (_, Value::Matrix { data, .. }) if row.len() == range.len() => {
+                data[range].copy_from_slice(&row)
+            }
+            _ => return Err(err(s, "行の長さを確認してください")),
+        }
+        let value = v.value.clone();
+        self.emit(
+            s,
+            Action::VariableChanged {
+                name: name.to_owned(),
+                value,
+            },
+        )
+    }
+    pub(super) fn row_operation(
+        &mut self,
+        m: &ExprMethodCall,
+        shape: Option<&mut Shape>,
+    ) -> Result<Option<Value>> {
+        let s = m.span();
+        let unwrap = m.method == "unwrap" && m.args.is_empty();
+        let call = if unwrap {
+            let Expr::MethodCall(c) = &*m.receiver else {
+                return Ok(None);
+            };
+            if c.method != "pop" {
+                return Ok(None);
+            }
+            c
+        } else {
+            m
+        };
+        let Expr::Index(r) = &*call.receiver else {
+            return Ok(None);
+        };
+        let Ok(name) = ident(&r.expr) else {
+            return Ok(None);
+        };
+        let op = call.method.to_string();
+        if matches!(&*r.index, Expr::Range(_))
+            || self.segment_name(&r.expr).is_none()
+            || !matches!(
+                op.as_str(),
+                "pop"
+                    | "insert"
+                    | "contains"
+                    | "clone"
+                    | "to_vec"
+                    | "reverse"
+                    | "sort"
+                    | "sort_unstable"
+                    | "sort_by"
+                    | "sort_by_key"
+                    | "is_empty"
+            )
+        {
+            return Ok(None);
+        }
+        if matches!(
+            self.variable(&name, s)?.shape,
+            Shape::Segments(RowKind::Weighted | RowKind::Text, _)
+        ) {
+            return Ok(None);
+        }
+        let i = self.index(&r.index)?;
+        let kind = self.row_kind(&name, s)?;
+        let Value::Array(mut data) = self.read_segment(&name, i, s)? else {
+            return Ok(None);
+        };
+        let cell = |v: Value| match (&kind, v) {
+            (Shape::Chars, Value::Character(c)) => Ok(c as i128),
+            (Shape::Bools, Value::Bool(b)) => Ok(i128::from(b)),
+            (Shape::Plain, Value::Int(x)) => Ok(x),
+            _ => Err(err(s, "行の要素型が一致しません")),
+        };
+        let mut result = Value::Optional(None);
+        match (op.as_str(), call.args.len()) {
+            ("clone" | "to_vec", 0) => {
+                if let Some(dest) = shape {
+                    *dest = kind;
+                }
+                return Ok(Some(Value::Array(data)));
+            }
+            ("is_empty", 0) => return Ok(Some(Value::Bool(data.is_empty()))),
+            ("contains", 1) => {
+                return Ok(Some(Value::Bool(
+                    data.contains(&cell(self.eval(composite::inner(&call.args[0]))?)?),
+                )))
+            }
+            ("pop", 0) => {
+                let value = data.pop();
+                if unwrap {
+                    let x = value.ok_or_else(|| err(s, "空の行から取り出せません"))?;
+                    result = match kind {
+                        Shape::Chars => eval::character(x, s)?,
+                        Shape::Bools => Value::Bool(x != 0),
+                        _ => Value::Int(x),
+                    };
+                } else {
+                    if let Some(out) = shape {
+                        *out = match kind {
+                            Shape::Chars => Shape::CharOption,
+                            Shape::Bools => Shape::BoolOption,
+                            _ => Shape::Plain,
+                        }
+                    }
+                    result = Value::Optional(value);
+                }
+            }
+            ("insert", 2) => {
+                let j = self.index(&call.args[0])?;
+                if j > data.len() {
+                    return Err(err(s, "行の挿入位置が範囲外です"));
+                }
+                data.insert(j, cell(self.eval(&call.args[1])?)?);
+            }
+            ("reverse", 0) => data.reverse(),
+            ("sort" | "sort_unstable", 0) => data.sort_unstable(),
+            ("sort_by" | "sort_by_key", 1) => {
+                let temp = format!("__av_row_{}", self.sequence);
+                let id = syn::Ident::new(&temp, s);
+                self.sequence += 1;
+                self.frames.push(Frame {
+                    id: self.sequence,
+                    ..Default::default()
+                });
+                self.declare(
+                    temp.clone(),
+                    Variable {
+                        shape: kind,
+                        value: Value::Array(data),
+                        mutable: true,
+                        fixed: false,
+                    },
+                    s,
+                )?;
+                let mut sort = call.clone();
+                *sort.receiver = syn::parse_quote_spanned!(s=>#id);
+                self.custom_sort(&sort)?;
+                data = self.array(&temp, s)?.clone();
+                self.leave_binding(s)?;
+            }
+            _ => return Err(err(s, "行の操作の引数を確認してください")),
+        }
+        self.replace_row(&name, i, data, s)?;
+        Ok(Some(result))
+    }
+    pub(super) fn sort_rows(&mut self, name: &str, s: Span) -> Result<()> {
+        let v = self.writable(name, s)?;
+        match (&mut v.shape, &mut v.value) {
+            (Shape::Segments(kind, off), Value::Array(data))
+                if !matches!(kind, RowKind::Weighted) =>
+            {
+                let mut rows = off
+                    .windows(2)
+                    .map(|r| data[r[0]..r[1]].to_vec())
+                    .collect::<Vec<_>>();
+                rows.sort();
+                data.clear();
+                for (i, row) in rows.into_iter().enumerate() {
+                    data.extend(row);
+                    off[i + 1] = data.len();
+                }
+            }
+            (Shape::Plain | Shape::Chars | Shape::Bools, Value::Matrix { data, cols }) => {
+                let mut rows = data.chunks(*cols).collect::<Vec<_>>();
+                rows.sort();
+                *data = rows.concat();
+            }
+            _ => return Err(err(s, "行のソートに対応していない型です")),
+        }
+        let value = v.value.clone();
+        self.emit(
+            s,
+            Action::VariableChanged {
+                name: name.to_owned(),
+                value,
+            },
+        )
+    }
+}

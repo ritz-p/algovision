@@ -408,12 +408,15 @@ impl<'a> LocalFunctions<'a> {
         Ok(Self { scopes })
     }
     pub(super) fn resolve(&self, name: &str, at: Span) -> Option<&'a ItemFn> {
+        self.scoped(name, at).map(|(_, f)| f)
+    }
+    fn scoped(&self, name: &str, at: Span) -> Option<(usize, &'a ItemFn)> {
         let pos = at.byte_range().start;
         self.scopes
             .iter()
             .rev()
             .filter(|(range, _)| range.contains(&pos))
-            .find_map(|(_, defs)| defs.get(name).copied())
+            .find_map(|(range, defs)| Some((range.start, *defs.get(name)?)))
     }
 }
 fn unparen(mut expr: &Expr) -> &Expr {
@@ -487,24 +490,35 @@ impl Machine<'_> {
         Ok(v)
     }
 
+    pub(super) fn callable_owner(&self, path: &str, at: Span) -> Option<&Frame> {
+        let item = self.local_functions.scoped(path, at);
+        self.frames[self.base..]
+            .iter()
+            .rev()
+            .find(|f| f.closures.contains_key(path) || f.vars.contains_key(path))
+            // Items shadow outer bindings from the start of the block.
+            // A subsequent let in that block can in turn shadow the item.
+            .filter(|f| {
+                item.is_none_or(|(start, _)| {
+                    f.binding_positions
+                        .get(path)
+                        .is_some_and(|&pos| pos >= start)
+                })
+            })
+    }
+
     pub fn call(&mut self, c: &syn::ExprCall) -> Result<Option<(Value, Shape)>> {
         let s = c.span();
         if let Expr::Path(p) = &*c.func {
             let path = input::path(&p.path);
-            if let Some(owner) = self.frames[self.base..]
-                .iter()
-                .rev()
-                .find(|f| f.closures.contains_key(&path) || f.vars.contains_key(&path))
-            {
+            let item = self.local_functions.scoped(&path, c.func.span());
+            if let Some(owner) = self.callable_owner(&path, c.func.span()) {
                 if let Some(closure) = owner.closures.get(&path) {
                     return self.call_closure(path, closure.clone(), c);
                 }
                 return Err(err(s, "この変数は関数ではありません"));
             }
-            if path.contains("::")
-                || (!self.functions.contains_key(&path)
-                    && self.local_functions.resolve(&path, c.func.span()).is_none())
-            {
+            if path.contains("::") || (!self.functions.contains_key(&path) && item.is_none()) {
                 if let Some(result) = self.builtin_call(&path, c)? {
                     return Ok(Some(result));
                 }

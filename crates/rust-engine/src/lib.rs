@@ -121,6 +121,7 @@ struct Frame {
     reference_params: std::collections::HashSet<String>,
     // A mutable binding can change which shared slice it points to, never its contents.
     shared_slices: std::collections::HashSet<String>,
+    binding_positions: HashMap<String, usize>,
     closures: HashMap<String, std::rc::Rc<closures::LocalClosure>>,
     entries: HashMap<String, (String, i128, usize)>,
     loans: HashMap<String, Vec<bool>>,
@@ -131,12 +132,13 @@ struct Frame {
 }
 struct Machine<'a> {
     constants: HashMap<String, Value>,
-    entry_owner: Option<usize>,
     change: Option<Change>,
     profile: Option<profile::Recorder>,
     stdin: input::Cursor,
     pending: Inputs,
     guard: Option<usize>,
+    // Resolve map writes through the borrow owner even when a local shadows it.
+    entry_owner: Option<usize>,
     links: HashMap<String, Vec<usize>>,
     records: HashMap<String, Vec<String>>,
     functions: HashMap<String, &'a syn::ItemFn>,
@@ -474,6 +476,7 @@ impl Machine<'_> {
         if f.vars.contains_key(&n) {
             return Err(err(s, "未対応: 同じスコープでの変数の再宣言"));
         }
+        f.binding_positions.insert(n.clone(), s.byte_range().start);
         f.vars.insert(n, v);
         self.emit(s, action)
     }

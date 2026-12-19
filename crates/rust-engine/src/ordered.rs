@@ -307,7 +307,9 @@ impl Machine<'_> {
                 Pat::Reference(r) => (&*r.pat, false),
                 _ => (p, true),
             };
-            if matches!(p, Pat::Wild(_)) {
+            if matches!(p, Pat::Wild(_))
+                || (!local && matches!(p, Pat::Lit(_) | Pat::Range(_) | Pat::Or(_)))
+            {
                 return Ok(());
             }
             let (name, mutable) = binding(p)?;

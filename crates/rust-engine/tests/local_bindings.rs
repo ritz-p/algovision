@@ -196,3 +196,39 @@ fn captured_origins_before_shadow() {
         .unwrap();
     assert_eq!(enter.flow.as_ref().unwrap().args[0].inputs[0].step, x.step);
 }
+
+#[test]
+fn block_function_precedes_outer_values() {
+    check(
+        r#"fn main(){let f=0; {fn f()->i64{3} println!("{}",f());}
+    let f=||4;
+    {println!("{}",f());fn f()->i64{5} let h=||f();println!("{}",h());let f=||6;let g=||f();println!("{}",g());}
+    println!("{}",f());
+    }"#,
+        "3\n5\n5\n6\n4\n",
+    );
+}
+#[test]
+fn owned_char_vector_patterns() {
+    check(
+        r#"use std::collections::VecDeque;
+    fn main(){let mut q:VecDeque<Vec<char>>=VecDeque::new();
+    q.push_back(vec!['b','a']);q.push_back(vec!['y','x']);
+    if let Some(mut row)=q.pop_front(){row.sort();println!("{}",row[0]);}
+    match q.pop_back(){Some(mut row)=>{row.sort();println!("{}",row[0]);},None=>{}}
+    }"#,
+        "a\nx\n",
+    );
+}
+#[test]
+fn entry_patterns_check_before_binding() {
+    check(
+        r#"use std::collections::BTreeMap;
+    fn main(){let mut m=BTreeMap::new();m.insert(1,10);
+    match m.get_mut(&1){Some(0)=>println!("zero"),Some(v)=>println!("{v}"),None=>{}}
+    match m.get_mut(&1){Some(8..=11)=>println!("range"),_=>{}}
+    match m.iter_mut().next(){Some((&2,v))=>*v=0,Some((&1,v))=>*v+=3,_=>{}}
+    println!("{}",m[&1]);}"#,
+        "10\nrange\n13\n",
+    );
+}

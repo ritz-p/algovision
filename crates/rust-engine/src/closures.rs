@@ -44,6 +44,11 @@ impl Visit<'_> for Names {
     fn visit_block(&mut self, b: &syn::Block) {
         let saved = self.1.clone();
         for stmt in &b.stmts {
+            if let syn::Stmt::Item(syn::Item::Fn(f)) = stmt {
+                self.1.insert(f.sig.ident.to_string());
+            }
+        }
+        for stmt in &b.stmts {
             if let syn::Stmt::Local(l) = stmt {
                 if let Some(init) = &l.init {
                     self.visit_expr(&init.expr);
@@ -145,11 +150,7 @@ impl Machine<'_> {
         let mut captured = Vec::new();
         let mut closures = HashMap::new();
         for n in names.0 {
-            if let Some(f) = self.frames[self.base..]
-                .iter()
-                .rev()
-                .find(|f| f.vars.contains_key(&n) || f.closures.contains_key(&n))
-            {
+            if let Some(f) = self.callable_owner(&n, expr.span()) {
                 if let Some(closure) = f.closures.get(&n) {
                     closures.insert(n, closure.clone());
                     continue;
@@ -170,6 +171,8 @@ impl Machine<'_> {
         }
         self.clear_binding(&name, pat.span())?;
         let f = self.frames.last_mut().unwrap();
+        f.binding_positions
+            .insert(name.clone(), pat.span().byte_range().start);
         f.closures.insert(
             name,
             std::rc::Rc::new(LocalClosure {
@@ -231,6 +234,11 @@ impl Machine<'_> {
             closures: closure.closures.clone(),
             ..Default::default()
         };
+        for n in closure.closures.keys() {
+            frame
+                .binding_positions
+                .insert(n.clone(), expr.span().byte_range().start);
+        }
         let mut args = Vec::new();
         let mut sources = Vec::new();
         let mut available = self.budget;
@@ -252,6 +260,9 @@ impl Machine<'_> {
                 s,
             )?);
             args.push((name.clone(), value.clone()));
+            frame
+                .binding_positions
+                .insert(name.clone(), p.span().byte_range().start);
             if frame
                 .vars
                 .insert(

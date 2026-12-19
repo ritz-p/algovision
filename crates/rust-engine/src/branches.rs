@@ -286,6 +286,13 @@ impl Machine<'_> {
             _ => Err(err(pat.span(), "整数、文字または範囲が必要です")),
         }
     }
+    fn entry_field_matches(&mut self, p: &Pat, x: i128) -> Result<bool> {
+        match p {
+            Pat::Wild(_) | Pat::Ident(_) => Ok(true),
+            Pat::Reference(r) => self.entry_field_matches(&r.pat, x),
+            _ => self.integer_pattern(p, x),
+        }
+    }
     // None denotes a value context. Statement arms inherit the function's tail position.
     pub(super) fn choose(
         &mut self,
@@ -320,8 +327,17 @@ impl Machine<'_> {
                 (Pat::TupleStruct(t), Value::SomeTuple(_) | Value::Optional(Some(_)))
                     if entry.is_some() && t.path.is_ident("Some") && t.elems.len() == 1 =>
                 {
-                    entry_bind = Some(&t.elems[0]);
-                    true
+                    let p = &t.elems[0];
+                    entry_bind = Some(p);
+                    match (&subject, p) {
+                        (_, Pat::Wild(_)) => true,
+                        (Value::Optional(Some(x)), _) => self.entry_field_matches(p, *x)?,
+                        (Value::SomeTuple(row), Pat::Tuple(parts)) if parts.elems.len() == 2 => {
+                            self.entry_field_matches(&parts.elems[0], row[0])?
+                                && self.entry_field_matches(&parts.elems[1], row[1])?
+                        }
+                        _ => return Err(err(s, "マップの要素とパターンが一致しません")),
+                    }
                 }
                 (Pat::Ident(id), Value::Composite(c))
                     if id.ident == "None" && c.form == Form::Some =>

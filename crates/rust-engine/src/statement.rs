@@ -65,7 +65,7 @@ impl Machine<'_> {
             Pat::Type(t) => stdio::type_name(&t.ty),
             _ => None,
         };
-        let (mut value, mut shape) = self.initializer_with_hint(expr, hint.as_deref())?;
+        let (value, mut shape) = self.initializer_with_hint(expr, hint.as_deref())?;
         if shape == Shape::Plain && matches!(value, Value::Optional(None)) {
             if let Some(declared) = declared_char_option(pat) {
                 shape = declared;
@@ -93,9 +93,13 @@ impl Machine<'_> {
                 }
             }
         }
-        if matches!(shape, Shape::Vacant(_)) && matches!(&value,Value::Array(a) if a.is_empty()) {
-            value = composite::group(Form::Queue, vec![]);
-        }
+        let value = if matches!(shape, Shape::Vacant(_))
+            && matches!(&value,Value::Array(a) if a.is_empty())
+        {
+            composite::group(Form::Queue, vec![])
+        } else {
+            value
+        };
         if shape == Shape::Plain
             && matches!(&value,Value::Array(a) if a.is_empty())
             && matches!(pat,Pat::Type(t) if matches!(&*t.ty, syn::Type::Path(p) if eval::explicit_char_vec(&p.path)))
@@ -418,25 +422,7 @@ impl Machine<'_> {
                         self.note(&name, None);
                         self.start_item(pat, None)?;
                         let value = c.items.remove(0);
-                        if !borrowed
-                            && matches!(call.method.to_string().as_str(), "pop_front" | "pop_back")
-                            && matches!(pat, Pat::Ident(_))
-                        {
-                            let (name, mutable) = binding(pat)?;
-                            let (value, shape) = composite::queue_item(value);
-                            self.declare(
-                                name,
-                                Variable {
-                                    value,
-                                    shape,
-                                    mutable,
-                                    fixed: false,
-                                },
-                                pat.span(),
-                            )?;
-                        } else {
-                            self.bind_composite(pat, value, borrowed, false)?;
-                        }
+                        self.bind_composite(pat, value, borrowed, false)?;
                         self.block(&w.body, false)?;
                         self.leave_binding(w.body.brace_token.span.close())?;
                         if self.end_iteration() {

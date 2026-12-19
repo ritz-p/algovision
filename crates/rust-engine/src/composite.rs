@@ -321,10 +321,10 @@ impl Machine<'_> {
             }
             (pat, value) => {
                 let (name, mutable) = binding(pat)?;
-                let shape = if borrowed {
-                    Shape::Reference
+                let (value, shape) = if borrowed {
+                    (value, Shape::Reference)
                 } else {
-                    item_kind(&value)
+                    owned_item(value)
                 };
                 let var = Variable {
                     value,
@@ -410,7 +410,7 @@ impl Machine<'_> {
     }
 }
 
-pub(super) fn queue_item(v: Value) -> (Value, Shape) {
+pub(super) fn owned_item(v: Value) -> (Value, Shape) {
     if let Value::Composite(c) = &v {
         if let Some(chars) = vector_cells(c, &Shape::Chars) {
             return (Value::Array(chars), Shape::Chars);

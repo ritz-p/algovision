@@ -1309,7 +1309,7 @@ impl Machine<'_> {
                     }
                     let v = c.items.remove(0);
                     if inner.method == "pop_front" || inner.method == "pop_back" {
-                        let (v, kind) = composite::queue_item(v);
+                        let (v, kind) = composite::owned_item(v);
                         if let Some(out) = shape {
                             *out = kind;
                         }

@@ -345,6 +345,11 @@ impl Machine<'_> {
                     .flatten()
             }
             Expr::Index(i) => self.number_type(&i.expr),
+            Expr::Range(r) => r
+                .start
+                .as_ref()
+                .and_then(|e| self.number_type(e))
+                .or_else(|| r.end.as_ref().and_then(|e| self.number_type(e))),
             Expr::Paren(p) => self.number_type(&p.expr),
             Expr::Unary(u) => self.number_type(&u.expr),
             Expr::Binary(b) if matches!(b.op, syn::BinOp::Shl(_) | syn::BinOp::Shr(_)) => {

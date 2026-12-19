@@ -408,6 +408,50 @@ impl Machine<'_> {
                     self.enumerate_rows(m, Some(f))?;
                     return Ok(());
                 }
+                let mut root = source;
+                let mut unique = false;
+                while let Expr::MethodCall(op) = root {
+                    if !matches!(op.method.to_string().as_str(), "unique" | "dedup")
+                        || !op.args.is_empty()
+                    {
+                        break;
+                    }
+                    unique |= op.method == "unique";
+                    root = &op.receiver;
+                }
+                if !matches!(root,Expr::MethodCall(op) if op.method=="sorted") {
+                    let terminal: syn::ExprMethodCall =
+                        syn::parse_quote_spanned!(source.span()=> #root.count());
+                    self.pipeline_loop(
+                        &terminal,
+                        None,
+                        None,
+                        Some((
+                            f,
+                            indexed,
+                            if unique {
+                                "unique"
+                            } else if m.method == "dedup" {
+                                "dedup"
+                            } else {
+                                "flatten"
+                            },
+                        )),
+                    )?;
+                    return Ok(());
+                }
+                let mut borrowed = false;
+                let mut probe = source;
+                while let Expr::MethodCall(stage) = probe {
+                    match stage.method.to_string().as_str() {
+                        "iter" => {
+                            borrowed = true;
+                            break;
+                        }
+                        "into_iter" | "copied" | "cloned" | "map" | "filter_map" => break,
+                        _ => probe = &stage.receiver,
+                    }
+                }
                 let (values, kind) = self.adapter_values(source)?;
                 self.emit(f.span(), Action::LoopStarted { depth: 1 })?;
                 for (i, x) in values.into_iter().enumerate() {
@@ -417,7 +461,7 @@ impl Machine<'_> {
                     } else {
                         Value::Int(x)
                     };
-                    self.scalar_body(f, item, indexed.then_some(i), false)?;
+                    self.scalar_body(f, item, indexed.then_some(i), borrowed)?;
                     if self.end_iteration() {
                         break;
                     }

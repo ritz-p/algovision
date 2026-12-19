@@ -102,3 +102,33 @@ fn split_chain() {
         "b",
     )
 }
+
+#[test]
+fn borrowed_adapters() {
+    check(
+        r#"let a=vec![2,1,2];for &x in a.iter().unique(){print!("{x}");}for x in a.iter().sorted(){print!("{}",*x);}for &x in a.iter().dedup(){print!("{x}");}"#,
+        "21122212",
+    );
+    check(
+        r#"let a=vec![vec![1,2];2];for &x in a.iter().flatten(){print!("{x}");}"#,
+        "1212",
+    );
+}
+#[test]
+fn width() {
+    check(
+        r#"let a=(254u8..=255u8).map(|x|x.saturating_add(1)).collect_vec();println!("{:?}",a);"#,
+        "[255, 255]",
+    );
+}
+#[test]
+fn lazy() {
+    check(
+        r#"let a=vec![1,2,3];for _ in a.iter().map(|x| { print!("{x}"); *x }).unique(){break;}"#,
+        "1",
+    );
+    check(
+        r#"let a=vec![1,0];for x in a.iter().map(|x| 1 / *x).dedup(){print!("{x}");break;}"#,
+        "1",
+    );
+}

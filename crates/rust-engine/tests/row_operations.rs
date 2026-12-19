@@ -262,3 +262,20 @@ fn borrowed_characters_match_literal_payloads() {
         "1 2\n",
     );
 }
+
+#[test]
+fn row_values_use_the_element_width() {
+    check(
+        r#"fn main(){
+let mut rows=vec![vec![0u32]];
+rows[0].insert(0,!0);
+println!("{}",rows[0][0]);
+println!("{}",rows[0].contains(&!0));
+let mut a:Vec<Vec<u8>>=vec![vec![];2];
+a[1].insert(0,!0);
+println!("{}",a[1][0]);
+}"#,
+        "",
+        "4294967295\ntrue\n255\n",
+    );
+}

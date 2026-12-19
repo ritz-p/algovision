@@ -243,9 +243,10 @@ impl Machine<'_> {
             }
             ("is_empty", 0) => return Ok(Some(Value::Bool(data.is_empty()))),
             ("contains", 1) => {
-                return Ok(Some(Value::Bool(
-                    data.contains(&cell(self.eval(composite::inner(&call.args[0]))?)?),
-                )))
+                let arg = composite::inner(&call.args[0]);
+                let hint = self.element_hint(&name, arg);
+                let value = self.eval_with_hint(arg, hint.as_deref())?;
+                return Ok(Some(Value::Bool(data.contains(&cell(value)?))));
             }
             ("pop", 0) => {
                 let value = data.pop();
@@ -274,7 +275,11 @@ impl Machine<'_> {
                     return Err(err(s, "行の挿入位置が範囲外です"));
                 }
                 let mut cells = std::mem::take(&mut self.pending.cells);
-                data.insert(j, cell(self.eval(&call.args[1])?)?);
+                let hint = self.element_hint(&name, &call.args[1]);
+                data.insert(
+                    j,
+                    cell(self.eval_with_hint(&call.args[1], hint.as_deref())?)?,
+                );
                 if j <= cells.len() {
                     cells.insert(j, self.pending.inputs.clone());
                 }
